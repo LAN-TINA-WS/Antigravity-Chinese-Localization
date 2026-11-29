@@ -307,7 +307,7 @@ check('词典: WSL Distros', translateString('WSL Distros'), 'WSL 发行版');
 check('词典: Security', translateString('Security'), '安全');
 check('词典: Allow once', translateString('Allow once'), '允许一次');
 check('词典: Always allow in this project', translateString('Always allow in this project'), '在此项目中始终允许');
-check('词典: Standard sandbox', translateString('Standard sandbox'), '标准沙箱');
+check('词典: Standard sandbox', translateString('Standard sandbox'), '标准沙盒');
 check('词典: Full access', translateString('Full access'), '完全访问');
 check('词典: Read-only access', translateString('Read-only access'), '只读访问');
 check('词典: Workspace only', translateString('Workspace only'), '仅工作区');

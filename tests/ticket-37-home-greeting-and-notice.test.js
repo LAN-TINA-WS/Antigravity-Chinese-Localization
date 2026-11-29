@@ -240,9 +240,9 @@ check(
   '智能体在执行终端命令前始终请求确认（允许列表中的命令除外）。'
 );
 check(
-  '终端策略：沙箱内自动执行',
+  '终端策略：沙盒内自动执行',
   translateString('Terminal command automatically proceeds if the command runs inside the sandbox. Otherwise, it requests review.'),
-  '终端命令如果在沙箱内运行，则自动执行；否则会请求审核。'
+  '终端命令如果在沙盒内运行，则自动执行；否则会请求审核。'
 );
 check(
   '终端策略：从不确认（长文案）',
