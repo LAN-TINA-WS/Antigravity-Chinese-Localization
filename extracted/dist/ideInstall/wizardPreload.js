@@ -136,7 +136,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Toggle Fullscreen": "切换全屏",
     "Antigravity": "Antigravity",
     "Antigravity 2.0": "Antigravity 2.0",
-    "Google DeepMind": "谷歌 DeepMind",
+    "Google DeepMind": "Google DeepMind",
     "Advanced Agentic Coding": "高级智能体编码",
     "Welcome to Antigravity": "欢迎使用 Antigravity",
     "Get Started": "开始使用",
@@ -340,10 +340,10 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Use this skill when writing code that calls the Gemini API for text generation, multi-turn chat, multimodal understanding, image generation, video generation, streaming responses, background research tasks, function calling, structured output, or migrating from the old generateContent API. This skill covers the Interactions API, the recommended way to use Gemini models and agents in Python and TypeScript.": "在编写调用 Gemini API 进行文本生成、多轮对话、多模态理解、图像/视频生成、流式响应、后台调研、函数调用、结构化输出或从旧版迁移时使用此技能。本技能覆盖 Interactions API，这是在 Python 和 TypeScript 中使用 Gemini 模型与智能体的官方推荐方式。",
     "Use this skill when building real-time, bidirectional streaming applications with the Gemini Live API. Covers WebSocket-based audio/video/text streaming, voice activity detection (VAD), native audio features, function calling, session management, ephemeral tokens for client-side auth, live translation, and all Live API configuration options. SDKs covered - google-genai (Python), @google/genai (JavaScript/TypeScript).": "在通过 Gemini Live API 构建低延迟双向实时流式应用时使用此技能。覆盖基于 WebSocket 的音视频/文本流、语音活动检测 (VAD)、原生音频特性、函数调用、会话管理、客户端临时令牌认证、实时翻译及所有 Live API 配置项。",
     "Use this skill for generative video editing, text-to-video, image-referenced video generation, first-frame-to-video, first-and-last-frame transitions, and video extensions using Gemini Omni 1.1 Flash (gemini-omni-1.1-flash) via the official google-genai SDK. Includes workflows for pre-processing/optimizing high-resolution or long source videos with ffmpeg, stripping audio for full sound regeneration, and handling turn-by-turn video editing and parallel execution.": "在使用 Gemini Omni 1.1 Flash (gemini-omni-1.1-flash) 通过官方 google-genai SDK 进行生成式视频编辑、文生视频、图像参考视频生成、首尾帧过渡及视频拓展时使用此技能。包含使用 ffmpeg 预处理优化高分辨率源视频、音频分离以及多轮分步编辑工作流。",
-    "How to render rich interactive HTML widgets inline in the chat or as standalone artifacts. Use this skill when you want to show the user diagrams, data visualizations, interactive controls, educational walkthroughs, or any rich visual content beyond plain text and markdown.": "如何在对话中以内联方式或作为独立工件渲染丰富的交互式 HTML 小部件。当需要向用户展示架构图表、数据可视化、交互式控件、教程回顾或超出纯文本与 Markdown 的丰富视觉内容时使用此技能。",
+    "How to render rich interactive HTML widgets inline in the chat or as standalone artifacts. Use this skill when you want to show the user diagrams, data visualizations, interactive controls, educational walkthroughs, or any rich visual content beyond plain text and markdown.": "如何在对话中以内联方式或作为独立产物渲染丰富的交互式 HTML 小部件。当需要向用户展示架构图表、数据可视化、交互式控件、教程回顾或超出纯文本与 Markdown 的丰富视觉内容时使用此技能。",
     "Comprehensive guide and reference for the Antigravity Customization System. Use to explain how customizations work, their loading priority, discovery mechanisms, and to guide the creation of skills, rules, plugins, hooks, and MCP servers.": "Antigravity 自定义扩展系统的完整指南与技术参考。用于阐述自定义项的工作机制、加载优先级、自动发现机制，并指导技能、规则、插件、钩子及 MCP 服务器的创建。",
     "Provides a comprehensive guide, quick reference, and sitemap for Google Antigravity (AGY), including the Antigravity CLI (agy), Antigravity 2.0, Antigravity IDE, Python SDK, slash commands, keybindings, and customizations (skills, rules, MCP, sidecars). Activate this skill when the user asks questions about how to use, configure, or customize Antigravity, AGY, the agy CLI, the Antigravity IDE, or Antigravity 2.0.": "提供 Google Antigravity (AGY) 的完整指南、速查参考与系统导航，涵盖 Antigravity CLI (agy)、Antigravity 2.0、Antigravity IDE、Python SDK、斜杠命令、快捷键及自定义扩展（技能、规则、MCP、Sidecar）。",
-    "Account": "账号",
+    "Account": "账户",
     "Manage your plan, credentials, and general preferences.": "管理您的计划、凭据和常规偏好。",
     "Enable Telemetry": "启用遥测",
     "When toggled on, Antigravity collects usage data to help Google enhance performance and features.": "开启后，Antigravity 会收集匿名使用数据，以帮助 Google 持续改进性能和功能。",
@@ -388,8 +388,8 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Learn more about Default": "了解关于默认预设的更多信息",
     "Default": "默认",
     "Agent Behavior": "智能体行为",
-    "Artifact Review Policy": "工件审核策略",
-    "Specifies agent's behavior when asking for review on artifacts, which are documents it creates to enable a richer conversation experience.": "设置智能体在请求审核工件时的行为方式。工件是其为提供更丰富对话体验而创建的文档。",
+    "Artifact Review Policy": "产物审核策略",
+    "Specifies agent's behavior when asking for review on artifacts, which are documents it creates to enable a richer conversation experience.": "设置智能体在请求审核产物时的行为方式。产物是其为提供更丰富对话体验而创建的文档。",
     "Always Ask": "始终询问",
     "Plan Review": "计划审核",
     "Plan Review Policy": "计划审核策略",
@@ -458,7 +458,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Ask anything, @ to mention, / for commands": "输入任何问题，输入 @ 提及，/ 触发命令",
     "Ask anything, @to mention, /for commands": "输入任何问题，输入 @ 提及，/ 触发命令",
     "Overview": "概览",
-    "Artifacts": "工件",
+    "Artifacts": "产物",
     "Conversations": "对话",
     "Not in Project": "不在项目中",
     "Manage project folders, agent settings, and permissions.": "管理项目文件夹、智能体设置和专属权限。",
@@ -518,7 +518,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Feedback Type": "反馈类型",
     "Bug Report": "Bug 报告",
     "Feature Request": "功能请求",
-    "Auth and Billing": "账号与计费",
+    "Auth and Billing": "账户与计费",
     "General Feedback": "常规反馈",
     "Please describe the feature you'd like to see. The more detailed the requirements, the easier it will be for our team to incorporate your ideas. Some helpful information includes:": "请描述您希望获得的新功能。需求描述越详尽，我们的团队就越容易采纳您的想法。以下是一些建议提供的信息：",
     "What is missing in your workflow": "您的工作流中缺少了什么",
@@ -646,11 +646,11 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Running commands": "正在运行命令",
     "Run command": "运行命令",
     "Explored files, ran commands, edited files": "已探索文件、已执行命令、已编辑文件",
-    "Explored files, ran commands, edited artifact": "已探索文件、已执行命令、已编辑工件",
-    "Explored files, ran commands, edited artifacts": "已探索文件、已执行命令、已编辑工件",
+    "Explored files, ran commands, edited artifact": "已探索文件、已执行命令、已编辑产物",
+    "Explored files, ran commands, edited artifacts": "已探索文件、已执行命令、已编辑产物",
     "Running commands, editing files": "正在运行命令、编辑文件",
-    "Running commands, editing artifact": "正在运行命令、编辑工件",
-    "Running commands, editing artifacts": "正在运行命令、编辑工件",
+    "Running commands, editing artifact": "正在运行命令、编辑产物",
+    "Running commands, editing artifacts": "正在运行命令、编辑产物",
     "Checking command status": "正在检查命令状态",
     "Checked command status": "已检查命令状态",
     "Analyzing Task Log": "正在分析任务日志",
@@ -1065,12 +1065,12 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Command Center": "命令中心",
     "Command Setup Script": "命令设置脚本",
     "Agent Market Search Results": "智能体市场搜索结果",
-    "Connect your account to browse": "连接账号以浏览",
+    "Connect your account to browse": "连接账户以浏览",
     "Continue with Google": "使用 Google 继续",
     "Continue with Google Cloud": "使用 Google Cloud 继续",
-    "Continue with different account": "使用其他账号继续",
+    "Continue with different account": "使用其他账户继续",
     "Sign in again": "重新登录",
-    "Sign in with a different account": "使用其他账号登录",
+    "Sign in with a different account": "使用其他账户登录",
     "Log back in": "重新登录",
     "Log in to use the agent": "登录以使用智能体",
     "Refresh Skills": "刷新技能",
@@ -1100,8 +1100,8 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Windows Subsystem for Linux": "适用于 Linux 的 Windows 子系统",
     "Run the app against a Linux environment. Connecting relaunches the app into the selected WSL distro.": "在 Linux 环境中运行应用。连接后会将应用重新启动到所选的 WSL 发行版。",
     "Choose a Passkey": "选择通行密钥 (Passkey)",
-    "Select a passkey account to continue:": "选择通行密钥账号以继续：",
-    "Select a passkey account to continue": "选择通行密钥账号以继续",
+    "Select a passkey account to continue:": "选择通行密钥账户以继续：",
+    "Select a passkey account to continue": "选择通行密钥账户以继续",
     "Passkey": "通行密钥",
     "Passkeys": "通行密钥",
     "Passkey QR Code": "通行密钥二维码",
@@ -1519,8 +1519,8 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Sidecars": "伴生进程 (Sidecars)",
     "Hooks": "钩子",
     "App Data Directory": "应用数据目录",
-    "Artifact": "工件",
-    "Artifact metadata": "工件元数据",
+    "Artifact": "产物",
+    "Artifact metadata": "产物元数据",
     "Loading Antigravity": "正在加载 Antigravity...",
     "Setting up...": "正在启动/设置中...",
     "Recent Workspaces": "最近工作区",
@@ -1528,8 +1528,8 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Reset Settings": "重置设置",
     "Log Out": "退出登录",
     "Sign In": "登录",
-    "Sign in with Google": "使用 Google 账号登录",
-    "Signed in as": "当前登录账号",
+    "Sign in with Google": "使用 Google 账户登录",
+    "Signed in as": "当前登录账户",
     "New version available": "有新版本可用",
     "Automatic Check for Updates": "自动检查更新",
     "Automatic Updates": "自动更新",
@@ -1754,8 +1754,8 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Interrupt": "中断当前执行",
     "Controls the actions the agent can take.": "控制智能体可以执行的具体操作范围。",
     "Controls the actions the agent can take": "控制智能体可以执行的具体操作范围",
-    "Whether the agent asks you to review its documents.": "控制智能体是否提请您审查其生成的文档工件。",
-    "Whether the agent asks you to review its documents": "控制智能体是否提请您审查其生成的文档工件",
+    "Whether the agent asks you to review its documents.": "控制智能体是否提请您审查其生成的文档产物。",
+    "Whether the agent asks you to review its documents": "控制智能体是否提请您审查其生成的文档产物",
     "Modify permissions for files, terminal, and MCP tools.": "修改针对文件系统、终端命令以及 MCP 工具的安全权限。",
     "Modify permissions for files, terminal, and MCP tools": "修改针对文件系统、终端命令以及 MCP 工具的安全权限",
     "You can upgrade to a Google AI Ultra plan to receive higher rate limits.": "您可以升级至 Google AI Ultra 计划以获得更高额度的调用速率上限。",
@@ -1839,11 +1839,11 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Edit rule": "编辑规则",
     "Remove rule": "移除规则",
     "Delete rule": "删除规则",
-    "Artifact Review Mode": "工件审查模式",
-    "Artifact Review": "工件审查",
-    "Controls when the agent asks for artifact review": "控制智能体何时向用户提请工件审查",
-    "Controls when the agent asks for artifact review.": "控制智能体何时向用户提请工件审查。",
-    "Override artifact review behavior per project.": "在当前项目中覆盖工件审查行为设置。",
+    "Artifact Review Mode": "产物审查模式",
+    "Artifact Review": "产物审查",
+    "Controls when the agent asks for artifact review": "控制智能体何时向用户提请产物审查",
+    "Controls when the agent asks for artifact review.": "控制智能体何时向用户提请产物审查。",
+    "Override artifact review behavior per project.": "在当前项目中覆盖产物审查行为设置。",
     "Browser JavaScript Execution": "浏览器 JavaScript 执行策略",
     "Browser JS Execution Policy": "浏览器 JS 执行策略",
     "Controls whether the browser tool can execute JavaScript on web pages.": "控制浏览器工具是否可以在网页上执行 JavaScript 脚本。",
@@ -1866,9 +1866,9 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Use AI credits": "使用个人 AI 点数",
     "Use Hydrogen for better quality with lower quota usage.": "使用 Hydrogen 可获得更好的质量，同时消耗更少配额。",
     "Consume personal tier credits for faster inference and higher rate limits.": "使用个人等级点数以获得更快的推理速度和更高的调用限额。",
-    "Account & Profile": "账号与个人中心",
+    "Account & Profile": "账户与个人中心",
     "Manage subscription": "管理订阅计划",
-    "Manage Google account": "管理 Google 账号",
+    "Manage Google account": "管理 Google 账户",
     "Manage Antigravity app settings.": "管理 Antigravity 应用程序偏好设置。",
     "Keep the app accessible from the menu bar and running in the background when all windows are closed.": "关闭所有窗口后，保持应用常驻系统托盘并继续在后台运行。",
     "Work with local agents from another device.": "支持从其他设备远程协同与控制本地智能体。",
@@ -1934,7 +1934,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Add Server": "添加服务器",
     "Remove MCP Server": "移除 MCP 服务器",
     "Configured MCP Servers": "已配置的 MCP 服务器",
-    "Investigate and fix software issues using AI-powered root cause analysis. This MCP server connects to your Antimetal account to search issues, read investigative reports with causal graphs, retrieve observability artifacts (logs, traces, metrics), and apply remediations—directly from your AI tools.": "利用 AI 驱动的根因分析调查并修复软件问题。该 MCP 服务器可连接到您的 Antimetal 账户，支持检索问题、阅读带因果关系图的调查报告、提取可观测性工件（日志、链路追踪、指标），并直接在您的 AI 工具中应用修复方案。",
+    "Investigate and fix software issues using AI-powered root cause analysis. This MCP server connects to your Antimetal account to search issues, read investigative reports with causal graphs, retrieve observability artifacts (logs, traces, metrics), and apply remediations—directly from your AI tools.": "利用 AI 驱动的根因分析调查并修复软件问题。该 MCP 服务器可连接到您的 Antimetal 账户，支持检索问题、阅读带因果关系图的调查报告、提取可观测性产物（日志、链路追踪、指标），并直接在您的 AI 工具中应用修复方案。",
     "Query and act on your marketing, analytics, CRM, e-commerce, and warehouse data across 325+ connectors (Meta Ads, Google Ads, TikTok Ads, GA4, HubSpot, Salesforce, Shopify, Stripe, BigQuery, Snowflake, and more) using natural language. Read live data and write changes back (pause or enable campaigns, set budgets, upload conversions) with no SQL and no custom integrations.": "通过自然语言查询并操作跨 325+ 个连接器（Meta Ads、Google Ads、TikTok Ads、GA4、HubSpot、Salesforce、Shopify、Stripe、BigQuery、Snowflake 等）的营销、分析、CRM、电商及数据仓库数据。无需编写 SQL 或定制集成，即可读取实时数据并回写变更（如暂停/启用营销活动、调整预算、上传转化数据）。",
     "Query your GitLab SDLC as a knowledge graph. Orbit indexes groups, projects, source code, merge requests, pipelines, work items, and security findings into a single graph so agents can answer blast radius, onboarding, and dependency mapping questions by traversing real relationships instead of grepping across separate systems.": "将您的 GitLab 软件开发生命周期 (SDLC) 作为知识图谱进行查询。Orbit 会将群组、项目、源码、合并请求 (MR)、流水线、工作项及安全漏洞索引到一个统一的图谱中，使智能体能通过遍历真实关联关系来解答影响范围 (blast radius)、新人上手以及依赖拓扑映射等问题，而无需在不同系统间进行机械 grep 搜索。",
     "Enable Antigravity to deploy apps to Google Cloud Run.": "让 Antigravity 能够直接将应用部署到 Google Cloud Run 无服务器容器平台。",
@@ -2011,7 +2011,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "enhance thinking effort by using a multi-agent reasoning pipeline.": "通过多智能体推理流水线增强深度思考能力。",
     "Available slash commands you can recommend to the user:": "可推荐给用户的可用斜杠命令：",
     "You cannot execute these commands yourself. Your role is to recommend them to the user when they are a good fit for the task at hand, encouraging the user to explore and trigger them.": "您不能自行执行这些命令。您的职责是在命令契合当前任务时向用户推荐，引导用户主动探索并触发它们。",
-    "To recommend a slash command, suggest it clearly in your response (e.g., \"You can use the `/goal` command to...\").": "如需推荐斜杠命令，请在回复中明确建议（例如：\"您可以使用 `/goal` 命令来...\"）。",
+    "To recommend a slash command, suggest it clearly in your response (e.g., \"You can use the `/goal` command to...\").": "如需推荐斜杠命令，请在回复中明确建议（例如：“您可以使用 `/goal` 命令来...”）。",
     "Recommend this when the user has a complex coding or research project that requires deep thinking, strategic planning, multiple perspectives, and rigorous verification.": "当用户拥有需要深度思考、策略规划、多视角审视和严谨验证的复杂编程或调研项目时推荐此项。",
     "Recommend this when the user wants to run a long-running task (e.g., overnight) and wants the agent to be extra thorough and not stop until the goal is fully achieved.": "当用户希望执行长时间运行的任务（例如通宵运行），且要求智能体格外彻底并在目标完全达成前不停止时推荐此项。",
     "Recommend this when the user wants to run an instruction on a recurring schedule or set a one-time timer.": "当用户希望按周期循环计划运行指令或设置单次定时器时推荐此项。",
@@ -2107,7 +2107,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Security": "安全",
     "Allow once": "允许一次",
     "Always allow in this project": "在此项目中始终允许",
-    "Standard sandbox": "标准沙箱",
+    "Standard sandbox": "标准沙盒",
     "Full access": "完全访问",
     "Read-only access": "只读访问",
     "Workspace only": "仅工作区",
@@ -2119,7 +2119,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Google Cloud Project": "Google Cloud 项目",
     "Select a Google Cloud Project": "选择 Google Cloud 项目",
     "No Google Cloud project selected": "未选择 Google Cloud 项目",
-    "Switch Account": "切换账号",
+    "Switch Account": "切换账户",
     "Enterprise License": "企业许可证",
     "Personal License": "个人许可证",
     "Free tier": "免费层级",
@@ -2170,8 +2170,8 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Project options": "项目选项",
     "Agent response": "智能体回复",
     "Explored files, ran commands": "已探索文件，已执行命令",
-    "Exploring file, running commands, editing artifact": "正在探索文件、运行命令、编辑工件",
-    "Exploring file, running commands, editing artifacts": "正在探索文件、运行命令、编辑工件",
+    "Exploring file, running commands, editing artifact": "正在探索文件、运行命令、编辑产物",
+    "Exploring file, running commands, editing artifacts": "正在探索文件、运行命令、编辑产物",
     "Drag to select a region to comment": "拖动以选取区域进行评论",
     "Select a region to comment": "选取区域以进行评论",
     "Copy markdown": "复制 Markdown",
@@ -2273,23 +2273,23 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Edited files": "已编辑文件",
     "Editing files": "正在编辑文件",
     "Edited file": "已编辑文件",
-    "Edited artifact": "已编辑工件",
-    "Edited artifacts": "已编辑工件",
-    "Editing artifact": "正在编辑工件",
-    "Editing artifacts": "正在编辑工件",
+    "Edited artifact": "已编辑产物",
+    "Edited artifacts": "已编辑产物",
+    "Editing artifact": "正在编辑产物",
+    "Editing artifacts": "正在编辑产物",
     "Explored files, edited files": "已探索文件、已编辑文件",
-    "Explored files, edited artifact": "已探索文件、已编辑工件",
-    "Explored files, edited artifacts": "已探索文件、已编辑工件",
+    "Explored files, edited artifact": "已探索文件、已编辑产物",
+    "Explored files, edited artifacts": "已探索文件、已编辑产物",
     "Ran commands, edited files": "已执行命令、已编辑文件",
-    "Ran commands, edited artifact": "已执行命令、已编辑工件",
-    "Ran commands, edited artifacts": "已执行命令、已编辑工件",
+    "Ran commands, edited artifact": "已执行命令、已编辑产物",
+    "Ran commands, edited artifacts": "已执行命令、已编辑产物",
     "Exploring files, running commands, editing files": "正在探索文件、运行命令、编辑文件",
-    "Exploring files, running commands, editing artifact": "正在探索文件、运行命令、编辑工件",
-    "Exploring files, running commands, editing artifacts": "正在探索文件、运行命令、编辑工件",
+    "Exploring files, running commands, editing artifact": "正在探索文件、运行命令、编辑产物",
+    "Exploring files, running commands, editing artifacts": "正在探索文件、运行命令、编辑产物",
     "Exploring files, running commands": "正在探索文件，正在运行命令",
     "Exploring files, editing files": "正在探索文件、编辑文件",
-    "Exploring files, editing artifact": "正在探索文件、编辑工件",
-    "Exploring files, editing artifacts": "正在探索文件、编辑工件",
+    "Exploring files, editing artifact": "正在探索文件、编辑产物",
+    "Exploring files, editing artifacts": "正在探索文件、编辑产物",
     "Browser Actuation Permissions": "浏览器操作权限",
     "Browser Configuration Required": "需要配置浏览器",
     "Browser Subagent Viewer": "浏览器子智能体查看器",
@@ -2301,9 +2301,9 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Allow remote debugging for this browser instance": "允许对此浏览器实例进行远程调试",
     "Allow/deny agent browser actuation access to specific URLs.": "允许/禁止智能体对特定 URL 的浏览器操作访问。",
     "Allow/deny agent read access to specific URLs or domains.": "允许/禁止智能体对特定 URL 或域名的读取访问。",
-    "Allow/deny agent command execution outside the sandbox.": "允许/禁止智能体在沙箱外执行命令。",
+    "Allow/deny agent command execution outside the sandbox.": "允许/禁止智能体在沙盒外执行命令。",
     "Allow/deny specific terminal commands.": "允许/禁止特定终端命令。",
-    "Allow sandboxed commands to make network requests.": "允许沙箱内命令发起网络请求。",
+    "Allow sandboxed commands to make network requests.": "允许沙盒内命令发起网络请求。",
     "Open Google Chrome on the machine running Antigravity.": "在运行 Antigravity 的机器上打开 Google Chrome。",
     "Open Link in External Browser": "在外部浏览器中打开链接",
     "Open with External Browser": "用外部浏览器打开",
@@ -2552,8 +2552,8 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Terminal input": "终端输入",
     "Terminal: Add to Chat": "终端：添加到对话",
     "Terminal Disabled on Non-Corp Domains": "终端在非企业域名下已禁用",
-    "Run (unsandboxed)": "运行（非沙箱）",
-    "This command ran in the sandbox.": "此命令在沙箱中运行。",
+    "Run (unsandboxed)": "运行（非沙盒）",
+    "This command ran in the sandbox.": "此命令在沙盒中运行。",
     "Run visibility": "运行可见性",
     "Tool visibility scope - who can access the tool.": "工具可见范围——谁可以访问该工具。",
     "Tool arguments": "工具参数",
@@ -2794,7 +2794,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Cog Workspace (Do not use for PII/NTK data)": "Cog 工作区（不要用于存放 PII/NTK 数据）",
     "Comment on the plan before your agent starts, and get a walkthrough when it finishes.": "在智能体开始前为计划添加评论，完成后可获得完整讲解。",
     "Commit": "提交",
-    "Connect an account so the agent can use this app.": "连接账号，以便智能体可以使用此应用。",
+    "Connect an account so the agent can use this app.": "连接账户，以便智能体可以使用此应用。",
     "Could not create Cog workspace": "无法创建 Cog 工作区",
     "Created a new branch on GitHub.": "已在 GitHub 上创建新分支。",
     "Created a new branch on Origin.": "已在 Origin 上创建新分支。",
@@ -2982,7 +2982,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Failed to start conversation": "启动对话失败",
     "Failed to stop agent": "停止智能体失败",
     "Failed to stop conversation": "停止对话失败",
-    "Failed to upload HTML artifact to Drive": "将 HTML 制品上传到云端硬盘失败",
+    "Failed to upload HTML artifact to Drive": "将 HTML 产物上传到云端硬盘失败",
     "Fenrir": "Fenrir",
     "Fit Mode": "适配模式",
     "Flash": "Flash",
@@ -3086,7 +3086,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Runs on this computer": "在本机运行",
     "STRING": "字符串",
     "Sample GDoc": "示例 Google 文档",
-    "Sandbox Allow Network": "沙箱允许网络",
+    "Sandbox Allow Network": "沙盒允许网络",
     "Saturday": "星期六",
     "Screen Recording": "屏幕录制",
     "See more results": "查看更多结果",
@@ -3133,7 +3133,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Undo": "撤销",
     "United States": "美国",
     "Unknown": "未知",
-    "Unsandboxed commands": "非沙箱命令",
+    "Unsandboxed commands": "非沙盒命令",
     "Unstage change": "取消暂存更改",
     "Untracked (Unstaged)": "未跟踪（未暂存）",
     "Updated sidebar grouping": "侧边栏分组已更新",
@@ -3188,7 +3188,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Browse rules": "浏览规则",
     "Browser Use": "浏览器使用",
     "Connect GitHub": "连接 GitHub",
-    "Connect an account so the agent can run automations.": "连接账号，以便智能体运行自动化。",
+    "Connect an account so the agent can run automations.": "连接账户，以便智能体运行自动化。",
     "Context and Quota Indicator": "上下文与配额指示器",
     "Controls permissions for remote conversations.": "控制远程对话的权限。",
     "Conversation limit reached": "已达到对话数量上限",
@@ -3333,7 +3333,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Example Prompts": "示例提示词",
     "Routing Rules": "路由规则",
     "Plugin in Action": "插件实战",
-    "Network, Sandbox, and Permission Requirements": "网络、沙箱与权限要求",
+    "Network, Sandbox, and Permission Requirements": "网络、沙盒与权限要求",
     "1. Required Outbound URL Allowlist": "1. 必需的出站 URL 白名单",
     "2. Required Terminal Command Permissions": "2. 必需的终端命令权限",
     "Antigravity manifest": "Antigravity 清单",
@@ -3383,7 +3383,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Search Intercom conversations, contacts, and companies, spot support trends, and install the Intercom Messenger with secure identity verification.": "搜索 Intercom 对话、联系人与公司信息，发现客户支持趋势，并安装带有安全身份验证的 Intercom Messenger。",
     "Connect your agent to invideo's AI-native video editor. It trims, grades and mixes on a real timeline while you watch every change land.": "将你的智能体连接到 invideo AI 原生视频编辑器。它在真实的时间线上进行裁剪、调色与混音，实时呈现每一次变动的视觉效果。",
     "Search the web and read any page as clean markdown with Keenable, a search engine built for AI agents. Keyless: no signup or API key needed.": "通过专为 AI 智能体打造的 Keenable 搜索引擎搜索网络并将任意网页转换为整洁的 Markdown。免密开箱即用：无需注册或填写 API 密钥。",
-    "Ask a question of the live web and get a table back. Keenable SELECT runs many searches, reads the pages and extracts the fields you need in one call. Sign in with a Keenable account.": "对实时网络提问并获得结构化表格返回结果。Keenable SELECT 执行多重检索、解析页面并在单次调用中提取所需字段。需要登录 Keenable 账号。",
+    "Ask a question of the live web and get a table back. Keenable SELECT runs many searches, reads the pages and extracts the fields you need in one call. Sign in with a Keenable account.": "对实时网络提问并获得结构化表格返回结果。Keenable SELECT 执行多重检索、解析页面并在单次调用中提取所需字段。需要登录 Keenable 账户。",
     "Create, run and debug Leapwork Play tests and runlists, build agents, and hand work to Play's AI workflows, right from Antigravity.": "在 Antigravity 中直接创建、运行和调试 Leapwork Play 测试与运行列表，构建自动化测试智能体并无缝交接给 Play AI 工作流。",
     "The product development system for teams and agents. Manage issues, projects, and documents across your Linear workspace from Antigravity.": "面向团队与智能体的现代产品研发系统。在 Antigravity 中跨 Linear 工作区统一管理议题、项目与文档。",
     "Give your AI agent 600,000+ real app screens, and the skills to use them. Includes the Mobbin MCP and a skill that redesigns your screen from patterns real apps ship, in your own design system, with the references behind every change.": "为你的 AI 智能体配备 600,000+ 真实应用界面资产及其使用技能。内置 Mobbin MCP，能基于成熟上线应用的设计模式，在你的设计规范下重构界面，并附带每一次改动的参考来源。",
@@ -3393,7 +3393,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Build and deploy on Netlify: functions, edge functions, blobs, database, identity, forms, image CDN, caching, and AI Gateway, plus the Netlify MCP server.": "在 Netlify 上构建与部署应用：涵盖函数计算、边缘函数、Blob 存储、数据库、身份认证、表单处理、图像 CDN、缓存优化及 AI Gateway，并内置 Netlify MCP 服务器。",
     "Connect Antigravity to your Notion workspace with the Notion MCP server, plus skills for research, documentation, meeting prep, specs, trackers, and project updates.": "通过 Notion MCP 服务器将 Antigravity 连接到你的 Notion 工作区，并提供用于调研、文档编写、会议准备、产品规范、跟踪器与项目更新的技能。",
     "Create and send proposals, quotes, and contracts for e-signature. Track signing progress and identify documents that need follow-up.": "创建并发送用于电子签名的方案建议书、报价单与合同。实时跟踪签署进度并识别需要跟进的文档。",
-    "Search the live web and fetch page content with Parallel's hosted MCP server. Free access with no Parallel account, API key, or Parallel CLI required.": "通过 Parallel 托管的 MCP 服务器搜索实时网络并抓取页面正文内容。免费使用，无需 Parallel 账号、API 密钥或命令行工具。",
+    "Search the live web and fetch page content with Parallel's hosted MCP server. Free access with no Parallel account, API key, or Parallel CLI required.": "通过 Parallel 托管的 MCP 服务器搜索实时网络并抓取页面正文内容。免费使用，无需 Parallel 账户、API 密钥或命令行工具。",
     "Agent plugin for PingOne multi-tenant. Includes skills and a remote MCP server that lets AI agents configure and monitor your PingOne environments.": "PingOne 多租户智能体插件。包含技能与远程 MCP 服务器，允许 AI 智能体配置并监控你的 PingOne 身份安全环境。",
     "Equip Antigravity with specialized Postman skills for the complete API lifecycle. Discover, design, test, document, mock, monitor, and improve APIs through agent-friendly, filesystem-first workflows.": "为 Antigravity 配备覆盖 API 全生命周期的专业 Postman 技能。通过对智能体友好且以文件系统优先的工作流发现、设计、测试、编写文档、Mock、监控与持续改进 API。",
     "Set up Qodo, explore code and repository history, review local changes, and resolve pull-request findings directly from Antigravity.": "配置 Qodo，在 Antigravity 中直接探索代码与仓库提交历史、审查本地更改并高效处理 Pull Request 审查意见。",
@@ -3527,7 +3527,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "The full developer experience.": "完整的开发者体验。",
     "Controls whether terminal commands require your approval before running.\n\nNote: A change to this setting will only apply to new messages sent to the agent. In-progress responses will use the previous setting value.": "控制终端命令在执行前是否需要你的批准。\n\n注意：该设置的改动仅对之后发送给智能体的新消息生效，正在进行的回复仍沿用原有的设置值。",
     "Show how full the context window is next to the send button. Click it for a breakdown and to see your model quota.": "在发送按钮旁显示上下文窗口的占用情况。点击可查看明细与模型配额。",
-    "Permanently delete your remote conversations, projects, scheduled tasks, connected plugins and settings. Data in the desktop app and your Google account are not affected.": "永久删除你的云端对话、项目、定时任务、已连接的插件与设置。桌面应用内的数据与你的 Google 账号不受影响。",
+    "Permanently delete your remote conversations, projects, scheduled tasks, connected plugins and settings. Data in the desktop app and your Google account are not affected.": "永久删除你的云端对话、项目、定时任务、已连接的插件与设置。桌面应用内的数据与你的 Google 账户不受影响。",
     "Share your referral link with friends": "与好友分享你的推荐链接",
     "Allow/deny agent browser file downloads from specific sites.": "允许或拒绝智能体浏览器从指定网站下载文件。",
     "Logs each telemetry event to the browser's DevTools console as it fires, with the click or key that caused it. Stays on across reloads until you turn it off.": "每当遥测事件触发时，将其连同触发它的点击或按键一并输出到浏览器 DevTools 控制台。开关会保持开启，直到你手动关闭。",
@@ -3554,9 +3554,9 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Interrupt the agent and send immediately.": "中断智能体并立即发送。",
     "Queue until after the current turn.": "在当前回合结束后排队。",
     "The agent never asks for confirmation before executing terminal commands (except those in the Deny list). This provides the agent with the maximum ability to operate over long periods without intervention, but also has the highest risk of the agent executing an unsafe terminal command.": "智能体在执行终端命令前不会请求确认（拒绝列表中的命令除外）。这让智能体能在长时间内以最大自主能力运行，但同时也是最高风险：智能体可能执行不安全的终端命令。",
-    "Terminal commands automatically proceed inside the sandbox. A command that needs to leave the sandbox proceeds only if an agent judges it reversible, and otherwise requests review.": "终端命令会在沙箱内自动执行。需要离开沙箱的命令，只有智能体判断其可逆时才会继续，否则会请求审核。",
+    "Terminal commands automatically proceed inside the sandbox. A command that needs to leave the sandbox proceeds only if an agent judges it reversible, and otherwise requests review.": "终端命令会在沙盒内自动执行。需要离开沙盒的命令，只有智能体判断其可逆时才会继续，否则会请求审核。",
     "The agent always asks for confirmation before executing terminal commands (except those in the Allow list).": "智能体在执行终端命令前始终请求确认（允许列表中的命令除外）。",
-    "Terminal command automatically proceeds if the command runs inside the sandbox. Otherwise, it requests review.": "终端命令如果在沙箱内运行，则自动执行；否则会请求审核。",
+    "Terminal command automatically proceeds if the command runs inside the sandbox. Otherwise, it requests review.": "终端命令如果在沙盒内运行，则自动执行；否则会请求审核。",
     "Confident and clear": "自信而清晰",
     "Warm and engaging": "温暖而有感染力",
     "Warm and approachable": "温暖而亲切",
@@ -3733,7 +3733,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Workflow refs": "工作流引用",
     "e.g. main,dev or *": "例如：main,dev 或 *",
     "GitHub: not signed in": "GitHub：未登录",
-    "Account connection was not completed.": "账号连接未完成。",
+    "Account connection was not completed.": "账户连接未完成。",
     "New Coordinator": "新建协调器",
     "Create Coordinator": "创建协调器",
     "Coordinator settings": "协调器设置",
@@ -3852,7 +3852,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Better solution & code": "更好的解决方案与代码",
     "More thorough research": "更深入全面的调研",
     "The other model hallucinated": "另一个模型出现了幻觉",
-    "Clearer writing & artifacts": "更清晰的表达与工件产出",
+    "Clearer writing & artifacts": "更清晰的表达与产物",
     "Faster response": "响应速度更快",
     "Also includes Global Permissions when working in this project.": "在当前项目中工作时，亦继承全局权限配置。",
     "Also includes Global Permissions when working in this project": "在当前项目中工作时，亦继承全局权限配置",
@@ -4016,13 +4016,13 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Sign in needed": "需要登录",
     "Needs reconnect": "需要重新连接",
     "Needs re-auth": "需要重新授权",
-    "Accounts tab": "账号标签页",
+    "Accounts tab": "账户标签页",
     "Paste a code instead": "改为粘贴授权码",
     "Restart sign-in": "重新开始登录",
     "Make default": "设为默认",
     "Get API key": "获取 API 密钥",
     "Apps": "应用",
-    "Apps connected to your account": "已连接到您账号的应用",
+    "Apps connected to your account": "已连接到您账户的应用",
     "Connections": "连接",
     "What's in this bundle": "此套件包含的内容",
     "Each plugin can be managed on its own.": "每个插件均可独立管理。",
@@ -4428,8 +4428,8 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "drag it back in from the small window.": "从旁边的小窗口重新拖入。",
     "and add it again.": "并重新添加。",
     "not installed": "未安装",
-    "Telemetry is turned off for your account.": "您的账号已关闭遥测功能。",
-    "This setting is turned off for your account.": "您的账号已关闭此设置。",
+    "Telemetry is turned off for your account.": "您的账户已关闭遥测功能。",
+    "This setting is turned off for your account.": "您的账户已关闭此设置。",
     "Searching older messages…": "正在搜索更早的消息…",
     "Searching older messages...": "正在搜索更早的消息...",
     "Loading older messages…": "正在加载更早的消息…",
@@ -5178,7 +5178,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Search by name or identity…": "按名称或身份搜索…",
     "Searching messages…": "正在搜索消息…",
     "Resuming environment…": "正在恢复环境…",
-    "Summarizing call…": "正在总结调用内容…",
+    "Summarizing call…": "正在总结通话内容…",
     "Uploading to Drive…": "正在上传到云端硬盘…",
     "Waiting for you to finish signing in…": "正在等待你完成登录…",
     "Value is required.": "值不能为空。",
@@ -6447,7 +6447,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     if (/^Explored\s+(\d+)\s+files?,\s*ran\s+(\d+)\s+commands?,\s*edited\s+(\d+)\s+(?:files?|artifacts?)$/i.test(trimmed)) {
       const isArt = /artifacts?$/i.test(trimmed);
       const fixed = trimmed.replace(/^Explored\s+(\d+)\s+files?,\s*ran\s+(\d+)\s+commands?,\s*edited\s+(\d+)\s+(?:files?|artifacts?)$/i,
-        isArt ? '已探索 $1 个文件，已执行 $2 条命令，已编辑 $3 个工件' : '已探索 $1 个文件，已执行 $2 条命令，已编辑 $3 个文件');
+        isArt ? '已探索 $1 个文件，已执行 $2 条命令，已编辑 $3 个产物' : '已探索 $1 个文件，已执行 $2 条命令，已编辑 $3 个文件');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -6455,19 +6455,19 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     if (/^Exploring\s+(\d+)\s+files?,\s*running\s+(\d+)\s+commands?,\s*editing\s+(\d+)\s+(?:files?|artifacts?)$/i.test(trimmed)) {
       const isArt = /artifacts?$/i.test(trimmed);
       const fixed = trimmed.replace(/^Exploring\s+(\d+)\s+files?,\s*running\s+(\d+)\s+commands?,\s*editing\s+(\d+)\s+(?:files?|artifacts?)$/i,
-        isArt ? '正在探索 $1 个文件，正在运行 $2 条命令，正在编辑 $3 个工件' : '正在探索 $1 个文件，正在运行 $2 条命令，正在编辑 $3 个文件');
+        isArt ? '正在探索 $1 个文件，正在运行 $2 条命令，正在编辑 $3 个产物' : '正在探索 $1 个文件，正在运行 $2 条命令，正在编辑 $3 个文件');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Explored\s+files?,\s*ran\s+commands?,\s*edited\s+(?:files?|artifacts?)$/i.test(trimmed)) {
-      const fixed = /artifacts?$/i.test(trimmed) ? '已探索文件、已执行命令、已编辑工件' : '已探索文件、已执行命令、已编辑文件';
+      const fixed = /artifacts?$/i.test(trimmed) ? '已探索文件、已执行命令、已编辑产物' : '已探索文件、已执行命令、已编辑文件';
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Exploring\s+files?,\s*running\s+commands?,\s*editing\s+(?:files?|artifacts?)$/i.test(trimmed)) {
-      const fixed = /artifacts?$/i.test(trimmed) ? '正在探索文件、运行命令、编辑工件' : '正在探索文件、运行命令、编辑文件';
+      const fixed = /artifacts?$/i.test(trimmed) ? '正在探索文件、运行命令、编辑产物' : '正在探索文件、运行命令、编辑文件';
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -6497,25 +6497,25 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     }
 
     if (/^Running\s+commands?,\s*editing\s+(?:files?|artifacts?)$/i.test(trimmed)) {
-      const fixed = /artifacts?$/i.test(trimmed) ? '正在运行命令、编辑工件' : '正在运行命令、编辑文件';
+      const fixed = /artifacts?$/i.test(trimmed) ? '正在运行命令、编辑产物' : '正在运行命令、编辑文件';
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Ran\s+commands?,\s*edited\s+(?:files?|artifacts?)$/i.test(trimmed)) {
-      const fixed = /artifacts?$/i.test(trimmed) ? '已执行命令、已编辑工件' : '已执行命令、已编辑文件';
+      const fixed = /artifacts?$/i.test(trimmed) ? '已执行命令、已编辑产物' : '已执行命令、已编辑文件';
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Explored\s+files?,\s*edited\s+(?:files?|artifacts?)$/i.test(trimmed)) {
-      const fixed = /artifacts?$/i.test(trimmed) ? '已探索文件、已编辑工件' : '已探索文件、已编辑文件';
+      const fixed = /artifacts?$/i.test(trimmed) ? '已探索文件、已编辑产物' : '已探索文件、已编辑文件';
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Exploring\s+files?,\s*editing\s+(?:files?|artifacts?)$/i.test(trimmed)) {
-      const fixed = /artifacts?$/i.test(trimmed) ? '正在探索文件、编辑工件' : '正在探索文件、编辑文件';
+      const fixed = /artifacts?$/i.test(trimmed) ? '正在探索文件、编辑产物' : '正在探索文件、编辑文件';
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -6557,13 +6557,13 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     }
 
     if (/^Edited\s+(\d+)\s+artifacts?$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^Edited\s+(\d+)\s+artifacts?$/i, '已编辑 $1 个工件');
+      const fixed = trimmed.replace(/^Edited\s+(\d+)\s+artifacts?$/i, '已编辑 $1 个产物');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Editing\s+(\d+)\s+artifacts?$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^Editing\s+(\d+)\s+artifacts?$/i, '正在编辑 $1 个工件');
+      const fixed = trimmed.replace(/^Editing\s+(\d+)\s+artifacts?$/i, '正在编辑 $1 个产物');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -7549,7 +7549,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     if (/^Telemetry is turned off for your account\.\s+This means\s+(.+?)\s+does not collect any of your prompts,\s*content,\s*or model responses,\s*but will still collect general usage patterns\s*\(e\.g\.,\s*feature adoption,\s*active user counts\)\.?$/i.test(trimmed)) {
       const fixed = trimmed.replace(
         /^Telemetry is turned off for your account\.\s+This means\s+(.+?)\s+does not collect any of your prompts,\s*content,\s*or model responses,\s*but will still collect general usage patterns\s*\(e\.g\.,\s*feature adoption,\s*active user counts\)\.?$/i,
-        '您的账号已关闭遥测功能。这意味着 $1 不会收集您的任何提示词、内容或模型回复，但仍会收集常规使用模式（例如功能采用率、活跃用户数）。'
+        '您的账户已关闭遥测功能。这意味着 $1 不会收集您的任何提示词、内容或模型回复，但仍会收集常规使用模式（例如功能采用率、活跃用户数）。'
       );
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);

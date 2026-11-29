@@ -1459,7 +1459,7 @@ class RemoteManager {
             cancelId: 1,
             title: '登录',
             message: `为 ${entry.label} 登录到您的组织？`,
-            detail: '仅当您刚刚在此窗口中选择使用组织账号登录时才继续。' +
+            detail: '仅当您刚刚在此窗口中选择使用组织账户登录时才继续。' +
                 `${entry.label} 将获得您组织的 Google Cloud 账户访问权限。\n` +
                 (names
                     ? `员工池：${names[1]}  提供商：${names[2]}`
