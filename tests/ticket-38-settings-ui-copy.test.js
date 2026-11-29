@@ -57,7 +57,7 @@ const CASES = [
   ["The full developer experience.", "完整的开发者体验。"],
   ["Controls whether terminal commands require your approval before running.\n\nNote: A change to this setting will only apply to new messages sent to the agent. In-progress responses will use the previous setting value.", "控制终端命令在执行前是否需要你的批准。\n\n注意：该设置的改动仅对之后发送给智能体的新消息生效，正在进行的回复仍沿用原有的设置值。"],
   ["Show how full the context window is next to the send button. Click it for a breakdown and to see your model quota.", "在发送按钮旁显示上下文窗口的占用情况。点击可查看明细与模型配额。"],
-  ["Permanently delete your remote conversations, projects, scheduled tasks, connected plugins and settings. Data in the desktop app and your Google account are not affected.", "永久删除你的云端对话、项目、定时任务、已连接的插件与设置。桌面应用内的数据与你的 Google 账号不受影响。"],
+  ["Permanently delete your remote conversations, projects, scheduled tasks, connected plugins and settings. Data in the desktop app and your Google account are not affected.", "永久删除你的云端对话、项目、定时任务、已连接的插件与设置。桌面应用内的数据与你的 Google 账户不受影响。"],
   ["Share your referral link with friends", "与好友分享你的推荐链接"],
   ["Allow/deny agent browser file downloads from specific sites.", "允许或拒绝智能体浏览器从指定网站下载文件。"],
   ["Logs each telemetry event to the browser's DevTools console as it fires, with the click or key that caused it. Stays on across reloads until you turn it off.", "每当遥测事件触发时，将其连同触发它的点击或按键一并输出到浏览器 DevTools 控制台。开关会保持开启，直到你手动关闭。"],

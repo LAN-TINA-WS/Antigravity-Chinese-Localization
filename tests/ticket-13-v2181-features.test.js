@@ -319,7 +319,7 @@ check('词典: Reload customizations', translateString('Reload customizations'),
 check('词典: Google Cloud Project', translateString('Google Cloud Project'), 'Google Cloud 项目');
 check('词典: Select a Google Cloud Project', translateString('Select a Google Cloud Project'), '选择 Google Cloud 项目');
 check('词典: No Google Cloud project selected', translateString('No Google Cloud project selected'), '未选择 Google Cloud 项目');
-check('词典: Switch Account', translateString('Switch Account'), '切换账号');
+check('词典: Switch Account', translateString('Switch Account'), '切换账户');
 check('词典: Enterprise License', translateString('Enterprise License'), '企业许可证');
 check('词典: Personal License', translateString('Personal License'), '个人许可证');
 check('词典: Free tier', translateString('Free tier'), '免费层级');

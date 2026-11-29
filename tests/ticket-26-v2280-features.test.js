@@ -134,7 +134,7 @@ assert.ok(typeof translate === 'function', 'translateString 必须在 VM 沙箱�
 
 // 验证 2.28.0 新增词条
 check('2.28.0 词条: Choose a Passkey', translate('Choose a Passkey'), '选择通行密钥 (Passkey)');
-check('2.28.0 词条: Select a passkey account to continue:', translate('Select a passkey account to continue:'), '选择通行密钥账号以继续：');
+check('2.28.0 词条: Select a passkey account to continue:', translate('Select a passkey account to continue:'), '选择通行密钥账户以继续：');
 check('2.28.0 词条: Passkey', translate('Passkey'), '通行密钥');
 check('2.28.0 词条: Passkeys', translate('Passkeys'), '通行密钥');
 check('2.28.0 词条: Passkey QR code', translate('Passkey QR code'), '通行密钥二维码');
