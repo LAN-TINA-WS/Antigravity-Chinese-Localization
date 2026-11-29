@@ -134,7 +134,7 @@ check('彻底消除 Ran 命令 夹生词', translate('Ran 命令'), '已运行�
 check('彻底消除 Running 命令 夹生词', translate('Running 命令'), '正在运行命令');
 check('彻底消除 Ran 命令: 冒号前缀', translate('Ran 命令: ls -la'), '已运行命令: ls -la');
 check('复合动作短语过去式', translate('Explored files, ran commands, edited files'), '已探索文件、已执行命令、已编辑文件');
-check('复合动作短语进行式', translate('Exploring files, running commands, editing artifact'), '正在探索文件、运行命令、编辑工件');
+check('复合动作短语进行式', translate('Exploring files, running commands, editing artifact'), '正在探索文件、运行命令、编辑产物');
 check('动态数字短语', translate('Explored 3 files, ran 2 commands, edited 1 file'), '已探索 3 个文件，已执行 2 条命令，已编辑 1 个文件');
 
 // 智能体与沙盒通用文案汉化

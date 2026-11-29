@@ -137,7 +137,7 @@ check('Explored files, ran commands, edited files',
 );
 check('Exploring files, running commands, editing artifact',
   translate('Exploring files, running commands, editing artifact'),
-  '正在探索文件、运行命令、编辑工件'
+  '正在探索文件、运行命令、编辑产物'
 );
 check('动态数字短语: 3 files, 2 commands, 1 file',
   translate('Explored 3 files, ran 2 commands, edited 1 file'),

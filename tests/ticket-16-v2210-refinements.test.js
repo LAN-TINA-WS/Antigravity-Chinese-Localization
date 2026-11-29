@@ -94,7 +94,7 @@ assert.strictEqual(translate('Explored files, ran commands'), '已探索文件�
 assert.strictEqual(translate('Explored 3 files, ran 5 commands'), '已探索 3 个文件，已执行 5 条命令');
 assert.strictEqual(
   translate('Exploring file, running commands, editing artifact'),
-  '正在探索文件、运行命令、编辑工件'
+  '正在探索文件、运行命令、编辑产物'
 );
 assert.strictEqual(
   translate('Select model, current: Gemini 3.8 Flash High'),

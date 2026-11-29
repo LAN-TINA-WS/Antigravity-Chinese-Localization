@@ -109,11 +109,11 @@ check('Explored files, ran commands, edited files',
 );
 check('Explored files, ran commands, edited artifact', 
   translate('Explored files, ran commands, edited artifact'), 
-  '已探索文件、已执行命令、已编辑工件'
+  '已探索文件、已执行命令、已编辑产物'
 );
 check('Explored files, ran commands, edited artifacts', 
   translate('Explored files, ran commands, edited artifacts'), 
-  '已探索文件、已执行命令、已编辑工件'
+  '已探索文件、已执行命令、已编辑产物'
 );
 check('Exploring files, running commands, editing files', 
   translate('Exploring files, running commands, editing files'), 
@@ -121,11 +121,11 @@ check('Exploring files, running commands, editing files',
 );
 check('Exploring files, running commands, editing artifact', 
   translate('Exploring files, running commands, editing artifact'), 
-  '正在探索文件、运行命令、编辑工件'
+  '正在探索文件、运行命令、编辑产物'
 );
 check('Exploring files, running commands, editing artifacts', 
   translate('Exploring files, running commands, editing artifacts'), 
-  '正在探索文件、运行命令、编辑工件'
+  '正在探索文件、运行命令、编辑产物'
 );
 
 // 6. 动态数字统计复合短语
@@ -136,7 +136,7 @@ check('动态数字短语: 3 files, 2 commands, 1 file',
 );
 check('动态数字短语: 1 file, 1 command, 2 artifacts',
   translate('Explored 1 file, ran 1 command, edited 2 artifacts'),
-  '已探索 1 个文件，已执行 1 条命令，已编辑 2 个工件'
+  '已探索 1 个文件，已执行 1 条命令，已编辑 2 个产物'
 );
 check('动态进行时短语: 2 files, 3 commands, 1 file',
   translate('Exploring 2 files, running 3 commands, editing 1 file'),
@@ -144,7 +144,7 @@ check('动态进行时短语: 2 files, 3 commands, 1 file',
 );
 check('动态进行时短语: 1 file, 2 commands, 1 artifact',
   translate('Exploring 1 file, running 2 commands, editing 1 artifact'),
-  '正在探索 1 个文件，正在运行 2 条命令，正在编辑 1 个工件'
+  '正在探索 1 个文件，正在运行 2 条命令，正在编辑 1 个产物'
 );
 check('双动词: Explored 2 files, ran 3 commands',
   translate('Explored 2 files, ran 3 commands'),
