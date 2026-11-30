@@ -122,7 +122,8 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Running task...": "任务运行中...",
     "Task completed successfully": "任务成功完成",
     "An error occurred": "发生错误",
-    "Connecting to Language Server...": "正在连接语言服务器...",
+    "Connecting to Language Server...": "正在连接语言服务器…",
+    "Connecting to Language Server…": "正在连接语言服务器…",
     "Language Server": "语言服务器",
     "Connected": "已连接",
     "Disconnected": "已断开",
@@ -1733,9 +1734,9 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Asks for review": "询问审查",
     "Ask for review": "询问审查",
     "asks-for-review": "询问审查",
-    "Turbo": "极速模式",
-    "Turbo mode": "极速模式",
-    "Learn more about Turbo mode": "了解关于极速模式的更多信息",
+    "Turbo": "无限制",
+    "Turbo mode": "无限制模式",
+    "Learn more about Turbo mode": "了解关于无限制模式的更多信息",
     "Every command requires approval.": "每条命令都需要审批。",
     "Every command requires approval": "每条命令都需要审批",
     "Ask before sensitive operations.": "在执行敏感操作前询问。",
@@ -4922,7 +4923,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Denied Sites": "已拒绝的站点",
     "The agent will wait for you to install the browser extension.": "智能体将等待您安装浏览器扩展程序。",
     "Antigravity would like to use the browser.": "Antigravity 请求使用浏览器。",
-    "When Turbo mode is on, the agent will automatically capture screenshots in the Browser without explicit user input. You can toggle this setting in Antigravity's settings.": "开启 Turbo 模式后，智能体无需显式确认即可在浏览器中自动截取屏幕截图。您可以在 Antigravity 设置中切换此选项。",
+    "When Turbo mode is on, the agent will automatically capture screenshots in the Browser without explicit user input. You can toggle this setting in Antigravity's settings.": "开启无限制模式后，智能体无需显式确认即可在浏览器中自动截取屏幕截图。您可以在 Antigravity 设置中切换此选项。",
     "Find plugins - bundles of skills, agents, MCP servers, UI extensions and more, and install them in one click.": "探索插件 — 包含技能、智能体、MCP 服务器、UI 扩展等的打包集合，支持一键安装。",
     "This extension has no declared permissions requiring user input.": "此扩展程序没有需要用户输入配置的已声明权限。",
     "Disk is full. Search will no longer match in conversation bodies until you clear up space and restart.": "磁盘空间已满。在清理空间并重启之前，搜索将不再匹配对话正文内容。",
@@ -5314,7 +5315,48 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Error: Artifacts from remote conversations are not available here.": "错误：来自远程对话的产物在此处不可用。",
     "Error: No artifact URI provided in URL parameters.": "错误：URL 参数中未提供产物 URI。",
     "[Dev Mode] View full search results": "[开发者模式] 查看完整搜索结果",
-    "Close (Escape)": "关闭 (Escape)"
+    "Close (Escape)": "关闭 (Escape)",
+    "Ask anything": "随便问点什么",
+    "Virtual File Viewer": "虚拟文件查看器",
+    "Image exceeds the 20 MB maximum size": "图片超过 20 MB 上限",
+    "Maximum number of attachments reached": "已达附件数量上限",
+    "Not secure": "不安全",
+    "Media upload failed after 3 attempts.": "媒体上传重试 3 次后失败。",
+    "PDF file size exceeds 10MB limit": "PDF 文件大小超过 10MB 限制",
+    "Document file size exceeds 10MB limit": "文档文件大小超过 10MB 限制",
+    "Zip file size exceeds 20MB limit": "Zip 文件大小超过 20MB 限制",
+    "File size exceeds 20MB limit": "文件大小超过 20MB 限制",
+    "File exceeds 512 KB table preview limit.": "文件超过 512 KB 表格预览上限。",
+    "Sidecar View": "Sidecar 视图",
+    "Attachments are currently disabled": "附件当前已禁用",
+    "Audio streaming transcription not available": "音频流式转录不可用",
+    "An unexpected bug occurred.": "发生了意外错误。",
+    "Selected element preview": "选中元素预览",
+    "Plugins are unavailable until your organization's policy loads.": "组织策略加载完成前，插件暂不可用。",
+    "Could not read MCP config file": "无法读取 MCP 配置文件",
+    "Failed to load plugins. Please try again.": "插件加载失败。请重试。",
+    "Failed to add plugin.": "添加插件失败。",
+    "Failed to delete skill.": "删除技能失败。",
+    "Failed to toggle plugin. Please try again.": "切换插件失败。请重试。",
+    "Timed out waiting for commit message generation": "等待提交信息生成超时",
+    "Failed to load diff.": "加载差异失败。",
+    "File system provider not available": "文件系统提供程序不可用",
+    "Your quota for this model has been reached.": "已达到此模型的配额上限。",
+    "Video attachment": "视频附件",
+    "Credential storage is not available.": "凭据存储不可用。",
+    "Process exited with an error": "进程因错误退出",
+    "Diff contents are no longer available.": "差异内容已不可用。",
+    "Failed to load diff contents.": "加载差异内容失败。",
+    "Directory Viewer": "目录查看器",
+    "Virtual File": "虚拟文件",
+    "No answer provided": "未提供答案",
+    "This Conversation": "此对话",
+    "Google Doc": "Google 文档",
+    "Downloading Update": "正在下载更新",
+    "Installing Update": "正在安装更新",
+    "Network error. Check your connection and try again.": "网络错误。请检查连接后重试。",
+    "Reveal in Finder": "在 Finder 中显示",
+    "Appears larger on mobile": "在移动端显示更大"
 };
 
   const coreWords = {
@@ -7192,7 +7234,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
 
     if (/^Agent permissions preset selector, current: (.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Agent permissions preset selector, current: (.+)$/i,
-        (_m, v) => '智能体权限预设选择器，当前：' + v.replace(/Turbo/gi, '极速模式'));
+        (_m, v) => '智能体权限预设选择器，当前：' + v.replace(/Turbo(?:\s+mode)?/gi, (m) => /mode/i.test(m) ? '无限制模式' : '无限制'));
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -7472,8 +7514,8 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^Connecting to\s+(?!the\s+live\s+preview)(.+?)[.…]*$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^Connecting to\s+(?!the\s+live\s+preview)(.+?)[.…]*$/i, '正在连接到 $1…');
+    if (/^Connecting to\s+(?!the\s+live\s+preview\b|language\s+server\b)(.+?)[.…]*$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^Connecting to\s+(?!the\s+live\s+preview\b|language\s+server\b)(.+?)[.…]*$/i, '正在连接到 $1…');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }

@@ -55,8 +55,8 @@ const testCases = [
   { name: 'Queue 汉化为 排队', input: 'Queue', expected: '排队等待' },
   { name: 'Send Immediately 汉化为 立即发送', input: 'Send Immediately', expected: '立即发送' },
   { name: 'Keyboard shortcuts 汉化为 键盘快捷键', input: 'Keyboard shortcuts', expected: '键盘快捷键' },
-  { name: 'Turbo Mode 汉化为 极速模式', input: 'Turbo Mode', expected: '极速模式' },
-  { name: 'Learn more about Turbo mode 汉化', input: 'Learn more about Turbo mode', expected: '了解关于极速模式的更多信息' },
+  { name: 'Turbo Mode 汉化为 无限制模式', input: 'Turbo Mode', expected: '无限制模式' },
+  { name: 'Learn more about Turbo mode 汉化', input: 'Learn more about Turbo mode', expected: '了解关于无限制模式的更多信息' },
   { name: 'Configure the browser subagent. It requires 汉化', input: 'Configure the browser subagent. It requires', expected: '配置浏览器子智能体。这需要' },
   { name: 'to be installed. 汉化', input: 'to be installed.', expected: '需要安装。' },
 ];

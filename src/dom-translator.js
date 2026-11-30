@@ -1759,7 +1759,7 @@
 
     if (/^Agent permissions preset selector, current: (.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Agent permissions preset selector, current: (.+)$/i,
-        (_m, v) => '智能体权限预设选择器，当前：' + v.replace(/Turbo/gi, '极速模式'));
+        (_m, v) => '智能体权限预设选择器，当前：' + v.replace(/Turbo(?:\s+mode)?/gi, (m) => /mode/i.test(m) ? '无限制模式' : '无限制'));
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -2039,8 +2039,8 @@
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^Connecting to\s+(?!the\s+live\s+preview)(.+?)[.…]*$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^Connecting to\s+(?!the\s+live\s+preview)(.+?)[.…]*$/i, '正在连接到 $1…');
+    if (/^Connecting to\s+(?!the\s+live\s+preview\b|language\s+server\b)(.+?)[.…]*$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^Connecting to\s+(?!the\s+live\s+preview\b|language\s+server\b)(.+?)[.…]*$/i, '正在连接到 $1…');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }

@@ -141,7 +141,7 @@ check('顶栏菜单 Help', translate('Help'), '帮助');
 // 代理模式与沙盒
 check('执行模式 - Agent decides', translate('Agent decides'), '智能体自主决定');
 check('执行模式 - Ask for review', translate('Ask for review'), '询问审查');
-check('执行模式 - Turbo', translate('Turbo'), '极速模式');
+check('执行模式 - Turbo', translate('Turbo'), '无限制');
 check('执行模式说明: Every command requires approval.', translate('Every command requires approval.'), '每条命令都需要审批。');
 check('执行模式说明: Ask before sensitive operations.', translate('Ask before sensitive operations.'), '在执行敏感操作前询问。');
 check('执行模式说明: Run all commands without restrictions.', translate('Run all commands without restrictions.'), '无限制运行所有命令。');
