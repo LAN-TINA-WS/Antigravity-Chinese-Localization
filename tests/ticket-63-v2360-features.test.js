@@ -212,6 +212,30 @@ const dynamicChecks = [
   ['Thread #42', '线程 #42'],
   ['Topic sess_01', '主题 sess_01'],
   ['failed to load image', '图片加载失败'],
+  [
+    'You have hit your weekly limit, it refreshes in 3 days, 13 hours. If on a supported paid plan, you can use AI credits in the interim or upgrade to a higher tier.',
+    '您已达到每周限额，将在 3 天 13 小时后刷新。若您使用受支持的付费方案，在此期间可使用 AI 点数或升级至更高套餐。',
+  ],
+  [
+    'You have hit your weekly limit, the 5-hour limit does not currently apply. Your weekly limit will fully refresh in 3 days, 13 hours.',
+    '您已达到每周限额，当前不适用 5 小时限额。您的每周限额将在 3 天 13 小时后完全刷新。',
+  ],
+  [
+    'You have hit your 5-hour limit, it refreshes in 4 hours, 30 minutes.',
+    '您已达到 5 小时限额，将在 4 小时 30 分钟后刷新。',
+  ],
+  [
+    'You have hit your 5-hour limit, it refreshes in < 1 minute.',
+    '您已达到 5 小时限额，将在 不到 1 分钟后刷新。',
+  ],
+  [
+    'Your weekly limit will fully refresh in 1 day, 2 hours.',
+    '您的每周限额将在 1 天 2 小时后完全刷新。',
+  ],
+  [
+    'If on a supported paid plan, you can use AI credits in the interim or upgrade to a higher tier.',
+    '若您使用受支持的付费方案，在此期间可使用 AI 点数或升级至更高套餐。',
+  ],
 ];
 
 for (const [src, expected] of dynamicChecks) {
@@ -464,8 +488,10 @@ check(
   preloadJs.includes('在新的 Git 工作树中派生') &&
     preloadJs.includes('组织预付钱包余额已耗尽') &&
     preloadJs.includes('加载实例失败：') &&
+    preloadJs.includes('您已达到') &&
     wizardPreloadJs.includes('在新的 Git 工作树中派生') &&
-    wizardPreloadJs.includes('加载实例失败：'),
+    wizardPreloadJs.includes('加载实例失败：') &&
+    wizardPreloadJs.includes('您已达到'),
   true
 );
 

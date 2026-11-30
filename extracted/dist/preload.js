@@ -927,6 +927,7 @@ if (!isRemoteWindow) {
 }
 
 // Antigravity 2.0 Chinese Localization Engine Enhanced
+// Antigravity 2.0 Chinese Localization Engine Enhanced
 (function() {
   if (typeof window !== 'undefined') {
     if (window.__agyDomTranslatorInitialized) return;
@@ -2091,6 +2092,10 @@ if (!isRemoteWindow) {
     "You have used some of your Five Hour Limit": "您已使用部分 5 小时限额",
     "You have used some of your five-hour limit": "您已使用部分 5 小时限额",
     "it will fully refresh in": "它将在以下时间后完全刷新：",
+    "If on a supported paid plan, you can use AI credits in the interim or upgrade to a higher tier.": "若您使用受支持的付费方案，在此期间可使用 AI 点数或升级至更高套餐。",
+    "the 5-hour limit does not currently apply.": "当前不适用 5 小时限额。",
+    "use AI credits": "使用 AI 点数",
+    "upgrade to a higher tier": "升级至更高套餐",
     "hours": "小时",
     "minutes": "分钟",
     "days": "天",
@@ -7884,6 +7889,63 @@ if (!isRemoteWindow) {
       return replaceTrimmed(text, trimmed, fixed);
     }
 
+    // v2.36.0 模型页额度耗尽新句式（You have hit your ... limit / refreshes in / does not currently apply）
+    if (/^(?:You have hit your|Your)\s+(?:weekly|monthly|5[- ]hour|five[- ]hour|hourly|daily)\s+limit\b/i.test(trimmed)) {
+      const limitCn = (rawType) => {
+        const key = String(rawType || '').trim().toLowerCase().replace(/\s+/g, '-');
+        if (key === 'weekly') return '每周';
+        if (key === 'monthly') return '每月';
+        if (key === '5-hour' || key === 'five-hour') return '5 小时';
+        if (key === 'hourly') return '每小时';
+        if (key === 'daily') return '每日';
+        return rawType;
+      };
+      const formatLimitPhrase = (rawType) => {
+        const cn = limitCn(rawType);
+        return /^\d/.test(cn) ? ` ${cn}限额` : `${cn}限额`;
+      };
+      const cleanDuration = (dur) => formatDurationCn(dur).replace(/\s*,\s*/g, ' ').trim();
+
+      // 句式 A: You have hit your <type> limit, it refreshes in <dur>. [If on a supported paid plan, ...]
+      const hitRefreshMatch = trimmed.match(
+        /^You have hit your\s+(weekly|monthly|5[- ]hour|five[- ]hour|hourly|daily)\s+limit,\s*it refreshes in\s+(.+?)\.(?:\s+(If on a supported paid plan,\s*you can use AI credits in the interim or upgrade to a higher tier\.?))?$/i
+      );
+      if (hitRefreshMatch) {
+        const [, type, dur, paidPlanTail] = hitRefreshMatch;
+        let fixed = `您已达到${formatLimitPhrase(type)}，将在 ${cleanDuration(dur)}后刷新。`;
+        if (paidPlanTail) {
+          fixed += '若您使用受支持的付费方案，在此期间可使用 AI 点数或升级至更高套餐。';
+        }
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+
+      // 句式 B: You have hit your <typeA> limit, the <typeB> limit does not currently apply. [Your <typeC> limit will fully refresh in <dur>.]
+      const hitNoApplyMatch = trimmed.match(
+        /^You have hit your\s+(weekly|monthly|5[- ]hour|five[- ]hour|hourly|daily)\s+limit,\s*the\s+(weekly|monthly|5[- ]hour|five[- ]hour|hourly|daily)\s+limit does not currently apply\.?(?:\s+Your\s+(weekly|monthly|5[- ]hour|five[- ]hour|hourly|daily)\s+limit will fully refresh in\s+(.+?)\.?)?$/i
+      );
+      if (hitNoApplyMatch) {
+        const [, typeA, typeB, typeC, dur] = hitNoApplyMatch;
+        let fixed = `您已达到${formatLimitPhrase(typeA)}，当前不适用${formatLimitPhrase(typeB)}。`;
+        if (typeC && dur) {
+          fixed += `您的${formatLimitPhrase(typeC)}将在 ${cleanDuration(dur)}后完全刷新。`;
+        }
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+
+      // 句式 C: 独立拆分的 Your <type> limit will fully refresh in <dur>.
+      const fullRefreshMatch = trimmed.match(
+        /^Your\s+(weekly|monthly|5[- ]hour|five[- ]hour|hourly|daily)\s+limit will fully refresh in\s+(.+?)\.?$/i
+      );
+      if (fullRefreshMatch) {
+        const [, type, dur] = fullRefreshMatch;
+        const fixed = `您的${formatLimitPhrase(type)}将在 ${cleanDuration(dur)}后完全刷新。`;
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }
+
     if (/^Within each group, models share/.test(trimmed)) {
       const fixed = '在每个分组中，模型共享每周限额和 5 小时限额。配额按 token 成本比例消耗。因此，较短的任务或使用更具性价比的模型时，限额可持续更长时间。5 小时限额用于平滑总需求，以便在所有用户间公平分配全球容量，而每周限额则与您的个人等级直接挂钩。';
       cacheSet(trimmed, fixed);
@@ -12135,4 +12197,5 @@ if (!isRemoteWindow) {
     startObserver();
   }
 })();
+// Antigravity 2.0 Chinese Localization Engine End
 // Antigravity 2.0 Chinese Localization Engine End
