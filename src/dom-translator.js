@@ -2525,6 +2525,26 @@
     }
 
     // ===== Swarm 多智能体协作面板动态模板 (plugin:// sidecar UI) =====
+    if (/^(\d+)\s+of\s+(\d+)\s*·\s*#(\d+)\s+at\s+(.+?)(?:\s+\(\+([^)]+)\))?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^(\d+)\s+of\s+(\d+)\s*·\s*#(\d+)\s+at\s+(.+?)(?:\s+\(\+([^)]+)\))?$/,
+        (_m, cur, tot, seq, clock, dur) =>
+          cur + ' / ' + tot + ' · #' + seq + ' 于 ' + clock + (dur ? '（+' + formatDurationCn(dur) + '）' : '')
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^·\s*#(\d+)\s+at\s+(.+?)(?:\s+\(\+([^)]+)\))?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^·\s*#(\d+)\s+at\s+(.+?)(?:\s+\(\+([^)]+)\))?$/,
+        (_m, seq, clock, dur) =>
+          '· #' + seq + ' 于 ' + clock + (dur ? '（+' + formatDurationCn(dur) + '）' : '')
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
     if (/^(\d+)\s+of\s+(\d+)\s+tasks?\s+done$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^(\d+)\s+of\s+(\d+)\s+tasks?\s+done$/i, '$1 / $2 项任务已完成');
       cacheSet(trimmed, fixed);
@@ -2533,6 +2553,105 @@
 
     if (/^(\d+)\s+of\s+(\d+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^(\d+)\s+of\s+(\d+)$/i, '$1 / $2');
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Show\s+(\d+)\s+earlier\s+posts?\s*\((\d+)\s+older\)$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^Show\s+(\d+)\s+earlier\s+posts?\s*\((\d+)\s+older\)$/i, '显示 $1 条更早动态（共 $2 条更早）');
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Show\s+(\d+)\s+earlier\s+posts?(…|\.\.\.)?$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^Show\s+(\d+)\s+earlier\s+posts?(…|\.\.\.)?$/i, (_m, n, ell) => '显示 ' + n + ' 条更早动态' + (ell || ''));
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Loading\s+earlier\s+posts?(?:…|\.\.\.)\s*\((\d+)\s+older\)$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^Loading\s+earlier\s+posts?(?:…|\.\.\.)\s*\((\d+)\s+older\)$/i, '正在加载更早动态…（共 $1 条更早）');
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Retry\s+loading\s+(\d+)\s+earlier\s+posts?$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^Retry\s+loading\s+(\d+)\s+earlier\s+posts?$/i, '重试加载 $1 条更早动态');
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Loading\s+(\d+)\s+earlier\s+posts?(\.)?$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^Loading\s+(\d+)\s+earlier\s+posts?(\.)?$/i, (_m, n, dot) => '正在加载 ' + n + ' 条更早动态' + (dot ? '。' : ''));
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^(\d+)\s+earlier\s+posts?\s+could\s+not\s+be\s+loaded(\.)?$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^(\d+)\s+earlier\s+posts?\s+could\s+not\s+be\s+loaded(\.)?$/i, (_m, n, dot) => '无法加载 ' + n + ' 条更早动态' + (dot ? '。' : ''));
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Showing\s+latest\s+(\d+)\s+of\s+(\d+)\s+posts?$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^Showing\s+latest\s+(\d+)\s+of\s+(\d+)\s+posts?$/i, '当前显示最新 $1 / $2 条动态');
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^read\s+#(\d+)\s*·\s*updated\s+(.+)$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^read\s+#(\d+)\s*·\s*updated\s+(.+)$/i, (_m, seq, when) => {
+        const w = when.trim();
+        if (/^just\s+now$/i.test(w)) return '已读至 #' + seq + ' · 刚刚更新';
+        const agoMatch = w.match(/^(.+?)\s+ago$/i);
+        if (agoMatch) return '已读至 #' + seq + ' · ' + formatDurationCn(agoMatch[1]) + '前更新';
+        return '已读至 #' + seq + ' · 更新于 ' + w;
+      });
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^read\s+#(\d+)$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^read\s+#(\d+)$/i, '已读至 #$1');
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Last\s+change:\s*(.+)$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^Last\s+change:\s*(.+)$/, '最近变更：$1');
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^The\s+narrator\s+\(([^)]+)\)\s+was\s+stopped\.\s+Ask\s+the\s+coordinator\s+to\s+add\s+a\s+new\s+one\s+\(([^)]+)\)\.?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^The\s+narrator\s+\(([^)]+)\)\s+was\s+stopped\.\s+Ask\s+the\s+coordinator\s+to\s+add\s+a\s+new\s+one\s+\(([^)]+)\)\.?$/,
+        '旁白（$1）已停止。请让协调器添加新的旁白（$2）。'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^The\s+narrator['’]s\s+last\s+step\s+failed:\s*(.+)$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^The\s+narrator['’]s\s+last\s+step\s+failed:\s*(.+)$/, '旁白上一步执行失败：$1');
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^the\s+narrator['’]s\s+view\s+failed\s+\((.+)\)$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^the\s+narrator['’]s\s+view\s+failed\s+\((.+)\)$/i, '旁白视图加载失败（$1）');
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^#([A-Za-z0-9_.-]+)\s+is\s+archived:\s+this\s+addresses\s+nobody$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^#([A-Za-z0-9_.-]+)\s+is\s+archived:\s+this\s+addresses\s+nobody$/, '#$1 已归档：此提及不会通知任何人');
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Everyone\s+in\s+#([A-Za-z0-9_.-]+)$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^Everyone\s+in\s+#([A-Za-z0-9_.-]+)$/, '#$1 中的所有人');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -2683,7 +2802,15 @@
     }
 
     if (/^overview\s+·\s+from\s+the\s+narrator['’]s\s+notes\s+·\s+(.+)$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^overview\s+·\s+from\s+the\s+narrator['’]s\s+notes\s+·\s+(.+)$/i, '概览 · 来自旁白笔记 · $1');
+      const fixed = trimmed.replace(/^overview\s+·\s+from\s+the\s+narrator['’]s\s+notes\s+·\s+(.+)$/i, (_m, reason) => {
+        const r = reason.trim();
+        if (/^view\.html\s+is\s+over\s+64\s+KB$/i.test(r)) return '概览 · 来自旁白笔记 · view.html 超过 64 KB';
+        if (/^no\s+view\.html\s+yet$/i.test(r)) return '概览 · 来自旁白笔记 · 尚无 view.html';
+        if (/^loading\s+the\s+narrator\s+view$/i.test(r)) return '概览 · 来自旁白笔记 · 正在加载旁白视图';
+        const failM = r.match(/^the\s+narrator['’]s\s+view\s+failed\s+\((.+)\)$/i);
+        if (failM) return '概览 · 来自旁白笔记 · 旁白视图加载失败（' + failM[1] + '）';
+        return '概览 · 来自旁白笔记 · ' + reason;
+      });
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -4005,12 +4132,34 @@
   const SWARM_PROTECTED_CLASSES = [
     'msg-body', 'mention', 'msg-author', 'o2-mauth', 'chip-name', 'o2-wchip',
     'hv-nm', 'ov-who', 'o2-runt', 'o2-runsum', 'o2-runnote', 'o2-donem',
-    'o2-mnow', 'o2-mrole', 'o2-rcap', 'o2-tvcap', 'o2-thg', 'o2-sttxt'
+    'o2-mnow', 'o2-mrole', 'o2-rcap', 'o2-tvcap', 'o2-thg', 'o2-sttxt',
+    'swarm-title', 'sys-text'
   ];
+
+  function findSwarmTitleElement(el) {
+    let cur = el;
+    let depth = 0;
+    while (cur && cur !== document.body && depth < 4) {
+      if (cur.nodeType === Node.ELEMENT_NODE && cur.classList && cur.classList.contains('swarm-title')) {
+        return cur;
+      }
+      cur = cur.parentElement;
+      depth++;
+    }
+    return null;
+  }
+
+  function isUntitledSwarmTitle(el) {
+    const txt = readShortTextNoReflow(el, 32).trim();
+    return txt === 'Untitled swarm' || txt === '未命名 Swarm';
+  }
 
   function isSwarmProtectedElement(el) {
     if (!el) return false;
     if (el.classList) {
+      if (el.classList.contains('swarm-title')) {
+        return !isUntitledSwarmTitle(el);
+      }
       for (let i = 0; i < SWARM_PROTECTED_CLASSES.length; i++) {
         if (el.classList.contains(SWARM_PROTECTED_CLASSES[i])) return true;
       }
@@ -4748,6 +4897,12 @@
       return true;
     }
 
+    // Swarm 标题容器 (.swarm-title) 为动态复用节点：仅放行精确占位符 "Untitled swarm"，用户自定义标题一律保护且不写入 skipCache 防止缓存毒化
+    const swarmTitleEl = findSwarmTitleElement(element);
+    if (swarmTitleEl) {
+      return !isUntitledSwarmTitle(swarmTitleEl);
+    }
+
     // 斜杠命令与提及建议菜单触发词标签（动态复用节点，绝不写入 skipCache 防止缓存毒化）
     const isMenuOptionLabel = element.closest && element.closest('[data-testid="menu-option-label"]');
     if (isMenuOptionLabel) {
@@ -5153,7 +5308,12 @@
 
     let probe = 0;
     for (const a of anchors) {
-      if (!a.anchorText || a.anchorText.length < 2) return false;
+      const isReplayLeadingNum =
+        probe === 0 &&
+        /^\d+$/.test(a.anchorText) &&
+        /^\d+\s+of\s+\d+(?:\s*·|$)/i.test(key) &&
+        translated.indexOf(a.anchorText, 0) === 0;
+      if (!a.anchorText || (a.anchorText.length < 2 && !isReplayLeadingNum)) return false;
       let idx = translated.indexOf(a.anchorText, probe);
       let matchedText = a.anchorText;
       let shouldTranslateAnchor = false;
@@ -5219,6 +5379,26 @@
     }
   }
 
+  // 判定文本节点是否位于 Swarm 未读分割线内（<div class="divider" data-testid="swarm-unread-divider">New</div>）
+  function isSwarmUnreadDividerTextNode(node) {
+    let cur = node && node.parentElement;
+    let depth = 0;
+    while (cur && cur !== document.body && depth < 4) {
+      if (cur.nodeType === Node.ELEMENT_NODE) {
+        const tid = cur.getAttribute ? cur.getAttribute('data-testid') : null;
+        if (tid === 'swarm-unread-divider') return true;
+        if (cur.classList && cur.classList.contains('divider')) {
+          const tag = (cur.tagName || '').toUpperCase();
+          const role = cur.getAttribute ? cur.getAttribute('role') : null;
+          if (tag !== 'BUTTON' && role !== 'button') return true;
+        }
+      }
+      cur = cur.parentElement;
+      depth++;
+    }
+    return false;
+  }
+
   // 判定文本节点是否位于非按钮类角标胶囊内（如模型选择器 tagTitle 或步骤前缀 "New"）
   function isNewBadgeTextNode(node) {
     const parent = node && node.parentElement;
@@ -5236,9 +5416,11 @@
     if (!original || !original.trim()) return;
     if (translatedNodes.get(node) === original) return;
     const trimmed = original.trim();
-    const translated = (trimmed === 'New' && isNewBadgeTextNode(node))
-      ? replaceTrimmed(original, trimmed, '新')
-      : translateString(original);
+    const translated = (trimmed === 'New' && isSwarmUnreadDividerTextNode(node))
+      ? replaceTrimmed(original, trimmed, '新消息')
+      : (trimmed === 'New' && isNewBadgeTextNode(node))
+        ? replaceTrimmed(original, trimmed, '新')
+        : translateString(original);
     if (original !== translated) {
       node.nodeValue = translated;
       translatedNodes.set(node, translated);
