@@ -1535,16 +1535,16 @@
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    // 配额用量与完全刷新提示（支持 weekly/monthly/daily/hourly/5-hour，严格一次幂等，无双冒号与残留句点）
+    // 配额用量与完全刷新提示（支持 weekly/monthly/daily/hourly/5-hour，严格一次幂等，无双冒号、逗号残留与多余空格）
     if (/^(?:You have used some of your|您已使用了部分)\s*(?:weekly|monthly|5[- ]hour|five[- ]hour|hourly|daily|每周|每月|5\s*小时|五小时|每小时|每日)\s*(?:limit|限额)/i.test(trimmed)) {
       let fixed = trimmed
-        .replace(/^(?:You have used some of your|您已使用了部分)\s*(?:weekly|每周)\s*(?:limit|限额)[.。]?/i, '您已使用了部分每周限额。')
-        .replace(/^(?:You have used some of your|您已使用了部分)\s*(?:monthly|每月)\s*(?:limit|限额)[.。]?/i, '您已使用了部分每月限额。')
-        .replace(/^(?:You have used some of your|您已使用了部分)\s*(?:5[- ]hour|five[- ]hour|5\s*小时|五小时)\s*(?:limit|限额)[.。]?/i, '您已使用了部分 5 小时限额。')
-        .replace(/^(?:You have used some of your|您已使用了部分)\s*(?:hourly|每小时)\s*(?:limit|限额)[.。]?/i, '您已使用了部分每小时限额。')
-        .replace(/^(?:You have used some of your|您已使用了部分)\s*(?:daily|每日)\s*(?:limit|限额)[.。]?/i, '您已使用了部分每日限额。');
+        .replace(/^(?:You have used some of your|您已使用了部分)\s*(?:weekly|每周)\s*(?:limit|限额)[,，.。]?/i, '您已使用了部分每周限额。')
+        .replace(/^(?:You have used some of your|您已使用了部分)\s*(?:monthly|每月)\s*(?:limit|限额)[,，.。]?/i, '您已使用了部分每月限额。')
+        .replace(/^(?:You have used some of your|您已使用了部分)\s*(?:5[- ]hour|five[- ]hour|5\s*小时|五小时)\s*(?:limit|限额)[,，.。]?/i, '您已使用了部分 5 小时限额。')
+        .replace(/^(?:You have used some of your|您已使用了部分)\s*(?:hourly|每小时)\s*(?:limit|限额)[,，.。]?/i, '您已使用了部分每小时限额。')
+        .replace(/^(?:You have used some of your|您已使用了部分)\s*(?:daily|每日)\s*(?:limit|限额)[,，.。]?/i, '您已使用了部分每日限额。');
       fixed = fixed.replace(/\s*(?:It will fully refresh in|它将在以下时间后完全刷新)[：:\s]*(.+?)[.。]?$/i, (_m, rest) => {
-        return '它将在以下时间后完全刷新：' + formatDurationCn(rest);
+        return '它将在以下时间后完全刷新：' + formatDurationCn(rest).replace(/\s*,\s*/g, ' ').trim();
       });
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
@@ -1566,14 +1566,18 @@
         return /^\d/.test(cn) ? ` ${cn}限额` : `${cn}限额`;
       };
       const cleanDuration = (dur) => formatDurationCn(dur).replace(/\s*,\s*/g, ' ').trim();
+      const formatAfterDuration = (dur) => {
+        const d = cleanDuration(dur);
+        return (/^\d/.test(d) ? ' ' : '') + d;
+      };
 
-      // 句式 A: You have hit your <type> limit, it refreshes in <dur>. [If on a supported paid plan, ...]
+      // 句式 A: You have hit your <type> limit, it refreshes in <dur>[.] [If on a supported paid plan, ...]
       const hitRefreshMatch = trimmed.match(
-        /^You have hit your\s+(weekly|monthly|5[- ]hour|five[- ]hour|hourly|daily)\s+limit,\s*it refreshes in\s+(.+?)\.(?:\s+(If on a supported paid plan,\s*you can use AI credits in the interim or upgrade to a higher tier\.?))?$/i
+        /^You have hit your\s+(weekly|monthly|5[- ]hour|five[- ]hour|hourly|daily)\s+limit,\s*it refreshes in\s+([^.]+?)(?:\.(?:\s+(If on a supported paid plan,\s*you can use AI credits in the interim or upgrade to a higher tier\.?))?)?$/i
       );
       if (hitRefreshMatch) {
         const [, type, dur, paidPlanTail] = hitRefreshMatch;
-        let fixed = `您已达到${formatLimitPhrase(type)}，将在 ${cleanDuration(dur)}后刷新。`;
+        let fixed = `您已达到${formatLimitPhrase(type)}，将在${formatAfterDuration(dur)}后刷新。`;
         if (paidPlanTail) {
           fixed += '若您使用受支持的付费方案，在此期间可使用 AI 点数或升级至更高套餐。';
         }
@@ -1589,7 +1593,7 @@
         const [, typeA, typeB, typeC, dur] = hitNoApplyMatch;
         let fixed = `您已达到${formatLimitPhrase(typeA)}，当前不适用${formatLimitPhrase(typeB)}。`;
         if (typeC && dur) {
-          fixed += `您的${formatLimitPhrase(typeC)}将在 ${cleanDuration(dur)}后完全刷新。`;
+          fixed += `您的${formatLimitPhrase(typeC)}将在${formatAfterDuration(dur)}后完全刷新。`;
         }
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
@@ -1601,7 +1605,7 @@
       );
       if (fullRefreshMatch) {
         const [, type, dur] = fullRefreshMatch;
-        const fixed = `您的${formatLimitPhrase(type)}将在 ${cleanDuration(dur)}后完全刷新。`;
+        const fixed = `您的${formatLimitPhrase(type)}将在${formatAfterDuration(dur)}后完全刷新。`;
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
@@ -2080,12 +2084,6 @@
         const isGeneric = /^the ssh host$/i.test(h.trim());
         return isGeneric ? '如果该 SSH 主机是 Cloudtop，请通过以下入口打开：' : ('如果 ' + h + ' 是 Cloudtop，请通过以下入口打开：');
       });
-      cacheSet(trimmed, fixed);
-      return replaceTrimmed(text, trimmed, fixed);
-    }
-
-    if (/^Your Plan:\s*(.+)$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^Your Plan:\s*(.+)$/i, '您的计划：$1');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }

@@ -226,7 +226,15 @@ const dynamicChecks = [
   ],
   [
     'You have hit your 5-hour limit, it refreshes in < 1 minute.',
-    '您已达到 5 小时限额，将在 不到 1 分钟后刷新。',
+    '您已达到 5 小时限额，将在不到 1 分钟后刷新。',
+  ],
+  [
+    'You have hit your 5-hour limit, it refreshes in 4 hours, 30 minutes',
+    '您已达到 5 小时限额，将在 4 小时 30 分钟后刷新。',
+  ],
+  [
+    'You have used some of your weekly limit, it will fully refresh in 4 days, 12 hours.',
+    '您已使用了部分每周限额。它将在以下时间后完全刷新：4 天 12 小时',
   ],
   [
     'Your weekly limit will fully refresh in 1 day, 2 hours.',
