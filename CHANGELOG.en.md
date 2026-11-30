@@ -4,6 +4,25 @@ This document tracks all version releases, core architecture adaptations, and fe
 
 ---
 
+## v2.36.0.1 (2026-11-30) — Terminology Unification, v2.36.0 Quota-Exhaustion Rules, Deep Swarm Localization & Pure MIT i18n Corpus Exporter
+
+### 1. Community PR Integrations & Repository-Wide Terminology Unification (PR #101 `@Speechlessmanbilibili`, PR #102/#103 `@yangx378`, PR #107 `@Justin-Mai`)
+- **Voice Call Summary Fix & Unified Terminology (PR #101, Ticket-64)**: Fixed `Summarizing call…` mistranslation, unified **Artifacts → 产物**, **Account → 账户** (including main-process `remoteManager.js` org sign-in dialog), **Sandbox → 沙盒**, **Google DeepMind** brand casing, and full-width Chinese quotation marks with regression guards.
+- **v2.36.0 Model Quota-Exhaustion Rules & Legacy Comma Cleanup (PR #107 / Issue #104 / Issue #106)**: Added full dynamic coverage for `You have hit your <type> limit, it refreshes in <duration>.` (including optional paid-plan/AI credits suffix), `the 5-hour limit does not currently apply.`, and standalone `Your <type> limit will fully refresh in <duration>.`; polished `< 1 minute` spacing and eliminated comma artifacts in legacy `You have used some of your ... limit` sentences.
+- **Curated Live-Verified UI Copy & `Turbo` Permission Preset Alignment (PR #102 / PR #103, Ticket-65)**: Audited and curated **41** net-new live-verified UI strings from official `v2.36.0` frontend source (attachment size limits, plugin/diff/credential errors, `Virtual File Viewer`, `Directory Viewer`, `Reveal in Finder`, `Appears larger on mobile`); fixed `Connecting to language server...` regex preemption; aligned high-risk `Turbo / Turbo mode` permission preset across dictionary, dynamic selector, and tests to **「无限制 / 无限制模式」** to clearly differentiate from `Full Machine` (完整本机访问).
+
+### 2. Deep Swarm Sidecar Localization Alignment (Ticket-53 Expanded to 370 Assertions)
+- **Unread Divider & Custom Title Protection**: Fixed Swarm unread divider `New` mistranslation (`新建` → `新消息`); added `.swarm-title` and `.sys-text` to `SWARM_PROTECTED_CLASSES` so user-chosen swarm names (`Review`, `Build`, etc.) remain intact while preserving placeholder `Untitled swarm → 未命名 Swarm`.
+- **Pagination, Filters, Replay Counter & Narrator Notices**: Added **+36** static strings and dynamic templates covering `Show N earlier posts...`, `Showing latest N of M posts`, `Filters (active)`, `Clear filters`, `To no one`, `To @all`, `not on roster`, `watching`, `system:`, `Last change:`, single-digit & full replay counters (`N of M · #K at ...`), and narrator status/error notices.
+
+### 3. Pure MIT i18n Corpus Exporter for Upstream Collaboration (Ticket-66)
+- Added zero-dependency `scripts/export-i18n-corpus.js` (`npm run export:i18n`, outputting to gitignored `dist/i18n-corpus/`) to generate a clean, non-invasive 6-file pure-data bundle containing zero injection/binary code: `zh-CN.json` (5,363 sorted entries), `zh-CN.icu.json` (48 standard ICU MessageFormat templates), `GLOSSARY.md`, `manifest.json` (SHA-256 + version metadata), `README.md`, and `LICENSE` (MIT).
+
+### 4. End-to-End Verification & Slim Packaging
+- Dictionary expanded to **`5,363` keys (`0` duplicates, `0` case-insensitive value conflicts)**; `CURRENT_VERSION` strictly stays **`2.36.0`** to match official `v2.36.0` clients while `RELEASE_VERSION` bumps to **`2.36.0.1`**; rebuilt slim `app.asar.ready` at **`8,159,055` bytes (`7.78 MiB`)** with **73/73 TDD test suites 100% ALL GREEN**.
+
+---
+
 ## v2.36.0 (2026-11-28) — Official v2.36.0 Sync: Git Worktree Forking, Env Vars & Network Secrets, Feed Stream, Session Threads/FYI & Billing Notices
 
 ### 1. Official v2.36.0 Verification & Version Baseline Alignment (Merged PR #96 by `@Justin-Mai`, Curated PR #98 by `@mojingjing-git`, plus PR #92 by `@Jzhiyshen` & PR #93/#94 by `@omsd512-W`)

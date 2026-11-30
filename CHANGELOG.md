@@ -4,6 +4,25 @@
 
 ---
 
+## v2.36.0.1 (2026-11-30) — 术语全库统一、v2.36.0 额度耗尽新句式、Swarm 侧栏深度补全与纯 MIT 语料导出
+
+### 1. 社区 PR 协同整合与术语全库统一（PR #101 `@Speechlessmanbilibili`、PR #102/#103 `@yangx378`、PR #107 `@Justin-Mai`）
+- **语音通话摘要误译修正与全库术语统一（PR #101，Ticket-64）**：修正 `Summarizing call…` 语音通话摘要误译为“正在总结通话内容…”，并全库统一 **Artifacts → 产物**、**Account → 账户**（含主进程 `remoteManager.js` 组织登录弹窗）、**Sandbox → 沙盒**、**Google DeepMind** 品牌名及中文弯引号规范，新增词典级防回退回归守卫。
+- **v2.36.0 模型页额度耗尽新句式与旧限额逗号精修（PR #107 / Issue #104 / Issue #106）**：补齐 `You have hit your <type> limit, it refreshes in <duration>.`（含 `If on a supported paid plan, you can use AI credits in the interim or upgrade to a higher tier.`）、`the 5-hour limit does not currently apply.` 及独立 `Your <type> limit will fully refresh in <duration>.` 动态规则；修复 `< 1 minute` 空格排版与旧规则 `You have used some of your ... limit` 遇英文逗号及多单位时长时的逗号残留。
+- **精选实机 UI 词条补充与 Turbo 权限档位译法统一（PR #102 / PR #103，Ticket-65）**：对照 `v2.36.0` 官方前端源码精选吸收 **41 条**实机验证净新增 UI 词条（附件大小超限、插件/Diff/凭据错误、`Virtual File Viewer`、`Directory Viewer`、`Reveal in Finder`、`Appears larger on mobile` 等）；修复 `Connecting to language server...` 被通用正则截胡导致夹生的问题；结合现有 `Full Machine`（完整本机访问）档位区分度，将高风险权限档位 `Turbo / Turbo mode` 全链路统一为 **「无限制 / 无限制模式」**（同步更新词典、权限预设选择器正则与历史测试）。
+
+### 2. Swarm 多智能体侧栏深度汉化对齐（Ticket-53 扩展至 370 项断言）
+- **未读分割线与标题防误翻加固**：修复 Swarm 未读分割线 `New` 落入 `lowerDictionary` 误翻为“新建”的问题（现精准译为 **“新消息”**）；将 `.swarm-title` 与 `.sys-text` 纳入 `SWARM_PROTECTED_CLASSES` 防止用户自定义 Swarm 标题（如 `Review` / `Build`）被误翻，同时保留默认占位 `Untitled swarm → 未命名 Swarm`。
+- **分页、筛选、回放计数与旁白提示全量补齐**：新增 **+36 条**静态词条及多组动态规则，覆盖 `Show N earlier posts...`、`Showing latest N of M posts`、`Filters (active)`、`Clear filters`、`To no one`、`To @all`、`not on roster`、`watching`、`system:`（修正为“系统：”）、`Last change:`、单数字/完整回放计数 `N of M · #K at ...` 与旁白异常提示。
+
+### 3. 官方上游协作纯 MIT 语料导出脚本（Ticket-66）
+- 新增零依赖导出脚本 `scripts/export-i18n-corpus.js`（绑定命令 `npm run export:i18n`，输出至已 gitignore 的 `dist/i18n-corpus/`），一键生成零注入代码、零二进制的纯语言资产 6 件套：`zh-CN.json`（5,363 条排序精确词条）、`zh-CN.icu.json`（48 组标准 ICU MessageFormat 动态模板）、`GLOSSARY.md`（中英术语规范表）、`manifest.json`（含 SHA-256 与版本元数据）、`README.md` 与 `LICENSE`（MIT），便于社区共享与上游官方对接。
+
+### 4. 全链路验证与轻量打包规格
+- 词典扩充至 **`5,363` 键 `0` 重复、`0` 大小写值冲突**；`CURRENT_VERSION` 严格保持 **`2.36.0`** 以无缝匹配官方 `v2.36.0` 客户端版本校验，`RELEASE_VERSION` 升级至 **`2.36.0.1`**；重编瘦身 `app.asar.ready` 体积为 **`8,159,055` 字节（`7.78 MiB`）**，全工程 **73/73 组 TDD 自动化测试套件 100% ALL GREEN**。
+
+---
+
 ## v2.36.0 (2026-11-28) — 全面适配官方 2.36.0 版本：Git Worktree 对话派生、环境变量与网络密钥管理、Feed 动态流与会话线程/FYI 汉化
 
 ### 1. 官方 v2.36.0 差异核验与版本基线对齐（整合 PR #96 `@Justin-Mai`、精选吸收 PR #98 `@mojingjing-git`，并囊括自 v2.35.2 以来的 PR #92 `@Jzhiyshen`、PR #93/#94 `@omsd512-W`）
