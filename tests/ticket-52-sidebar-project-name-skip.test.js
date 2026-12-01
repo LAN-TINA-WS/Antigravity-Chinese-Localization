@@ -643,7 +643,7 @@ translateNode(composerTopToolbar);
 
 assert.equal(triggerDevText.nodeValue, 'Developer', '输入框上方项目选择器触发按钮项目名 Developer 必须跳过');
 assert.equal(triggerDevIconLigature.nodeValue, 'folder', '项目选择器触发按钮 google-symbols 图标 ligature 不得被误译');
-assert.equal(triggerDevBtn.getAttribute('aria-label'), 'Select project, current: Developer');
+assert.equal(triggerDevBtn.getAttribute('aria-label'), '选择项目，当前：Developer', '辅助名称只翻译前缀，保留项目名');
 assert.equal(triggerRunText.nodeValue, 'Run', '输入框上方项目选择器命中 isActionPill 的项目名 Run 必须跳过');
 assert.equal(triggerFolderNamedNoProjectText.nodeValue, 'No Project', '带 data-project-icon 且名为 No Project 的真实目录必须跳过');
 assert.equal(triggerWarningDevText.nodeValue, 'Developer', 'warning 警告态下的真实项目名 Developer 必须跳过');

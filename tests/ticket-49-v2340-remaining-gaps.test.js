@@ -24,7 +24,7 @@ function check(desc, actual, expected) {
   }
 }
 
-const { translateString } = loadTranslatorSandbox();
+const { translateString, translateNode } = loadTranslatorSandbox();
 
 // -----------------------------------------------------------------------------
 // 1. 内置技能卡片描述（2.34.0 新增技能，上游 055ca22 未收录）
@@ -71,6 +71,70 @@ check(
 // -----------------------------------------------------------------------------
 console.log('--- 2. 插件描述与遗漏词条 ---');
 check('插件卡 Swarm 描述', translateString('Unlock the power of agent swarms.'), '解锁智能体集群的全部能力。');
+// 实机确认的 v2.37.0 扩展市场词条与 aria-label 通用规则（吸收自 PR #112 并泛化升级）
+const marketplaceCopy = [
+  ['Featured', '精选'],
+  ['Agent skills, databases, and interactive viewers for scientific research.', '用于科学研究的智能体技能、数据库和交互式查看器。'],
+  ['Antigravity for science highlights, and an overview of the main science plugins.', 'Antigravity 科研亮点与核心科研插件概览。'],
+  ['Scientific Literature', '科学文献'],
+  ['Search, synthesize, and review scientific literature, clinical trials, and preprints.', '检索、综合和审阅科学文献、临床试验和预印本。'],
+  ['Structural Biology', '结构生物学'],
+  ['Tools to analyze protein sequence, structure, function, interactions, and pathways.', '用于分析蛋白质序列、结构、功能、相互作用及通路的工具。'],
+  ['Genomics', '基因组学'],
+  ['AlphaGenome and major genetics databases to analyze DNA variants, gene regulation, and links between genes and disease.', '使用 AlphaGenome 和主要遗传数据库分析 DNA 变异、基因调控及基因与疾病的关联。'],
+  ['Chemistry', '化学'],
+  ['Tools to work with molecules, their properties, and the data associated with them.', '处理分子、分子性质和相关数据的工具。'],
+  ['Mass Spectrometry', '质谱分析'],
+  ['Collection of tools for tandem mass spectrometry (MS/MS) analysis, including spectrum preprocessing, GNPS and MoNA spectral library search, SIRIUS formula prediction, and MetFrag and MAGMa fragment annotation.', '用于串联质谱（MS/MS）分析的工具集，包括谱图预处理、GNPS 和 MoNA 谱库检索、SIRIUS 分子式预测，以及 MetFrag 和 MAGMa 碎片注释。'],
+  ['Build applications and shell workflows with the Gemini Interactions API, Decisions API, Live API, Genie 4 interactive worlds, and Gemini API CLI, including text, image, video, speech, and music generation, managed agents, and real-time multimodal streaming.', '使用 Gemini Interactions API、Decisions API、Live API、Genie 4 交互世界和 Gemini API CLI 构建应用与终端工作流。支持生成文本、图像、视频、语音和音乐，以及托管智能体与实时多模态流传输。'],
+  ['Connect Antigravity to your ClickUp workspace — manage tasks, track time, and collaborate with your team without switching context.', '将 Antigravity 连接到 ClickUp 工作区，直接管理任务、记录工时并与团队协作。'],
+  ['Build, test, and debug Docusign integrations with developer skills for authentication, template-based signing, envelope status, and troubleshooting.', '构建、测试和调试 Docusign 集成。开发技能涵盖身份验证、模板签署、签署文件包状态和故障排查。'],
+  ['Add authentication and user management with Clerk. Skills for setup, frameworks, organizations, billing, webhooks, and testing, plus the Clerk MCP server.', '使用 Clerk 添加身份验证和用户管理。包含用于配置、框架集成、组织、计费、Webhook 与测试的技能，以及 Clerk MCP 服务器。'],
+  ['Build, test, and manage n8n workflows and Agents through your instance MCP server. Use official skills for node setup, credentials, and debugging.', '通过 n8n 实例的 MCP 服务器构建、测试和管理工作流及智能体。使用官方技能进行节点配置、凭据管理和调试。'],
+  ["Salaries, jobs & career advice. Levels.fyi is your career companion to ensure you get paid fairly and find jobs you'll love.", '通过 Levels.fyi 查看薪酬和职位信息、获取职业建议，了解合理薪资并寻找心仪工作。'],
+  ['Read-only marketing analytics: report spend, conversions, CPA and ROAS across ad platforms, GA4 and Search Console. It never changes your accounts.', '只读营销分析：跨广告平台、GA4 和 Search Console 汇总支出、转化、单次转化费用（CPA）和广告支出回报率（ROAS），不会更改你的账户数据。'],
+  ['Manage Any.do personal tasks, workspace boards and sections, subtasks, reminders, and connected calendar events from your agent.', '通过智能体管理 Any.do 的个人任务、工作区看板和分区、子任务、提醒及已连接的日历活动。'],
+  ['Search European procurement data and manage your tender pipeline.', '检索欧洲采购数据并管理投标流程。'],
+  ['Research U.S. case law, statutes, regulations, and court rules. Find authorities, check quotations against opinions, and see how later courts cite a case.', '检索美国判例、成文法、法规和法院规则。查找权威依据，对照判决意见核验引文，查看后续判决如何引用案件。'],
+];
+for (const [original, expected] of marketplaceCopy) {
+  check('市场词条：' + original.slice(0, 52), translateString(original), expected);
+}
+for (const [original, expected] of [
+  ['Plugins in Featured', '精选插件'],
+  ['Plugins in Science', '科学研究插件'],
+  ['Plugins in Google Workspace', 'Google Workspace 插件'],
+  ['Details for Firebase', '查看 Firebase 的详情'],
+  ['Details for Canva', '查看 Canva 的详情'],
+  ['Details for ClickUp $&', '查看 ClickUp $& 的详情'],
+  ['Install Atlassian Teamwork Graph CLI', '安装 Atlassian Teamwork Graph CLI'],
+  ['Install Google Workspace CLI', '安装 Google Workspace CLI'],
+]) {
+  const attrs = { 'aria-label': original };
+  translateNode({
+    nodeType: 1,
+    tagName: 'BUTTON',
+    childNodes: [],
+    hasAttribute: (name) => Object.hasOwn(attrs, name),
+    getAttribute: (name) => attrs[name] ?? null,
+    setAttribute: (name, value) => { attrs[name] = value; },
+  });
+  check('市场通用 aria-label：' + original, attrs['aria-label'], expected);
+}
+for (const [source, expected] of [
+  ['Install Scientific Literature', '安装 科学文献'],
+  ['Install Structural Biology', '安装 结构生物学'],
+  ['Install Genomics', '安装 基因组学'],
+  ['Install Chemistry', '安装 化学'],
+  ['Install Mass Spectrometry', '安装 质谱分析'],
+]) {
+  check('市场安装按钮：' + source, translateString(source), expected);
+}
+for (const brand of ['Firebase', 'Docusign', 'Clerk', 'Levels.fyi', 'Any.do', 'n8n', 'ClickUp']) {
+  check('市场插件品牌名：' + brand, translateString(brand), brand);
+}
+check('普通文本节点的 Details for 不误译', translateString('Details for my workflow'), 'Details for my workflow');
+check('普通文本节点的 Plugins in 不误译', translateString('Plugins in this workspace'), 'Plugins in this workspace');
 const misc = [
   ['e.g. work', '例如：work'],
   ['e.g., curl', '例如：curl'],

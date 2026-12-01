@@ -1752,7 +1752,21 @@
     }
 
     if (/^Select project, current: (.+)$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^Select project, current: (.+)$/i, (_m, v) => '选择项目，当前：' + v);
+      const fixed = trimmed.replace(/^Select project, current: (.+)$/i, (_m, v) =>
+        '选择项目，当前：' + (v === 'No Project' ? '无项目' : v)
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Where the agent runs, current: (.+)$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^Where the agent runs, current: (.+)$/, (_m, current) => {
+        const mLoc = current.match(/^(This Computer|Remote)(?=$| \()/);
+        const locCn = mLoc
+          ? (mLoc[1] === 'This Computer' ? '本机' : '远程') + current.slice(mLoc[1].length)
+          : current;
+        return '智能体运行位置，当前：' + locCn;
+      });
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -5607,7 +5621,7 @@
   const COMPOSER_ARIA_ALLOWED = new Set(['Message input']);
   const VOICE_BUTTON_ARIA_ALLOWED = new Set(['Start Voice mode', 'End Voice mode']);
 
-  function isNonComposerProtectedSelf(cur) {
+  function isNonComposerProtectedSelf(cur, ignoreCursorText = false) {
     if (!cur || cur.nodeType !== Node.ELEMENT_NODE) return false;
     const curTag = (cur.tagName || '').toUpperCase();
     if (CODE_OR_LITERAL_TAGS.has(curTag) || curTag === 'SCRIPT' || curTag === 'STYLE' || curTag === 'NOSCRIPT' || isFontIconElement(cur) || isSwarmProtectedElement(cur) || isProtectedMarkdownElement(cur)) {
@@ -5633,7 +5647,7 @@
       cur.classList.contains('thinking-content') ||
       cur.classList.contains('thought-box') ||
       cur.classList.contains('cursor-edit') ||
-      cur.classList.contains('cursor-text') ||
+      (!ignoreCursorText && cur.classList.contains('cursor-text')) ||
       cur.classList.contains('monaco-editor') ||
       cur.classList.contains('editor-instance') ||
       cur.classList.contains('katex') ||
@@ -5667,20 +5681,49 @@
     return false;
   }
 
+  function hasEditableAncestor(node) {
+    let cur = node ? node.parentElement : null;
+    while (cur && cur !== document.body) {
+      if (isEditableSurface(cur)) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
   function translateComposerLabel(node, skipAncestorCheck = false) {
     if (!node || node.nodeType !== Node.ELEMENT_NODE || !node.getAttribute) return;
     const label = node.getAttribute('aria-label');
     if (!label) return;
     const trimmed = label.trim();
     const upperTag = (node.tagName || '').toUpperCase();
+    const role = node.getAttribute('role');
+    const testId = node.getAttribute('data-testid');
     let eligible = false;
+    let isComposerSurface = false;
+    let isSelfSkippedControl = false;
     if (COMPOSER_ARIA_ALLOWED.has(trimmed)) {
-      const role = node.getAttribute('role');
       eligible = role === 'textbox' || role === 'combobox' || upperTag === 'TEXTAREA';
+      isComposerSurface = eligible && isEditableSurface(node);
     } else if (VOICE_BUTTON_ARIA_ALLOWED.has(trimmed)) {
       eligible = upperTag === 'BUTTON';
+    } else if (upperTag === 'BUTTON' && testId === 'project-selector-trigger' && trimmed.startsWith('Select project, current: ')) {
+      eligible = true;
+      isSelfSkippedControl = true;
+    } else if (upperTag === 'SVG' && role === 'img' && trimmed === 'Remote Control link') {
+      eligible = true;
+      isSelfSkippedControl = true;
     }
-    if (!eligible || (!skipAncestorCheck && isProtectedFromComposerLabel(node))) return;
+    if (!eligible) return;
+    if (isComposerSurface) {
+      // 官方 Lexical 编辑器本体带有 cursor-text 交互样式：仅豁免其自身 cursor-text，严格复用全部祖先保护链并拒绝嵌套编辑区
+      if (isNonComposerProtectedSelf(node, true) || hasEditableAncestor(node)) return;
+      if (!skipAncestorCheck && isProtectedFromComposerLabel(node.parentElement)) return;
+    } else if (isSelfSkippedControl) {
+      // project-selector-trigger 与二维码 SVG 自身命中保护剪枝，仅校验其父级祖先不在代码/消息隔离区内
+      if (!skipAncestorCheck && isProtectedFromComposerLabel(node.parentElement)) return;
+    } else if (!skipAncestorCheck && isProtectedFromComposerLabel(node)) {
+      return;
+    }
     const translated = translateString(label);
     if (translated && translated !== label) {
       node.setAttribute('aria-label', translated);
@@ -5708,12 +5751,25 @@
 
   function translateComposerLabelsInSubtree(rootNode) {
     if (!rootNode || rootNode.nodeType !== Node.ELEMENT_NODE) return;
+    if (isEditableSurface(rootNode)) {
+      translateComposerLabel(rootNode, false);
+      return;
+    }
     if (isProtectedFromComposerLabel(rootNode)) return;
     const walk = (el) => {
-      if (!el || el.nodeType !== Node.ELEMENT_NODE || isNonComposerProtectedSelf(el)) return;
+      if (!el || el.nodeType !== Node.ELEMENT_NODE) return;
+      if (isEditableSurface(el)) {
+        // 抵达真实编辑区本体（contenteditable / Lexical）后仅尝试翻译其自身无障碍标签并立即剪枝，绝不遍历用户草稿子节点
+        translateComposerLabel(el, true);
+        return;
+      }
+      const elTag = (el.tagName || '').toUpperCase();
+      if ((elTag === 'BUTTON' && el.getAttribute && el.getAttribute('data-testid') === 'project-selector-trigger') || elTag === 'SVG') {
+        translateComposerLabel(el, true);
+        return;
+      }
+      if (isNonComposerProtectedSelf(el)) return;
       translateComposerLabel(el, true);
-      // 抵达真实编辑区本体（contenteditable / Lexical）后立即剪枝，绝不遍历用户粘贴的大量草稿子节点
-      if (isEditableSurface(el)) return;
       if (el.shadowRoot) {
         observeRoot(el.shadowRoot);
         const srChildren = el.shadowRoot.childNodes;
@@ -5729,20 +5785,43 @@
     walk(rootNode);
   }
 
-  // 仅限 aria-label 属性的插件/主题动作标签（避免正文标题如 "Adding React Router" / "Enabling Dark Mode" 被误译）
+  // 仅限 aria-label 属性的插件/主题/市场动作标签（避免正文标题如 "Adding React Router" / "Details for my workflow" 被误译）
   function translateAriaActionLabel(text) {
     if (!text || typeof text !== 'string') return text;
     const trimmed = text.trim();
     const mAria = trimmed.match(/^(Adding|Enabling|Apply|Applied)\s+([^\r\n]{1,80})$/);
-    if (!mAria) return text;
-    const prefixMap = {
-      Adding: '正在添加 ',
-      Enabling: '正在启用 ',
-      Apply: '应用 ',
-      Applied: '已应用 '
-    };
-    const fixed = prefixMap[mAria[1]] + mAria[2];
-    return replaceTrimmed(text, trimmed, fixed);
+    if (mAria) {
+      const prefixMap = {
+        Adding: '正在添加 ',
+        Enabling: '正在启用 ',
+        Apply: '应用 ',
+        Applied: '已应用 '
+      };
+      const fixed = prefixMap[mAria[1]] + mAria[2];
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+    const mPluginsIn = trimmed.match(/^Plugins in ([^\r\n]{1,80})$/);
+    if (mPluginsIn) {
+      const cat = mPluginsIn[1];
+      const catCn = translateString(cat);
+      const fixed = cat === 'Featured'
+        ? '精选插件'
+        : (/[A-Za-z0-9]$/.test(catCn) ? catCn + ' 插件' : catCn + '插件');
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+    const mDetailsFor = trimmed.match(/^Details for ([^\r\n]{1,80})$/);
+    if (mDetailsFor) {
+      const targetCn = translateString(mDetailsFor[1]);
+      const fixed = '查看 ' + targetCn + ' 的详情';
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+    const mInstall = trimmed.match(/^Install ([^\r\n.!?]{1,80})$/);
+    if (mInstall && !/\b(?:or|and|to|in|from|with|for|into|on|by)\b/i.test(mInstall[1])) {
+      const targetCn = translateString(mInstall[1]);
+      const fixed = '安装 ' + targetCn;
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+    return text;
   }
 
   function translateElementAttr(el, attrName) {

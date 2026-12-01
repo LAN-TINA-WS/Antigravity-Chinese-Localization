@@ -261,6 +261,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Available Plugins": "可用插件",
     "All Plugins": "全部插件",
     "Featured Plugins": "精选插件",
+    "Featured": "精选",
     "Search plugins...": "搜索插件...",
     "Search plugins": "搜索插件",
     "No plugins found": "未找到相关插件",
@@ -273,6 +274,16 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Plugin details": "插件详情",
     "View details": "查看详情",
     "View Documentation": "查看文档",
+    "Build applications and shell workflows with the Gemini Interactions API, Decisions API, Live API, Genie 4 interactive worlds, and Gemini API CLI, including text, image, video, speech, and music generation, managed agents, and real-time multimodal streaming.": "使用 Gemini Interactions API、Decisions API、Live API、Genie 4 交互世界和 Gemini API CLI 构建应用与终端工作流。支持生成文本、图像、视频、语音和音乐，以及托管智能体与实时多模态流传输。",
+    "Connect Antigravity to your ClickUp workspace — manage tasks, track time, and collaborate with your team without switching context.": "将 Antigravity 连接到 ClickUp 工作区，直接管理任务、记录工时并与团队协作。",
+    "Build, test, and debug Docusign integrations with developer skills for authentication, template-based signing, envelope status, and troubleshooting.": "构建、测试和调试 Docusign 集成。开发技能涵盖身份验证、模板签署、签署文件包状态和故障排查。",
+    "Add authentication and user management with Clerk. Skills for setup, frameworks, organizations, billing, webhooks, and testing, plus the Clerk MCP server.": "使用 Clerk 添加身份验证和用户管理。包含用于配置、框架集成、组织、计费、Webhook 与测试的技能，以及 Clerk MCP 服务器。",
+    "Build, test, and manage n8n workflows and Agents through your instance MCP server. Use official skills for node setup, credentials, and debugging.": "通过 n8n 实例的 MCP 服务器构建、测试和管理工作流及智能体。使用官方技能进行节点配置、凭据管理和调试。",
+    "Salaries, jobs & career advice. Levels.fyi is your career companion to ensure you get paid fairly and find jobs you'll love.": "通过 Levels.fyi 查看薪酬和职位信息、获取职业建议，了解合理薪资并寻找心仪工作。",
+    "Read-only marketing analytics: report spend, conversions, CPA and ROAS across ad platforms, GA4 and Search Console. It never changes your accounts.": "只读营销分析：跨广告平台、GA4 和 Search Console 汇总支出、转化、单次转化费用（CPA）和广告支出回报率（ROAS），不会更改你的账户数据。",
+    "Manage Any.do personal tasks, workspace boards and sections, subtasks, reminders, and connected calendar events from your agent.": "通过智能体管理 Any.do 的个人任务、工作区看板和分区、子任务、提醒及已连接的日历活动。",
+    "Search European procurement data and manage your tender pipeline.": "检索欧洲采购数据并管理投标流程。",
+    "Research U.S. case law, statutes, regulations, and court rules. Find authorities, check quotations against opinions, and see how later courts cite a case.": "检索美国判例、成文法、法规和法院规则。查找权威依据，对照判决意见核验引文，查看后续判决如何引用案件。",
     "Bundled Skills": "内置技能",
     "Bundled Rules": "内置规则",
     "Bundled MCP Servers": "内置 MCP 服务器",
@@ -314,6 +325,18 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Using the Antigravity Python SDK to build AI agents": "使用官方 Antigravity Python SDK 构建自定义 AI 智能体",
     "build AI agents": "构建 AI 智能体",
     "Science": "科学研究",
+    "Agent skills, databases, and interactive viewers for scientific research.": "用于科学研究的智能体技能、数据库和交互式查看器。",
+    "Antigravity for science highlights, and an overview of the main science plugins.": "Antigravity 科研亮点与核心科研插件概览。",
+    "Scientific Literature": "科学文献",
+    "Search, synthesize, and review scientific literature, clinical trials, and preprints.": "检索、综合和审阅科学文献、临床试验和预印本。",
+    "Structural Biology": "结构生物学",
+    "Tools to analyze protein sequence, structure, function, interactions, and pathways.": "用于分析蛋白质序列、结构、功能、相互作用及通路的工具。",
+    "Genomics": "基因组学",
+    "AlphaGenome and major genetics databases to analyze DNA variants, gene regulation, and links between genes and disease.": "使用 AlphaGenome 和主要遗传数据库分析 DNA 变异、基因调控及基因与疾病的关联。",
+    "Chemistry": "化学",
+    "Tools to work with molecules, their properties, and the data associated with them.": "处理分子、分子性质和相关数据的工具。",
+    "Mass Spectrometry": "质谱分析",
+    "Collection of tools for tandem mass spectrometry (MS/MS) analysis, including spectrum preprocessing, GNPS and MoNA spectral library search, SIRIUS formula prediction, and MetFrag and MAGMa fragment annotation.": "用于串联质谱（MS/MS）分析的工具集，包括谱图预处理、GNPS 和 MoNA 谱库检索、SIRIUS 分子式预测，以及 MetFrag 和 MAGMa 碎片注释。",
     "Curated collection of agent skills for science.": "专为科学计算、学术研究与实验探索精选的智能体技能集合。",
     "Curated collection of agent skills for science": "专为科学计算、学术研究与实验探索精选的智能体技能集合",
     "agent skills for science": "科学研究智能体技能",
@@ -7309,7 +7332,21 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     }
 
     if (/^Select project, current: (.+)$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^Select project, current: (.+)$/i, (_m, v) => '选择项目，当前：' + v);
+      const fixed = trimmed.replace(/^Select project, current: (.+)$/i, (_m, v) =>
+        '选择项目，当前：' + (v === 'No Project' ? '无项目' : v)
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Where the agent runs, current: (.+)$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^Where the agent runs, current: (.+)$/, (_m, current) => {
+        const mLoc = current.match(/^(This Computer|Remote)(?=$| \()/);
+        const locCn = mLoc
+          ? (mLoc[1] === 'This Computer' ? '本机' : '远程') + current.slice(mLoc[1].length)
+          : current;
+        return '智能体运行位置，当前：' + locCn;
+      });
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -11164,7 +11201,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
   const COMPOSER_ARIA_ALLOWED = new Set(['Message input']);
   const VOICE_BUTTON_ARIA_ALLOWED = new Set(['Start Voice mode', 'End Voice mode']);
 
-  function isNonComposerProtectedSelf(cur) {
+  function isNonComposerProtectedSelf(cur, ignoreCursorText = false) {
     if (!cur || cur.nodeType !== Node.ELEMENT_NODE) return false;
     const curTag = (cur.tagName || '').toUpperCase();
     if (CODE_OR_LITERAL_TAGS.has(curTag) || curTag === 'SCRIPT' || curTag === 'STYLE' || curTag === 'NOSCRIPT' || isFontIconElement(cur) || isSwarmProtectedElement(cur) || isProtectedMarkdownElement(cur)) {
@@ -11190,7 +11227,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
       cur.classList.contains('thinking-content') ||
       cur.classList.contains('thought-box') ||
       cur.classList.contains('cursor-edit') ||
-      cur.classList.contains('cursor-text') ||
+      (!ignoreCursorText && cur.classList.contains('cursor-text')) ||
       cur.classList.contains('monaco-editor') ||
       cur.classList.contains('editor-instance') ||
       cur.classList.contains('katex') ||
@@ -11224,20 +11261,49 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     return false;
   }
 
+  function hasEditableAncestor(node) {
+    let cur = node ? node.parentElement : null;
+    while (cur && cur !== document.body) {
+      if (isEditableSurface(cur)) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
   function translateComposerLabel(node, skipAncestorCheck = false) {
     if (!node || node.nodeType !== Node.ELEMENT_NODE || !node.getAttribute) return;
     const label = node.getAttribute('aria-label');
     if (!label) return;
     const trimmed = label.trim();
     const upperTag = (node.tagName || '').toUpperCase();
+    const role = node.getAttribute('role');
+    const testId = node.getAttribute('data-testid');
     let eligible = false;
+    let isComposerSurface = false;
+    let isSelfSkippedControl = false;
     if (COMPOSER_ARIA_ALLOWED.has(trimmed)) {
-      const role = node.getAttribute('role');
       eligible = role === 'textbox' || role === 'combobox' || upperTag === 'TEXTAREA';
+      isComposerSurface = eligible && isEditableSurface(node);
     } else if (VOICE_BUTTON_ARIA_ALLOWED.has(trimmed)) {
       eligible = upperTag === 'BUTTON';
+    } else if (upperTag === 'BUTTON' && testId === 'project-selector-trigger' && trimmed.startsWith('Select project, current: ')) {
+      eligible = true;
+      isSelfSkippedControl = true;
+    } else if (upperTag === 'SVG' && role === 'img' && trimmed === 'Remote Control link') {
+      eligible = true;
+      isSelfSkippedControl = true;
     }
-    if (!eligible || (!skipAncestorCheck && isProtectedFromComposerLabel(node))) return;
+    if (!eligible) return;
+    if (isComposerSurface) {
+      // 官方 Lexical 编辑器本体带有 cursor-text 交互样式：仅豁免其自身 cursor-text，严格复用全部祖先保护链并拒绝嵌套编辑区
+      if (isNonComposerProtectedSelf(node, true) || hasEditableAncestor(node)) return;
+      if (!skipAncestorCheck && isProtectedFromComposerLabel(node.parentElement)) return;
+    } else if (isSelfSkippedControl) {
+      // project-selector-trigger 与二维码 SVG 自身命中保护剪枝，仅校验其父级祖先不在代码/消息隔离区内
+      if (!skipAncestorCheck && isProtectedFromComposerLabel(node.parentElement)) return;
+    } else if (!skipAncestorCheck && isProtectedFromComposerLabel(node)) {
+      return;
+    }
     const translated = translateString(label);
     if (translated && translated !== label) {
       node.setAttribute('aria-label', translated);
@@ -11265,12 +11331,25 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
 
   function translateComposerLabelsInSubtree(rootNode) {
     if (!rootNode || rootNode.nodeType !== Node.ELEMENT_NODE) return;
+    if (isEditableSurface(rootNode)) {
+      translateComposerLabel(rootNode, false);
+      return;
+    }
     if (isProtectedFromComposerLabel(rootNode)) return;
     const walk = (el) => {
-      if (!el || el.nodeType !== Node.ELEMENT_NODE || isNonComposerProtectedSelf(el)) return;
+      if (!el || el.nodeType !== Node.ELEMENT_NODE) return;
+      if (isEditableSurface(el)) {
+        // 抵达真实编辑区本体（contenteditable / Lexical）后仅尝试翻译其自身无障碍标签并立即剪枝，绝不遍历用户草稿子节点
+        translateComposerLabel(el, true);
+        return;
+      }
+      const elTag = (el.tagName || '').toUpperCase();
+      if ((elTag === 'BUTTON' && el.getAttribute && el.getAttribute('data-testid') === 'project-selector-trigger') || elTag === 'SVG') {
+        translateComposerLabel(el, true);
+        return;
+      }
+      if (isNonComposerProtectedSelf(el)) return;
       translateComposerLabel(el, true);
-      // 抵达真实编辑区本体（contenteditable / Lexical）后立即剪枝，绝不遍历用户粘贴的大量草稿子节点
-      if (isEditableSurface(el)) return;
       if (el.shadowRoot) {
         observeRoot(el.shadowRoot);
         const srChildren = el.shadowRoot.childNodes;
@@ -11286,20 +11365,43 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     walk(rootNode);
   }
 
-  // 仅限 aria-label 属性的插件/主题动作标签（避免正文标题如 "Adding React Router" / "Enabling Dark Mode" 被误译）
+  // 仅限 aria-label 属性的插件/主题/市场动作标签（避免正文标题如 "Adding React Router" / "Details for my workflow" 被误译）
   function translateAriaActionLabel(text) {
     if (!text || typeof text !== 'string') return text;
     const trimmed = text.trim();
     const mAria = trimmed.match(/^(Adding|Enabling|Apply|Applied)\s+([^\r\n]{1,80})$/);
-    if (!mAria) return text;
-    const prefixMap = {
-      Adding: '正在添加 ',
-      Enabling: '正在启用 ',
-      Apply: '应用 ',
-      Applied: '已应用 '
-    };
-    const fixed = prefixMap[mAria[1]] + mAria[2];
-    return replaceTrimmed(text, trimmed, fixed);
+    if (mAria) {
+      const prefixMap = {
+        Adding: '正在添加 ',
+        Enabling: '正在启用 ',
+        Apply: '应用 ',
+        Applied: '已应用 '
+      };
+      const fixed = prefixMap[mAria[1]] + mAria[2];
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+    const mPluginsIn = trimmed.match(/^Plugins in ([^\r\n]{1,80})$/);
+    if (mPluginsIn) {
+      const cat = mPluginsIn[1];
+      const catCn = translateString(cat);
+      const fixed = cat === 'Featured'
+        ? '精选插件'
+        : (/[A-Za-z0-9]$/.test(catCn) ? catCn + ' 插件' : catCn + '插件');
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+    const mDetailsFor = trimmed.match(/^Details for ([^\r\n]{1,80})$/);
+    if (mDetailsFor) {
+      const targetCn = translateString(mDetailsFor[1]);
+      const fixed = '查看 ' + targetCn + ' 的详情';
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+    const mInstall = trimmed.match(/^Install ([^\r\n.!?]{1,80})$/);
+    if (mInstall && !/\b(?:or|and|to|in|from|with|for|into|on|by)\b/i.test(mInstall[1])) {
+      const targetCn = translateString(mInstall[1]);
+      const fixed = '安装 ' + targetCn;
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+    return text;
   }
 
   function translateElementAttr(el, attrName) {
