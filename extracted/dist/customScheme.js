@@ -6,6 +6,7 @@ exports.handleFaviconProtocolRequest = handleFaviconProtocolRequest;
 exports.registerCustomSchemeHandlers = registerCustomSchemeHandlers;
 const electron_1 = require("electron");
 const faviconStore_1 = require("./faviconStore");
+const mcpAppViews_1 = require("./mcpAppViews");
 const redirects_1 = require("./redirects");
 exports.BROWSER_STREAM_SCHEME = 'agy-browser-stream';
 // A map of extension authority -> original URL (http://localhost:<port>)
@@ -36,6 +37,14 @@ function registerCustomSchemes() {
             // Serves the isolated capture page and script in its own partition only;
             // never bound on defaultSession and granted no fetch, CORS, or SW.
             scheme: exports.BROWSER_STREAM_SCHEME,
+            privileges: { standard: true, secure: true },
+        },
+        {
+            // Serves MCP App views (bridge page and app document) on their own
+            // partitions only (mcpAppViews.ts); never bound on defaultSession. A
+            // standard scheme so each view gets a real origin that pages it embeds
+            // can allowlist in `frame-ancestors`; no fetch, CORS, or SW.
+            scheme: mcpAppViews_1.MCP_APP_VIEW_SCHEME,
             privileges: { standard: true, secure: true },
         },
     ]);

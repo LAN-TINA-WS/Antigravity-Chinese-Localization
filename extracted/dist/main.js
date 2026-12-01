@@ -68,6 +68,7 @@ const scriptJail_1 = require("./scriptJail");
 const webauthn_1 = require("./webauthn");
 const guestPromptController_1 = require("./guestPromptController");
 const webviewBrowser_1 = require("./webviewBrowser");
+const mcpAppViews_1 = require("./mcpAppViews");
 const windowState_1 = require("./windowState");
 const browserEngine_1 = require("./browserEngine/browserEngine");
 const remoteWindowSecurity_1 = require("./remote/remoteWindowSecurity");
@@ -332,13 +333,24 @@ electron_1.app.on('open-url', (event, url) => {
 });
 electron_1.app.on('session-created', (targetSession) => {
     if ((0, scriptJail_1.isScriptJailSession)(targetSession) ||
-        (0, captureWindow_1.isBrowserStreamSession)(targetSession)) {
+        (0, captureWindow_1.isBrowserStreamSession)(targetSession) ||
+        (0, mcpAppViews_1.isMcpAppViewSession)(targetSession)) {
         return;
     }
     (0, webauthn_1.configureSessionWebAuthn)(targetSession);
     (0, guestPromptController_1.configureSessionPromptPreload)(targetSession);
 });
 electron_1.app.on('web-contents-created', (_event, contents) => {
+    // MCP App views (mcpAppViews.ts) are not browser tabs: none of the browser
+    // guest setup below (prompt preload, WebAuthn, device chooser, tab
+    // tracking) applies, only their own lockdown and the proxy.
+    if ((0, mcpAppViews_1.isMcpAppViewSession)(contents.session)) {
+        if (contents.getType() === 'webview') {
+            (0, mcpAppViews_1.configureMcpAppViewGuest)(contents);
+            void (0, beyondcorpPac_1.configureWebviewSessionProxy)(contents.session);
+        }
+        return;
+    }
     // Not SSH or capture sessions: the setup below would undo their hardening
     // (e.g. re-add the session preloads it removed).
     if ((0, scriptJail_1.isScriptJailSession)(contents.session) ||
@@ -350,6 +362,10 @@ electron_1.app.on('web-contents-created', (_event, contents) => {
     (0, webauthn_1.configureSessionWebAuthn)(contents.session);
     (0, guestPromptController_1.configureSessionPromptPreload)(contents.session);
     if (contents.getType() !== 'webview') {
+        // Any page that can attach a <webview> may only attach MCP App views it
+        // created, and only with their lockdown. (The sessions skipped above
+        // block <webview> attaches altogether.)
+        (0, mcpAppViews_1.installMcpAppViewAttachPolicy)(contents);
         return;
     }
     (0, webauthn_1.attachWebviewWebAuthnUserActivationTracking)(contents);
@@ -430,6 +446,7 @@ electron_1.app
     });
     // Handle requests coming from custom schemes
     (0, customScheme_1.registerCustomSchemeHandlers)();
+    (0, mcpAppViews_1.registerMcpAppViewIpc)();
     // Set About panel options with LS CL. Not awaited: `--stamp` runs the LS
     // binary, which would otherwise delay the real LS spawn.
     electron_1.app.setAboutPanelOptions({ applicationVersion: electron_1.app.getVersion() });

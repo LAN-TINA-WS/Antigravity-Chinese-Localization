@@ -9,11 +9,11 @@ Antigravity 深度汉化与高性能本地化补丁程序
 [![GitHub stars](https://img.shields.io/github/stars/antigravity-cn-community/Antigravity-Chinese-Localization?style=flat&color=gold)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/stargazers)
 [![GitHub Discussions](https://img.shields.io/github/discussions/antigravity-cn-community/Antigravity-Chinese-Localization?style=flat&color=purple)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-blue)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)
-[![Package Size](https://img.shields.io/badge/ASAR%20Size-~7.75%20MiB%20(Official%20Slim)-success)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)
+[![Package Size](https://img.shields.io/badge/ASAR%20Size-~7.82%20MiB%20(Official%20Slim)-success)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)
 [![Node Runtime](https://img.shields.io/badge/Node.js-%3E%3D%2018.18.0-informational)](https://nodejs.org/)
 [![license](https://img.shields.io/github/license/antigravity-cn-community/Antigravity-Chinese-Localization)](LICENSE)
 
-专为 Google Antigravity 打造的高性能、非破坏性深度汉化补丁，现由开源社区组织 **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)** 联合维护。全面适配 **Antigravity v2.36.0+** 最新架构，完成 `src/` 模块化引擎解耦与 DOM 微任务调度重构，带来百万级吞吐量的极致流畅体验。全量汉化 Git Worktree 对话派生、环境变量与网络密钥管理、Feed 动态流与会话线程/FYI、收件箱模式 (`Inbox Mode`)、插件权限管理、语音听写多语言选择、规划模式、系统设置、安全沙盒、Remote SSH 远程开发、Computer Use 桌面操控与预览、内联审批/提问卡片、`Swarm` 多智能体侧栏与 `plugin://` 子框架、`Orchestrator` 模式设置与 `5,363` 条零重复核心界面文案，严格对齐官方原生轻量级打包规格（v2.36.0 约 7.75 MiB），并对用户打字、代码编辑区及 AI 对话 Markdown 正文实施绝对物理免疫。
+专为 Google Antigravity 打造的高性能、非破坏性深度汉化补丁，现由开源社区组织 **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)** 联合维护。全面适配 **Antigravity v2.37.0+** 最新架构，完成 `src/` 模块化引擎解耦与 DOM 微任务调度重构，带来百万级吞吐量的极致流畅体验。全量汉化模型选择器套餐锁定与升级引导、远程自动化对话配置卡片、表情回应详情与会话线程引用、`MCP App` 隔离视图兼容与自定义窗口按钮、Git Worktree 对话派生、环境变量与网络密钥管理、Feed 动态流与会话线程/FYI、收件箱模式 (`Inbox Mode`)、插件权限管理、语音听写多语言选择、规划模式、系统设置、安全沙盒、Remote SSH 远程开发、Computer Use 桌面操控与预览、内联审批/提问卡片、`Swarm` 多智能体侧栏与 `plugin://` 子框架、`Orchestrator` 模式设置与 `5,409` 条零重复核心界面文案，严格对齐官方原生轻量级打包规格（v2.37.0 约 7.82 MiB），并对用户打字、代码编辑区及 AI 对话 Markdown 正文实施绝对物理免疫。
 
 > [最新 Release 下载](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/latest) · [社区讨论与 4K 里程碑 (Discussions)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions) · [问题反馈与建议](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues)
 
@@ -230,6 +230,8 @@ node localize.js --apply-only
 
 以下仅展示近期主要版本摘要；`v2.34.0` 及更早历史版本的完整更新记录与底层演进细节，请参阅 [CHANGELOG.md](CHANGELOG.md)（英文版见 [CHANGELOG.en.md](CHANGELOG.en.md)）：
 
+- **[v2.37.0](CHANGELOG.md#v2370-2026-12-01)** (2026-12-01)：同步官方 `v2.37.0` 大版本并修复 Issue #110（感谢 `@wpp8055-source`），完整同步主进程 `MCP App` 视图 (`mcpAppViews.js` / `mcpAppViewPreload.js`) 并汉化启动加载页自定义窗口按钮，补齐模型选择器套餐锁定与升级引导（`Paid Pro` / `Paid Ultra` / `Upgrade for access` 与服务端套餐说明泛化规则）、远程自动化对话卡片、表情回应详情与线程链接/引用、通用链接标题错误、插件主题与沙盒预览文案，重编官方瘦身规格 `7.82 MiB`（`5,409` 词条、74/74 测试全绿）。
+- **[v2.36.0.1](CHANGELOG.md#v23601-2026-11-30)** (2026-11-30)：整合 PR #101/#102/#103/#107 实现全库术语统一（产物/账户/沙盒/无限制）、补全 v2.36.0 额度耗尽新句式与 Swarm 侧栏深度对齐，并新增纯 MIT 语料导出脚本 `npm run export:i18n`（`5,363` 词条、73/73 测试全绿）。
 - **[v2.36.0](CHANGELOG.md#v2360-2026-11-28)** (2026-11-28)：同步官方 `v2.36.0` 大版本（整合 PR #96 `@Justin-Mai` 并精选吸收 PR #98 `@mojingjing-git`、叠加 PR #92/#93/#94 性能与保护加固），新增 Git Worktree 对话派生、环境变量与网络密钥（`.env`/校验/插件密钥）、Feed 动态流与会话线程/FYI、组织预付钱包、66 组 `$`-安全动态规则及 6 组 React 多节点原位合句，重编官方瘦身规格 `7.75 MiB`（`5,282` 词条、70/70 测试全绿）。
 - **[v2.35.2](CHANGELOG.md#v2352-2026-11-26)** (2026-11-26)：同步官方 `v2.35.2`（整合 PR #90 `@Justin-Mai`、PR #86 `@angel12538`），补齐模型运行中切换提示与 10 组动态规则、修复 Issue #85 智能体错误卡片组合句，重编官方瘦身规格 `7.61 MiB`（`4,928` 词条、67/67 测试全绿）。
 - **[v2.35.1](CHANGELOG.md#v2351-2026-11-25)** (2026-11-25)：同步官方 `v2.35.1`（整合 PR #82 `@Justin-Mai`），修复 Issue #80 建立 AI 对话 Markdown 正文与行内代码物理隔离防线，补全反馈弹窗、Hooks、组织 MCP 白名单、查看器与调度规则（`4,923` 词条、65/65 测试全绿）。

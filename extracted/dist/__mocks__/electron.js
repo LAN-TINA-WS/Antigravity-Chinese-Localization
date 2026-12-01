@@ -338,6 +338,7 @@ exports.session = {
             }),
             setPermissionRequestHandler: vitest_1.vi.fn(),
             setPermissionCheckHandler: vitest_1.vi.fn(),
+            setDevicePermissionHandler: vitest_1.vi.fn(),
             webRequest: {
                 onBeforeRequest: vitest_1.vi.fn(),
             },

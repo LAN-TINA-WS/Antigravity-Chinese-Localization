@@ -4,6 +4,25 @@
 
 ---
 
+## v2.37.0 (2026-12-01) — 全面适配官方 2.37.0 版本：MCP App 视图与自定义窗口按钮同步、模型套餐提示（Issue #110）、远程自动化对话卡片与会话互动汉化
+
+### 1. 官方 v2.37.0 主进程差异全量核验与同步
+- **逐文件审计官方 `app.asar` 架构演进**：比对官方 `v2.37.0` 原版 `app.asar` 全部 182 个非 `node_modules` 文件（新增 2 个文件：`dist/mcpAppViews.js`、`dist/mcpAppViewPreload.js`；修改 11 个文件：`dist/constants.js`、`dist/customScheme.js`、`dist/customWindowControls.js`、`dist/ipcHandlers.js`、`dist/loadingOverlay.js`、`dist/main.js`、`dist/mendelFlagSync.js`、`dist/preload.js`、`dist/utils.js`、`dist/__mocks__/electron.js`、`package.json`；`node_modules/` 零差异），完整镜像同步至 `extracted/` 并保留 `agy-mcp-app://` 沙箱隔离边界（`utils.js` 的 `plugin://` 子框架汉化钩子精准隔离，绝不触碰 MCP App 视图）。
+- **启动加载遮罩自定义窗口按钮汉化**：适配 `v2.37.0` 在 `dist/loadingOverlay.js` 中新增的 Windows/Linux 自定义标题栏窗口按钮，将 `LABELS` 的悬停提示与无障碍标签（`Minimize` / `Maximize` / `Close`）精准汉化为「最小化 / 最大化 / 关闭」，同时严格保持内部路由枚举 `ACTIONS` 原样不变。
+- **版本门禁与官方瘦身规格重编**：将 `localize.js`（`CURRENT_VERSION` / `RELEASE_VERSION`）、`package.json`、`extracted/package.json`、`index.html` 与瘦身版 `app.asar.ready` 统一升级至 **`2.37.0`**；经纯 LF 归一化与 `--unpack-dir "**/chrome-devtools-mcp/**"` 打包，`app.asar.ready` 体积为 **`8,199,498` 字节（`7.82 MiB`）**，主进程全部 178 个 JS 模块 0 语法错误、补丁 0 跳过。
+
+### 2. Web UI v2.37.0 增量与 Issue #110 全覆盖（+46 条零重复静态词典、+16 组 `$`-安全动态规则与 `aria-label` 专属动作规则）
+- **模型选择器套餐锁定与升级引导（修复 Issue #110，感谢 `@wpp8055-source`）**：完整覆盖 `v2.37.0` 新增 `model-selector-plan-locked-group` 面板与服务端下发的套餐徽章/说明，包含 `Paid Pro`（付费版 Pro）、`Paid Ultra`（付费版 Ultra）、`Upgrade for access`（升级以获取访问权限）、`Not available on your plan`、`Starter Quota`、`Higher limits on AI Pro/Ultra`、`Start paid Pro for Argon & Neon`、`Upgrade to AI Pro/Ultra`、`Upgrade to Google AI Pro/Ultra`、`Upgrade for highest rate limits`、`View plans`、无障碍 `(opens in your browser)`，以及针对 `Available on (paid )?<plans> plan(s).`（含 `or`/牛津逗号及可选 `Not included with your current plan.` 尾句）的通用动态规则。
+- **远程自动化对话配置卡片与编辑入口**：汉化 `Set up or change a remote automation in chat`、`Describe what should run and when — the agent will ask any follow-up questions and configure the schedule for you.`、`Set up in chat`、`Edit in chat` 及动态无障碍标签 `Edit <name> in chat`。
+- **会话表情回应详情、线程链接与消息引用**：新增 `People`（@提及成员分组）、`Quoted message`、`Copy/Copied/Thread link copied`、`Remove your reaction`（修正此前被分词器错拼为“移除 your 回应”的问题）、`Thumbs up / Thumbs down`、`1 person` / `1 other`（修正此前被拼为“1 其他”的问题），并补齐 `React with <emoji>`（严格限定表情字符，绝不误伤 `React with TypeScript/Vite`）、`<N> people`、`<N> others`、`and <N> other(s)`、`<names> and <N> other(s)`（排除文件名/路径/报错）及其在 `reacted with` 多人汇总标签中的联动动态翻译。
+- **通用提供商链接标题错误、插件主题、登录提示与沙盒/光标状态**：适配 `v2.37.0` 从写死 Google Drive 泛化而来的 `${provider} link` 标题加载/权限/超时报错全套静态与动态规则；补齐 `Sign-in is currently unavailable.`、`Retry loading sign-in for <name>`、`Add & apply` / `Enable & apply`、`Adding...` / `Enabling...`、`Unnamed Theme`、`aria-label` 专属插件/主题动作标签、沙盒预览报错与远程协作光标状态（`<name> · <intent> · waiting for the pointer`）。
+- **DOM 属性安全加固（全链路自查顺手修复 2 处底层交互隐患）**：彻底移除非 `<input>` 元素的 HTML `value` 属性翻译，避免原生 `<select><option value="...">`（如工作区筛选 `value="all"`、MCP 枚举下拉表单）的底层枚举值被改写；同时对紧邻 `<input>` 的权限规则内联编辑取消按钮保留原始 `aria-label="Cancel"`，避免 `onBlur` 误把取消操作当作失焦保存。
+
+### 3. 全链路验证
+- 词典扩充至 **`5,409` 键 `0` 重复、`0` 大小写值冲突**；新增专项回归套件 `tests/ticket-67-v2370-features.test.js`，全工程 **74/74 组 TDD 自动化测试套件 100% ALL GREEN**。
+
+---
+
 ## v2.36.0.1 (2026-11-30) — 术语全库统一、v2.36.0 额度耗尽新句式、Swarm 侧栏深度补全与纯 MIT 语料导出
 
 ### 1. 社区 PR 协同整合与术语全库统一（PR #101 `@Speechlessmanbilibili`、PR #102/#103 `@yangx378`、PR #107 `@Justin-Mai`）

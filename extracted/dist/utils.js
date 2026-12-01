@@ -48,6 +48,7 @@ exports.isHubWindowBootstrapping = isHubWindowBootstrapping;
 exports.resolveCurrentHubUrl = resolveCurrentHubUrl;
 exports.loadHubWindowUrl = loadHubWindowUrl;
 exports.isWcvThreeLayerStackEnabled = isWcvThreeLayerStackEnabled;
+exports.isCustomWindowControlsEnabled = isCustomWindowControlsEnabled;
 exports.isRemoteControlBrowserStreamEnabled = isRemoteControlBrowserStreamEnabled;
 exports.normalizeHexSurfaceColor = normalizeHexSurfaceColor;
 exports.buildHubCurtainDataUrl = buildHubCurtainDataUrl;
@@ -90,6 +91,7 @@ const hubWindows_1 = require("./hubWindows");
 const windowState_1 = require("./windowState");
 const windowBackends_1 = require("./remote/windowBackends");
 const customWindowControls_1 = require("./customWindowControls");
+const mcpAppViews_1 = require("./mcpAppViews");
 const nodeWrapper_1 = require("./nodeWrapper");
 const captureWindow_1 = require("./browserStream/captureWindow");
 exports.showQuitConfirmation = false;
@@ -392,8 +394,13 @@ function readAppStorageSync() {
     }
     return {};
 }
-/** Evaluates whether a new Hub window latches the `clipView` stack, with boolean `customFlagOverrides` precedence. */
-function isWcvThreeLayerStackEnabled(storageManager) {
+/**
+ * A synced Mendel boolean flag from app storage: a boolean
+ * `customFlagOverrides[flagKey]` wins, else the value mendelFlagSync cached
+ * ('true' / true), else false. Reads the app storage file when no
+ * `storageManager` is given.
+ */
+function readSyncedBooleanFlag(flagKey, storageManager) {
     let items = {};
     if (typeof storageManager?.getItemsSync === 'function') {
         try {
@@ -409,7 +416,7 @@ function isWcvThreeLayerStackEnabled(storageManager) {
     const rawOverrides = items[constants_1.CUSTOM_FLAG_OVERRIDES_STORAGE_KEY];
     if (typeof rawOverrides === 'string') {
         try {
-            const val = asRecord(JSON.parse(rawOverrides))?.[constants_1.WCV_THREE_LAYER_STACK_FLAG];
+            const val = asRecord(JSON.parse(rawOverrides))?.[flagKey];
             if (typeof val === 'boolean') {
                 return val;
             }
@@ -418,8 +425,22 @@ function isWcvThreeLayerStackEnabled(storageManager) {
             // Ignore malformed customFlagOverrides JSON and fall through.
         }
     }
-    const saved = items[constants_1.WCV_THREE_LAYER_STACK_FLAG];
+    const saved = items[flagKey];
     return saved === true || saved === 'true';
+}
+/** Evaluates whether a new Hub window latches the `clipView` stack, with boolean `customFlagOverrides` precedence. */
+function isWcvThreeLayerStackEnabled(storageManager) {
+    return readSyncedBooleanFlag(constants_1.WCV_THREE_LAYER_STACK_FLAG, storageManager);
+}
+/**
+ * Whether a new local Hub window draws its own window buttons (Mendel flag
+ * `enable-custom-window-controls`, with boolean `customFlagOverrides`
+ * precedence; off until synced). Never on macOS. Decided when a window is
+ * created: Electron can't add or remove the native overlay later.
+ */
+function isCustomWindowControlsEnabled(storageManager) {
+    return (!isMacOS() &&
+        readSyncedBooleanFlag(constants_1.CUSTOM_WINDOW_CONTROLS_FLAG, storageManager));
 }
 /** Evaluates whether the Remote Control browser stream actuator is enabled, with boolean `customFlagOverrides` precedence. */
 function isRemoteControlBrowserStreamEnabled(storageManager, env = process.env, packaged = Boolean(electron_1.app.isPackaged)) {
@@ -781,8 +802,8 @@ function createWindow(url, storageManager, options) {
         : '';
     const badge = options?.titleSuffix ?? wslBadge;
     const builtInBrowser = options?.builtInBrowser ?? true;
-    // Experimental: the page draws the window buttons, so no native overlay.
-    // The frame stays (titleBarStyle 'hidden', resizable) so Windows snapping,
+    // The page draws the window buttons, so no native overlay. The frame stays
+    // (titleBarStyle 'hidden', resizable) so Windows snapping,
     // double-click-to-maximize and edge resizing still work.
     //
     // Never in SSH windows (for now): their page comes from the remote language
@@ -791,15 +812,25 @@ function createWindow(url, storageManager, options) {
     // it has conversations or terminals, after a failed replace, and never
     // replaces a newer one. Electron can't add the native overlay back after
     // the window is created, so an old page would leave the window with no
-    // buttons at all. Local and WSL windows are safe: their server is this
-    // app's version. TODO: allow SSH (drop `!isSshWindow`) about a month after
-    // cl/1024370653 reaches Insiders.
+    // buttons at all; e.g. a 2.36 Hub connected to a host still running a 2.35
+    // server. Local and WSL windows are safe: their server is this app's
+    // version. TODO: allow SSH (drop `!isSshWindow`) once servers older than
+    // cl/1024370653 are rare, e.g. a release or two after 2.36.
     // The same signal the preload reads to tell an SSH window (isRemoteWindow).
     const isSshWindow = (options?.additionalArguments ?? []).includes('--agy-backend=ssh');
-    const customWindowControls = (0, customWindowControls_1.isCustomWindowControlsEnabled)() && !isSshWindow;
+    // Gated by the Mendel flag enable-custom-window-controls (a server-side
+    // ramp and kill switch): see isCustomWindowControlsEnabled.
+    const customWindowControls = !isSshWindow && isCustomWindowControlsEnabled(storageManager);
+    // MCP App views (apps that opt in to the agy-mcp-app origin) run in a
+    // <webview>. Not in SSH windows: their page and its MCP servers live on the
+    // remote host.
+    const mcpAppViews = !isSshWindow;
+    // <webview> for the built-in browser's engine or for MCP App views.
+    const webviewTag = builtInBrowser || mcpAppViews;
     const additionalArguments = [
         ...(options?.additionalArguments ?? []),
         ...(customWindowControls ? [customWindowControls_1.CUSTOM_WINDOW_CONTROLS_ARG] : []),
+        ...(mcpAppViews ? [mcpAppViews_1.MCP_APP_VIEWS_ARG] : []),
     ];
     const windowOptions = {
         ...(initialWindowState.x !== undefined && initialWindowState.y !== undefined
@@ -831,8 +862,9 @@ function createWindow(url, storageManager, options) {
             devTools: (0, debugConsole_1.isDebugConsoleEnabled)(),
             // Required for the in-app <webview> browser surface so the guest
             // runs in an out-of-process Chromium WebContents that ignores
-            // X-Frame-Options and frame-ancestors CSP and supports isolated worlds.
-            webviewTag: builtInBrowser,
+            // X-Frame-Options and frame-ancestors CSP and supports isolated worlds,
+            // and for MCP App views, whose guest is a frame tree of its own.
+            webviewTag,
             ...(options?.partition ? { partition: options.partition } : {}),
             ...(additionalArguments.length > 0 ? { additionalArguments } : {}),
         },
@@ -1138,10 +1170,14 @@ function createWindow(url, storageManager, options) {
         curtainView?.webContents?.on?.('render-process-gone', onCurtainProcessGone);
     }
     else {
-        // No hubWcv, curtain, clipView or <webview>: no browser engine can attach.
+        // No hubWcv, curtain or clipView: no browser engine can attach. Its
+        // <webview> tag, if any, is for MCP App views only.
         // The title comes from handleTitleUpdate, not the raw page title.
         win = new electron_1.BrowserWindow(windowOptions);
         win.on('page-title-updated', (event) => event.preventDefault());
+        if (webviewTag) {
+            (0, mcpAppViews_1.installMcpAppViewAttachPolicy)(win.webContents, { onlyMcpAppViews: true });
+        }
     }
     if (initialWindowState.isFullScreen) {
         if (!win.isFullScreen?.()) {
@@ -1166,6 +1202,9 @@ function createWindow(url, storageManager, options) {
     hubWindows.add(win);
     if (customWindowControls) {
         customWindowControlsWindows.add(win);
+    }
+    else {
+        customWindowControlsWindows.delete(win);
     }
     win.on('focus', () => lastFocusOf.set(win, ++focusCount));
     registerWindowWebContents(win, hubContents);
@@ -1346,7 +1385,9 @@ function createWindow(url, storageManager, options) {
     hubContents.on('will-redirect', guardExternalNavigation);
     hubContents.on('did-fail-load', handleDidFailLoad);
     hubContents.on('did-frame-finish-load', handlePluginSubframeLoad);
-    (0, loadingOverlay_1.attachLoadingOverlay)(win, foregroundColor, backgroundColor);
+    (0, loadingOverlay_1.attachLoadingOverlay)(win, foregroundColor, backgroundColor, {
+        customWindowControls,
+    });
     (0, keybindings_1.registerKeybindings)(win, {
         createNewWindow: () => {
             if (options?.onNewWindow) {

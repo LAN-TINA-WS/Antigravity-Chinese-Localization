@@ -212,8 +212,8 @@ function fetchMendelFlags(port, csrfToken, requestImpl, setAbort) {
 /**
  * Polls the local Language Server's `GetMendelFlags` endpoint on startup, port
  * transitions, explicit refreshes, and a background interval, persisting changes
- * to `WCV_THREE_LAYER_STACK_FLAG`, `RC_BROWSER_STREAM_FLAG` and `CUA_MACOS_FLAG`
- * in `storageManager`. The default-off flags (RC, CUA) are written `'true'`
+ * to `WCV_THREE_LAYER_STACK_FLAG`, `RC_BROWSER_STREAM_FLAG`, `CUA_MACOS_FLAG`
+ * and `CUSTOM_WINDOW_CONTROLS_FLAG` in `storageManager`. The default-off flags (RC, CUA) are written `'true'`
  * when on, and `'false'` only over an earlier value, so a user who never had
  * them on gets no new key.
  */
@@ -256,9 +256,11 @@ function startMendelFlagSync(options) {
         const rcEnabled = parseMendelBoolFlag(body, constants_1.RC_BROWSER_STREAM_FLAG);
         // Same snapshot, so undefined exactly when wcv / rc are.
         const cuaEnabled = parseMendelBoolFlag(body, constants_1.CUA_MACOS_FLAG);
+        const customControlsEnabled = parseMendelBoolFlag(body, constants_1.CUSTOM_WINDOW_CONTROLS_FLAG);
         if (wcvEnabled === undefined ||
             rcEnabled === undefined ||
-            cuaEnabled === undefined) {
+            cuaEnabled === undefined ||
+            customControlsEnabled === undefined) {
             if (retryOnEmpty && retryTimer === undefined && activePort > 0) {
                 retryTimer = setTimeout(() => {
                     retryTimer = undefined;
@@ -293,6 +295,12 @@ function startMendelFlagSync(options) {
                 ? savedCua !== 'true'
                 : savedCua !== undefined && savedCua !== 'false') {
                 updates[constants_1.CUA_MACOS_FLAG] = cuaEnabled ? 'true' : 'false';
+            }
+            // Written like WCV_THREE_LAYER_STACK_FLAG, so turning it off reaches
+            // users who had it on (read when a window is created).
+            const nextCustomControlsVal = customControlsEnabled ? 'true' : 'false';
+            if (currentItems[constants_1.CUSTOM_WINDOW_CONTROLS_FLAG] !== nextCustomControlsVal) {
+                updates[constants_1.CUSTOM_WINDOW_CONTROLS_FLAG] = nextCustomControlsVal;
             }
             if (Object.keys(updates).length === 0) {
                 return;

@@ -4,6 +4,25 @@ This document tracks all version releases, core architecture adaptations, and fe
 
 ---
 
+## v2.37.0 (2026-12-01) — Official v2.37.0 Sync: MCP App Views & Loading-Overlay Window Controls, Model Plan Prompts (Issue #110), Remote Automation Chat Cards & Reaction Popovers
+
+### 1. Official v2.37.0 Main-Process Audit & Sync
+- **File-by-File `app.asar` Verification**: Diffed all 182 non-`node_modules` files in the official `v2.37.0` `app.asar` against `v2.36.0` (2 added: `dist/mcpAppViews.js`, `dist/mcpAppViewPreload.js`; 11 modified: `dist/constants.js`, `dist/customScheme.js`, `dist/customWindowControls.js`, `dist/ipcHandlers.js`, `dist/loadingOverlay.js`, `dist/main.js`, `dist/mendelFlagSync.js`, `dist/preload.js`, `dist/utils.js`, `dist/__mocks__/electron.js`, `package.json`; `0` changes in `node_modules/`), synced cleanly into `extracted/`, and verified `utils.js`'s `plugin://` subframe localization hook stays strictly isolated from `agy-mcp-app://` MCP App views.
+- **Loading Overlay Custom Window Controls**: Localized the new Windows/Linux custom window-control tooltips and `aria-label` strings (`Minimize` / `Maximize` / `Close`) in `dist/loadingOverlay.js` while leaving internal action tokens (`ACTIONS`) untouched.
+- **Version Baseline & Slim `app.asar.ready` Rebuild**: Bumped `localize.js` (`CURRENT_VERSION` / `RELEASE_VERSION`), `package.json`, `extracted/package.json`, `index.html`, and slim `app.asar.ready` to **`2.37.0`**; after pure-LF normalization and `--unpack-dir "**/chrome-devtools-mcp/**"` packaging, `app.asar.ready` weighs **`8,199,498` bytes (`7.82 MiB`)** with 178/178 JS modules syntax-verified and 0 patch skips.
+
+### 2. Web UI v2.37.0 Coverage & Issue #110 Fix (+46 Zero-Duplicate Entries, +16 `$`-Safe Dynamic Rules & `aria-label`-Scoped Action Rules)
+- **Model Selector Plan-Locked Group & Upgrade Prompts (Fixes Issue #110, thanks `@wpp8055-source`)**: Covered the new `model-selector-plan-locked-group` section and server-supplied plan tags/descriptions including `Paid Pro`, `Paid Ultra`, `Upgrade for access`, `Not available on your plan`, `Starter Quota`, `Higher limits on AI Pro/Ultra`, `Start paid Pro for Argon & Neon`, `Upgrade to AI Pro/Ultra`, `Upgrade to Google AI Pro/Ultra`, `Upgrade for highest rate limits`, `View plans`, screen-reader `(opens in your browser)` suffixes, and a generalized dynamic rule for `Available on (paid )?<plans> plan(s).` (supporting `or`, Oxford commas, and optional `Not included with your current plan.` suffix).
+- **Remote Automation Chat Setup Card & Detail Edit**: Localized `Set up or change a remote automation in chat`, `Describe what should run and when — the agent will ask any follow-up questions and configure the schedule for you.`, `Set up in chat`, `Edit in chat`, and dynamic `Edit <name> in chat` labels.
+- **Reaction Detail Popovers, Thread Links & Quoted Messages**: Added `People` (mention section header), `Quoted message`, `Copy/Copied/Thread link copied`, `Remove your reaction` (eliminating a legacy partial fallback), `Thumbs up / Thumbs down`, `1 person` / `1 other`, plus dynamic rules for emoji-scoped `React with <emoji>` (immune to dev titles like `React with TypeScript/Vite`), `<N> people`, `<N> others`, `and <N> other(s)`, filename-guarded `<names> and <N> other(s)`, and multi-person `reacted with` summaries.
+- **Generic Provider Link Errors, Plugin Themes, Sign-In & Sandbox/Pointer States**: Generalized `${provider} link` title-resolution error rules replacing the old Google Drive-only strings; localized `Sign-in is currently unavailable.`, `Retry loading sign-in for <name>`, `Add & apply` / `Enable & apply`, `Adding...` / `Enabling...`, `Unnamed Theme`, `aria-label`-scoped theme/plugin action labels, sandbox preview errors, and remote pointer status tags (`<name> · <intent> · waiting for the pointer`).
+- **DOM Attribute Safety Hardening (2 Subtle Interaction Bugs Fixed)**: Stopped mutating HTML `value` attributes on non-`<input>` elements so native `<select><option value="...">` controls (workspace filter `value="all"`, MCP JSON-schema enum forms) never receive corrupted Chinese enum values; preserved `aria-label="Cancel"` on inline permission-rule cancel buttons adjacent to `<input>` so `onBlur` cancellation never accidentally saves.
+
+### 3. End-to-End Verification
+- Dictionary expanded to **`5,409` keys (`0` duplicates, `0` case-insensitive value conflicts)**; added `tests/ticket-67-v2370-features.test.js` with **74/74 TDD test suites 100% ALL GREEN**.
+
+---
+
 ## v2.36.0.1 (2026-11-30) — Terminology Unification, v2.36.0 Quota-Exhaustion Rules, Deep Swarm Localization & Pure MIT i18n Corpus Exporter
 
 ### 1. Community PR Integrations & Repository-Wide Terminology Unification (PR #101 `@Speechlessmanbilibili`, PR #102/#103 `@yangx378`, PR #107 `@Justin-Mai`)

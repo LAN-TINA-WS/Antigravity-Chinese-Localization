@@ -86,6 +86,10 @@ const CUSTOM_WINDOW_CONTROLS_ARG = '--agy-custom-window-controls=1';
 const MAXIMIZED_CHANGED_CHANNEL = 'window:maximized-changed';
 const hasCustomWindowControls = Array.isArray(process.argv) &&
     process.argv.includes(CUSTOM_WINDOW_CONTROLS_ARG);
+// Repeats mcpAppViews.ts (a sandboxed preload can't import it).
+const MCP_APP_VIEWS_ARG = '--agy-mcp-app-views=1';
+const MCP_APP_VIEW_CREATE_CHANNEL = 'mcp-app-view:create';
+const hasMcpAppViews = Array.isArray(process.argv) && process.argv.includes(MCP_APP_VIEWS_ARG);
 function subscribeIpcChannel(channel, callback) {
     const handler = (_event, payload) => {
         callback(payload);
@@ -154,6 +158,13 @@ const electronNativeAPI = {
     unmaximize: () => electron_1.ipcRenderer.invoke('window:unmaximize'),
     isMaximized: () => electron_1.ipcRenderer.invoke('window:is-maximized'),
     ...(hasCustomWindowControls ? { customWindowControls: true } : {}),
+    ...(hasMcpAppViews
+        ? {
+            mcpAppViews: {
+                create: (request) => electron_1.ipcRenderer.invoke(MCP_APP_VIEW_CREATE_CHANNEL, request),
+            },
+        }
+        : {}),
     onMaximizedChange: (callback) => subscribeIpcChannel(MAXIMIZED_CHANGED_CHANNEL, (isMaximized) => callback(isMaximized === true)),
     close: () => electron_1.ipcRenderer.invoke('window:close'),
     toggleDevTools: () => electron_1.ipcRenderer.invoke('window:toggle-devtools'),
@@ -6296,7 +6307,53 @@ if (!isRemoteWindow) {
     "Installing Update": "正在安装更新",
     "Network error. Check your connection and try again.": "网络错误。请检查连接后重试。",
     "Reveal in Finder": "在 Finder 中显示",
-    "Appears larger on mobile": "在移动端显示更大"
+    "Appears larger on mobile": "在移动端显示更大",
+    "Paid Pro": "付费版 Pro",
+    "Paid Ultra": "付费版 Ultra",
+    "Upgrade for access": "升级以获取访问权限",
+    "Not available on your plan": "当前套餐暂不支持",
+    ", not available, opens in your browser": "，暂不可用，将在浏览器中打开",
+    "(opens in your browser)": "（将在浏览器中打开）",
+    "Available on paid Google AI Pro and Ultra plans. Not included with your current plan.": "仅适用于付费版 Google AI Pro 和 Ultra 套餐，当前套餐未包含。",
+    "Starter Quota": "入门配额",
+    "Higher limits on AI Pro": "升级 AI Pro 获取更高额度",
+    "Start paid Pro for Argon & Neon": "开通付费版 Pro 以使用 Argon & Neon",
+    "Higher limits on AI Ultra": "升级 AI Ultra 获取更高额度",
+    "Upgrade to AI Pro": "升级至 AI Pro",
+    "Upgrade to AI Ultra": "升级至 AI Ultra",
+    "Upgrade to Google AI Pro": "升级至 Google AI Pro",
+    "Upgrade to Google AI Ultra": "升级至 Google AI Ultra",
+    "Upgrade for highest rate limits": "升级以获取最高速率限额",
+    "View plans": "查看套餐",
+    "Edit in chat": "在对话中编辑",
+    "Set up remote automation in chat": "在对话中设置远程自动化",
+    "Set up or change a remote automation in chat": "在对话中设置或修改远程自动化",
+    "Describe what should run and when — the agent will ask any follow-up questions and configure the schedule for you.": "描述要运行的任务及时间，智能体会补充询问细节并为你配置计划调度。",
+    "Set up in chat": "在对话中设置",
+    "People": "成员",
+    "1 person": "1 人",
+    "1 other": "其他 1 人",
+    "Remove your reaction": "移除你的回应",
+    "Thumbs up": "赞",
+    "Thumbs down": "踩",
+    "Thread link copied": "已复制线程链接",
+    "Copy thread link": "复制线程链接",
+    "Copied thread link": "已复制线程链接",
+    "Quoted message": "引用的消息",
+    "Sign-in is currently unavailable.": "当前无法使用登录功能。",
+    "Add & apply": "添加并应用",
+    "Enable & apply": "启用并应用",
+    "Adding...": "正在添加...",
+    "Enabling...": "正在启用...",
+    "Unnamed Theme": "未命名主题",
+    "Couldn't load link title": "无法加载链接标题",
+    "You don't have access to this link, so its title couldn't be added.": "你没有此链接的访问权限，因此无法添加其标题。",
+    "Timed out fetching the link's title.": "获取链接标题超时。",
+    "Couldn't fetch the link's title.": "无法获取链接标题。",
+    "Too many queued sandbox preview requests": "沙盒预览请求排队过多",
+    "Server-Sent Events are not supported in sandbox preview": "沙盒预览暂不支持 Server-Sent Events",
+    "Sandbox is not running": "沙盒未在运行",
+    "waiting for the pointer": "等待光标"
 };
 
   const coreWords = {
@@ -9876,13 +9933,40 @@ if (!isRemoteWindow) {
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^([^:\r\n]{1,40}) reacted with (thumbs up|thumbs down|eyes|heart|[^\x00-\x7F\s]{1,12})$/.test(trimmed)) {
-      const fixed = trimmed.replace(
-        /^([^:\r\n]{1,40}) reacted with (thumbs up|thumbs down|eyes|heart|[^\x00-\x7F\s]{1,12})$/,
-        (_m, user, emoji) => user + ' 添加了回应 ' + emoji
-      );
-      cacheSet(trimmed, fixed);
-      return replaceTrimmed(text, trimmed, fixed);
+    if (/^([^:\r\n]{1,160}) reacted with (thumbs up|thumbs down|eyes|heart|[^\x00-\x7F\s]{1,12})$/.test(trimmed)) {
+      const mReact = trimmed.match(/^([^:\r\n]{1,160}) reacted with (thumbs up|thumbs down|eyes|heart|[^\x00-\x7F\s]{1,12})$/);
+      const rawActors = mReact[1];
+      const reactEmoji = mReact[2];
+      const isGroupActor = rawActors === '1 person' ||
+        /^\d+ people$/.test(rawActors) ||
+        /(?:,\s+|\s+)and\s+/.test(rawActors);
+      if (isGroupActor || rawActors.length <= 40) {
+        let actorsCn = rawActors;
+        if (actorsCn === '1 person') {
+          actorsCn = '1 人';
+        } else if (/^(\d+) people$/.test(actorsCn)) {
+          actorsCn = actorsCn.replace(/^(\d+) people$/, (_pm, n) => n + ' 人');
+        } else if (/^(.+),\s+and (\d+) others?$/.test(actorsCn)) {
+          actorsCn = actorsCn.replace(/^(.+),\s+and (\d+) others?$/, (_pm, names, n) =>
+            names.replace(/^You\b/, '你').replace(/,\s+/g, '、') + ' 以及其他 ' + n + ' 人'
+          );
+        } else if (/^(.+) and (\d+) others?$/.test(actorsCn)) {
+          actorsCn = actorsCn.replace(/^(.+) and (\d+) others?$/, (_pm, name, n) =>
+            name.replace(/^You\b/, '你') + ' 以及其他 ' + n + ' 人'
+          );
+        } else if (/^(.+),\s+and (.+)$/.test(actorsCn)) {
+          actorsCn = actorsCn.replace(/^(.+),\s+and (.+)$/, (_pm, names, last) =>
+            names.replace(/^You\b/, '你').replace(/,\s+/g, '、') + ' 和 ' + last
+          );
+        } else if (/^(.+) and (.+)$/.test(actorsCn)) {
+          actorsCn = actorsCn.replace(/^(.+) and (.+)$/, (_pm, first, second) =>
+            first.replace(/^You\b/, '你') + ' 和 ' + second
+          );
+        }
+        const fixed = actorsCn + (/[\u4e00-\u9fa5]$/.test(actorsCn) ? '' : ' ') + '添加了回应 ' + reactEmoji;
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
     }
 
     if (/^(.+?) \((\d+)\), click to remove your reaction$/.test(trimmed)) {
@@ -10417,6 +10501,154 @@ if (!isRemoteWindow) {
       );
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    // v2.37.0 与 Issue #110 动态规则（全部采用函数式替换以确保 $ 字符安全）
+    const mAvailPlan = trimmed.match(/^Available on (paid )?([^.\r\n]{2,80}) plans?(?:(\.\s+Not included with your current plan\.?)|(\.))$/);
+    if (mAvailPlan && (mAvailPlan[3] || mAvailPlan[1] || /\b(?:Google\s+AI|Pro|Ultra|Enterprise|Business|Team)\b/.test(mAvailPlan[2]))) {
+      const paidPrefix = mAvailPlan[1] ? '付费版 ' : ' ';
+      const plansCn = mAvailPlan[2]
+        .replace(/,\s+and\b/g, ' 和')
+        .replace(/\band\b/g, '和')
+        .replace(/,\s+or\b/g, ' 或')
+        .replace(/\bor\b/g, '或');
+      const fixed = mAvailPlan[3]
+        ? '仅适用于' + paidPrefix + plansCn + ' 套餐，当前套餐未包含。'
+        : '仅适用于' + paidPrefix + plansCn + ' 套餐。';
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Couldn['’]t load ([^\r\n]{1,60}) link title$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Couldn['’]t load ([^\r\n]{1,60}) link title$/,
+        (_m, provider) => '无法加载 ' + provider + ' 链接标题'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^You don['’]t have access to this ([^\r\n]{1,60}) link, so its title couldn['’]t be added\.$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^You don['’]t have access to this ([^\r\n]{1,60}) link, so its title couldn['’]t be added\.$/,
+        (_m, provider) => '你没有此 ' + provider + ' 链接的访问权限，因此无法添加其标题。'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Timed out fetching the ([^\r\n]{1,60}) link['’]s title\.$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Timed out fetching the ([^\r\n]{1,60}) link['’]s title\.$/,
+        (_m, provider) => '获取 ' + provider + ' 链接标题超时。'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Couldn['’]t fetch the ([^\r\n]{1,60}) link['’]s title\.$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Couldn['’]t fetch the ([^\r\n]{1,60}) link['’]s title\.$/,
+        (_m, provider) => '无法获取 ' + provider + ' 链接标题。'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^React with (thumbs up|thumbs down|eyes|heart|(?=\S*[^\x00-\x7F])\S{1,16})$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^React with (thumbs up|thumbs down|eyes|heart|(?=\S*[^\x00-\x7F])\S{1,16})$/,
+        (_m, emoji) => '使用 ' + emoji + ' 回应'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^(\d+) people$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^(\d+) people$/,
+        (_m, n) => n + ' 人'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^(\d+) others?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^(\d+) others?$/,
+        (_m, n) => '其他 ' + n + ' 人'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^and (\d+) others?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^and (\d+) others?$/,
+        (_m, n) => '以及其他 ' + n + ' 人'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    const mOthersMulti = trimmed.match(/^([^\r\n]{1,160}),\s+and (\d+) others?$/);
+    if (mOthersMulti && !/[:/\\]|\.[a-z0-9]{1,6}\b/i.test(mOthersMulti[1])) {
+      const fixed = mOthersMulti[1].replace(/^You\b/, '你').replace(/,\s+/g, '、') + ' 以及其他 ' + mOthersMulti[2] + ' 人';
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    const mOthersSingle = trimmed.match(/^([^\r\n,]{1,80}) and (\d+) others?$/);
+    if (mOthersSingle && !/[:/\\]|\.[a-z0-9]{1,6}\b/i.test(mOthersSingle[1])) {
+      const fixed = mOthersSingle[1].replace(/^You\b/, '你') + ' 以及其他 ' + mOthersSingle[2] + ' 人';
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Retry loading sign-in for ([^\r\n]{1,80})$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Retry loading sign-in for ([^\r\n]{1,80})$/,
+        (_m, name) => '重试加载 ' + name + ' 的登录页面'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^(Add|Enable) & apply ([^\r\n]{1,80})$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^(Add|Enable) & apply ([^\r\n]{1,80})$/,
+        (_m, act, name) => (act === 'Add' ? '添加并应用 ' : '启用并应用 ') + name
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Edit ([^\r\n]{1,80}) in chat$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Edit ([^\r\n]{1,80}) in chat$/,
+        (_m, name) => '在对话中编辑 ' + name
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (trimmed.includes('·')) {
+      const mPtr = trimmed.match(/^([^\r\n·]{1,60})(?:\s+·\s+(press|select|typing|scroll ↕|pointer|looking))?(?:\s+·\s+(waiting for the pointer))?$/);
+      if (mPtr && (mPtr[2] || mPtr[3])) {
+        const intentMap237 = {
+          press: '点击',
+          select: '选择',
+          typing: '输入中',
+          'scroll ↕': '滚动 ↕',
+          pointer: '指针',
+          looking: '查看中'
+        };
+        const fixed = mPtr[1].trimEnd() +
+          (mPtr[2] ? ' · ' + intentMap237[mPtr[2]] : '') +
+          (mPtr[3] ? ' · 等待光标' : '');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
     }
     // 5. 大小写不敏感词典查找与末尾标点剥离重拼（O(1)，命中写入 stringCache）
     const caseInsensitiveHit = lowerDictionary.get(trimmed.toLowerCase());
@@ -11969,6 +12201,48 @@ if (!isRemoteWindow) {
     walk(rootNode);
   }
 
+  // 仅限 aria-label 属性的插件/主题动作标签（避免正文标题如 "Adding React Router" / "Enabling Dark Mode" 被误译）
+  function translateAriaActionLabel(text) {
+    if (!text || typeof text !== 'string') return text;
+    const trimmed = text.trim();
+    const mAria = trimmed.match(/^(Adding|Enabling|Apply|Applied)\s+([^\r\n]{1,80})$/);
+    if (!mAria) return text;
+    const prefixMap = {
+      Adding: '正在添加 ',
+      Enabling: '正在启用 ',
+      Apply: '应用 ',
+      Applied: '已应用 '
+    };
+    const fixed = prefixMap[mAria[1]] + mAria[2];
+    return replaceTrimmed(text, trimmed, fixed);
+  }
+
+  function translateElementAttr(el, attrName) {
+    if (!el || !el.getAttribute) return;
+    if (attrName === 'value') return;
+    if (el.hasAttribute && !el.hasAttribute(attrName)) return;
+    const original = el.getAttribute(attrName);
+    if (!original) return;
+    // 官方权限规则内联编辑器 (main.js) 通过 onBlur relatedTarget.getAttribute("aria-label") === "Cancel" 区分取消与失焦保存
+    if (
+      attrName === 'aria-label' &&
+      original === 'Cancel' &&
+      (el.tagName || '').toUpperCase() === 'BUTTON' &&
+      el.parentElement &&
+      typeof el.parentElement.querySelector === 'function' &&
+      el.parentElement.querySelector('input')
+    ) {
+      return;
+    }
+    let translated = translateString(original);
+    if (translated === original && attrName === 'aria-label') {
+      translated = translateAriaActionLabel(original);
+    }
+    if (original !== translated) {
+      el.setAttribute(attrName, translated);
+    }
+  }
+
   function translateNode(node) {
     if (!node) return;
 
@@ -11977,17 +12251,7 @@ if (!isRemoteWindow) {
       const upperTag = (node.tagName || '').toUpperCase();
       if (upperTag === 'INPUT' || upperTag === 'TEXTAREA') {
         if (!node.parentElement || !shouldSkipNode(node.parentElement)) {
-          ['placeholder', 'title', 'aria-label'].forEach(attr => {
-            if (node.hasAttribute && node.hasAttribute(attr)) {
-              const original = node.getAttribute(attr);
-              if (original) {
-                const translated = translateString(original);
-                if (original !== translated) {
-                  node.setAttribute(attr, translated);
-                }
-              }
-            }
-          });
+          ['placeholder', 'title', 'aria-label'].forEach(attr => translateElementAttr(node, attr));
         } else {
           translateComposerLabel(node);
         }
@@ -12010,18 +12274,8 @@ if (!isRemoteWindow) {
     if (node.nodeType === Node.TEXT_NODE) {
       translateTextNode(node);
     } else if (node.nodeType === Node.ELEMENT_NODE) {
-      // 普通元素通过 shouldSkipNode 后仅执行一次属性汉化（彻底消除原先重复两遍的属性扫描）
-      ['placeholder', 'title', 'aria-label', 'value'].forEach(attr => {
-        if (node.hasAttribute && node.hasAttribute(attr)) {
-          const original = node.getAttribute(attr);
-          if (original) {
-            const translated = translateString(original);
-            if (original !== translated) {
-              node.setAttribute(attr, translated);
-            }
-          }
-        }
-      });
+      // 普通元素通过 shouldSkipNode 后仅执行一次属性汉化（绝不翻译 value 属性，防止破坏 <option value="..."> 枚举值）
+      ['placeholder', 'title', 'aria-label'].forEach(attr => translateElementAttr(node, attr));
 
       // 空状态提示收敛（纯叶子 TEXT_NODE 改写，严禁赋值 ELEMENT_NODE.textContent，保留 <svg> 与全部 React Fiber 子元素引用）
       if (node !== document.body && node !== document.documentElement && !(node.childElementCount > 12)) {
@@ -12080,7 +12334,7 @@ if (!isRemoteWindow) {
     subtree: true,
     characterData: true,
     attributes: true,
-    attributeFilter: ['placeholder', 'title', 'aria-label', 'value']
+    attributeFilter: ['placeholder', 'title', 'aria-label']
   };
 
   const observedRoots = new WeakSet();
@@ -12127,13 +12381,7 @@ if (!isRemoteWindow) {
 
           for (const attrName of attrs) {
             if (attrName === 'value' && isInputLike) continue;
-            const original = target.getAttribute ? target.getAttribute(attrName) : null;
-            if (original) {
-              const translated = translateString(original);
-              if (original !== translated) {
-                target.setAttribute(attrName, translated);
-              }
-            }
+            translateElementAttr(target, attrName);
           }
         }
         pendingAttrNodes.clear();

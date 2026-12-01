@@ -28,8 +28,8 @@ const {
   findAvailablePatch,
 } = require('./auto-restore');
 
-const CURRENT_VERSION = '2.36.0';
-const RELEASE_VERSION = '2.36.0.1'; // 补丁发版追踪号；CURRENT_VERSION 保持与目标客户端及 app.asar.ready 一致
+const CURRENT_VERSION = '2.37.0';
+const RELEASE_VERSION = '2.37.0'; // 补丁发版追踪号；CURRENT_VERSION 保持与目标客户端及 app.asar.ready 一致
 
 function compareVersions(v1, v2) {
   const parse = (v) => {
@@ -721,7 +721,7 @@ function translateMenu(menuItem) {
     contextMenu.insert(Math.min(position, contextMenu.items.length), new electron_1.MenuItem(options));`
   );
 
-  // 5. Localize dist/loadingOverlay.js (Legacy splash text guard — v2.32.2+ uses textless SVG logo)
+  // 5. Localize dist/loadingOverlay.js (Legacy splash text guard + v2.37.0 custom window control button tooltips/aria-labels)
   const loadingOverlayPath = path.join(targetExtractDir, 'dist', 'loadingOverlay.js');
   if (fs.existsSync(loadingOverlayPath)) {
     const overlayContent = fs.readFileSync(loadingOverlayPath, 'utf-8');
@@ -730,6 +730,13 @@ function translateMenu(menuItem) {
         loadingOverlayPath,
         '<div class="text">Loading Antigravity</div>',
         '<div class="text">正在加载 Antigravity...</div>'
+      );
+    }
+    if (overlayContent.includes("minimize: 'Minimize'")) {
+      replaceInFile(
+        loadingOverlayPath,
+        `const LABELS = {\n    minimize: 'Minimize',\n    maximize: 'Maximize',\n    close: 'Close',\n};`,
+        `const LABELS = {\n    minimize: '最小化',\n    maximize: '最大化',\n    close: '关闭',\n};`
       );
     }
   }

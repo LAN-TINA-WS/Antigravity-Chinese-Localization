@@ -478,12 +478,10 @@ function registerIpcHandlers(storageManager, deps = {}) {
         // The sender's own window: each window has its own overlay, and a theme
         // change reaches every window's renderer, focused or not.
         const win = windowForSender(event?.sender);
-        // Windows and Linux windows both get a native caption-button overlay
-        // (see createWindow in utils.ts), so keep them in sync; macOS has none.
-        // A window whose page draws its own buttons (Insiders by default, or
-        // --custom-window-controls) has no overlay to update (Electron would
-        // throw), so do nothing for it. Asked per window, not per app: SSH
-        // windows keep the native buttons (see createWindow), so update theirs.
+        // Only SSH windows on Windows and Linux have a native caption-button
+        // overlay to keep in sync (see createWindow in utils.ts). macOS has
+        // none, and a window whose page draws its own buttons (every local
+        // Windows and Linux window) has none to update (Electron would throw).
         if (win && !(0, utils_1.isMacOS)() && !(0, utils_1.hasCustomWindowControls)(win)) {
             // Omit a missing height: Electron keeps the fields it isn't given, so
             // a colors-only update must not reset a taller titlebar's buttons.
@@ -1130,6 +1128,7 @@ function registerIpcHandlers(storageManager, deps = {}) {
         },
     };
 }
+
 
 
 const contextMenuTranslationMap = {
