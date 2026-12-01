@@ -73,6 +73,7 @@ const tests = [
   'ticket-65-pr102-103-107-audit.test.js',
   'ticket-66-i18n-corpus-export.test.js',
   'ticket-67-v2370-features.test.js',
+  'ticket-68-glossary-alignment.test.js',
   'check-injection-syntax.js',
   'verify-ready-asar.js',
   'asar-version.test.js',

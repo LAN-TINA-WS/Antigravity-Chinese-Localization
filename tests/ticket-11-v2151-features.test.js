@@ -104,11 +104,11 @@ check('localize.js 包含 Bad response 映射', localizeSource.includes('"Bad re
 check('localize.js 包含 More actions 映射', localizeSource.includes('"More actions": "更多操作"'), true);
 // 8. 安全预设与本地沙盒隔离模式校验
 console.log('\n--- 安全预设与本地沙盒隔离模式校验 ---');
-check('preload.js 包含 Enable Sandbox Mode (Preview) 映射', preloadSource.includes('"Enable Sandbox Mode (Preview)": "启用沙盒模式 (预览)"'), true);
+check('preload.js 包含 Enable Sandbox Mode (Preview) 映射', preloadSource.includes('"Enable Sandbox Mode (Preview)": "启用沙盒模式（预览）"'), true);
 check('preload.js 包含 Restricts agent tools 隔离描述映射', preloadSource.includes('"Restricts agent tools to a secure, isolated local sandbox.": "将智能体工具限制在安全、隔离的本地沙盒环境中。"'), true);
 check('preload.js 包含 Security Preset 映射', preloadSource.includes('"Security Preset": "安全预设"'), true);
 
-check('localize.js 包含 Enable Sandbox Mode (Preview) 映射', localizeSource.includes('"Enable Sandbox Mode (Preview)": "启用沙盒模式 (预览)"'), true);
+check('localize.js 包含 Enable Sandbox Mode (Preview) 映射', localizeSource.includes('"Enable Sandbox Mode (Preview)": "启用沙盒模式（预览）"'), true);
 check('localize.js 包含 Restricts agent tools 隔离描述映射', localizeSource.includes('"Restricts agent tools to a secure, isolated local sandbox.": "将智能体工具限制在安全、隔离的本地沙盒环境中。"'), true);
 check('localize.js 包含 Security Preset 映射', localizeSource.includes('"Security Preset": "安全预设"'), true);
 
