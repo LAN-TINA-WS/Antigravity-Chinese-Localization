@@ -36,8 +36,8 @@ check('localize.js 声明了 KNOWN_CLI_FLAGS 白名单', Boolean(flagsMatch), tr
 const declaredFlags = flagsMatch
   ? flagsMatch[1].split(',').map((s) => s.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean).sort()
   : [];
-const expectedFlags = ['--apply-only', '--auto-restore', '--check-status', '--now'].sort();
-check('白名单恰好是真实存在的四个参数', declaredFlags.join(' '), expectedFlags.join(' '));
+const expectedFlags = ['--apply-only', '--auto-restore', '--check-status', '--now', '--launch-signed'].sort();
+check('白名单恰好是真实存在的五个参数', declaredFlags.join(' '), expectedFlags.join(' '));
 
 // 白名单里的每个参数都必须真的被 process.argv.includes 分支处理
 const unhandled = declaredFlags.filter(

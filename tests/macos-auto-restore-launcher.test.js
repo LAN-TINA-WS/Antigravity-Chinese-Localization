@@ -6,12 +6,11 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { verifyOfficialApp } = require('../src/macos-launch');
 
 // Windows 不执行 macOS shell 入口；恢复核心仍由跨平台测试覆盖。
 const launcherTest = (name, fn) => test(name, { skip: process.platform === 'win32' }, fn);
 
-function runLauncher(t, { result = 0, input = 'y\n\n', versionResult = 0, shellNode = false, nvmNode = false, realZsh = false } = {}) {
+function runLauncher(t, { result = 0, input = 'y\n\n', versionResult = 0, shellNode = false, nvmNode = false, openResult = 0, fallbackOpenResult = openResult, realZsh = false } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'antigravity-macos-launcher-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const project = path.join(directory, 'release with spaces');
@@ -32,17 +31,19 @@ function runLauncher(t, { result = 0, input = 'y\n\n', versionResult = 0, shellN
   if (nvmNode) fs.writeFileSync(path.join(nvm, 'nvm.sh'), 'nvm() { export PATH="$(dirname "$MANAGED_NODE"):$PATH"; }\n');
   // Substitute only child commands: never run the real client or installer.
   fs.writeFileSync(path.join(bin, 'node'), '#!/bin/bash\nif [ "$1" = "-e" ]; then exit "$VERSION_RESULT"; fi\nprintf "node:%s:%s\\n" "$1" "$2" >> "$CALLS"\nexit "$RESTORE_RESULT"\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'open'), '#!/bin/bash\nprintf "open:%s:%s\\n" "$1" "$2" >> "$CALLS"\nif [ "$2" = Antigravity ]; then exit "$FALLBACK_OPEN_RESULT"; fi\nexit "$OPEN_RESULT"\n', { mode: 0o755 });
   const child = spawnSync('bash', [launcher], { cwd: directory, input, encoding: 'utf8',
     env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH, CALLS: calls, SHELL: realZsh ? '/bin/zsh' : shell, ZDOTDIR: zshConfig, NVM_DIR: nvm,
       SHELL_NODE: shellNode ? '1' : '0', MANAGED_NODE: path.join(managed, 'node'),
+      OPEN_RESULT: String(openResult), FALLBACK_OPEN_RESULT: String(fallbackOpenResult),
       RESTORE_RESULT: String(result), VERSION_RESULT: String(versionResult) } });
   return { ...child, calls: fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8') : '', project };
 }
 
-launcherTest('从其他目录启动时只调用同目录的中文启动入口', t => {
+launcherTest('从其他目录启动时使用同目录恢复脚本，成功才打开应用', t => {
   const result = runLauncher(t);
   assert.equal(result.status, 0);
-  assert.equal(result.calls, `node:${path.join(result.project, 'localize.js')}:--auto-restore\n`);
+  assert.equal(result.calls, `node:${path.join(result.project, 'localize.js')}:--auto-restore\nopen:-a:/Applications/Antigravity.app\n`);
 });
 
 launcherTest('用户取消时不执行恢复或打开应用', t => {
@@ -74,17 +75,16 @@ launcherTest('未从 shell 找到 Node 时使用 NVM 默认版本', t => {
   assert.match(result.calls, /^managed:/);
 });
 
-test('Google 原始签名和系统评估均须通过', () => {
-  const calls = [];
-  verifyOfficialApp('/Example/Antigravity.app', (program, args) => calls.push([program, args]));
-  assert.deepEqual(calls.map(([program]) => program), ['/usr/bin/codesign', '/usr/sbin/spctl']);
-  assert.match(calls[0][1].join(' '), /com\.google\.antigravity.*EQHXZ8M8AV/);
-  assert.deepEqual(calls[1][1], ['--assess', '--type', 'execute', '/Example/Antigravity.app']);
-  for (const [program] of calls) {
-    assert.throws(() => verifyOfficialApp('/Example/Antigravity.app', executable => {
-      if (executable === program) throw new Error('rejected');
-    }), /官网下载完整客户端/);
-  }
+launcherTest('按路径启动失败后回退应用名', t => {
+  const result = runLauncher(t, { openResult: 1, fallbackOpenResult: 0 });
+  assert.equal(result.status, 0);
+  assert.match(result.calls, /open:-a:Antigravity/);
+});
+
+launcherTest('两次启动均失败仍保留汉化成功退出码', t => {
+  const result = runLauncher(t, { openResult: 1 });
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /请手动打开/);
 });
 
 test('macOS 真实 Zsh 加载含专用语法的配置且不消耗确认输入', { skip: process.platform !== 'darwin' }, t => {

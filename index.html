@@ -1024,10 +1024,6 @@
       .status-card { flex-direction: row; align-items: center; }
       .checkbox-group { flex-wrap: wrap; padding-top: 0 !important; }
     }
-
-    body[data-platform="darwin"] :is(#btn-localize, #btn-restore, #btn-release-download, #btn-release-install-downloaded, [data-release-action="install"]) {
-      display: none;
-    }
   </style>
 </head>
 <body>
@@ -1089,7 +1085,6 @@
         <button class="update-banner-btn" id="btn-auto-restore" onclick="triggerAutoRestore()">立即恢复</button>
       </div>
       <div class="target-strip"><p class="target-text">安装位置：<span id="install-target-summary">正在检测…</span></p><button class="text-btn" onclick="openSettings()">更改</button></div>
-      <p class="release-meta" id="macos-launch-tip" hidden>退出 Antigravity 后，双击发布包中的「一键更新汉化.command」启动中文界面。</p>
       <h2 class="visually-hidden" id="release-panel-title">安装汉化包</h2>
       <div class="release-toolbar">
         <label for="release-select">选择要安装的版本</label>
@@ -1214,7 +1209,7 @@
           <input type="text" id="input-custom-path" name="custom-app-dir" placeholder="C:\Users\用户名\AppData\Local\Programs\antigravity" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" oninput="saveAndTriggerStatus()">
         </div>
       </div>
-      <p class="release-meta" id="macos-codesign-tip" hidden style="margin-top: 12px;">macOS 中文界面请在退出客户端后双击发布包中的「一键更新汉化.command」。曾替换应用资源并遇到启动错误时，请先重新安装 Google 官方完整应用。</p>
+      <p class="release-meta" id="macos-codesign-tip" hidden style="margin-top: 12px;">macOS Apple Silicon 提示：替换内部归档后若系统拦截提示“已损坏”，请在终端执行 <code>xattr -cr "/Applications/Antigravity.app" &amp;&amp; codesign --force --deep --sign - "/Applications/Antigravity.app"</code> 进行本地重签（注：重签可能重置 macOS 本地权限授权）。</p>
     </div>
 
     <!-- Actions -->
@@ -1546,9 +1541,6 @@
         if (ownerGroup) ownerGroup.hidden = isMac;
         const macosTip = document.getElementById('macos-codesign-tip');
         if (macosTip) macosTip.hidden = !isMac;
-        document.body.dataset.platform = data.platform;
-        document.getElementById('macos-launch-tip').hidden = !isMac;
-        document.getElementById('btn-launch').textContent = isMac ? '启动官方原版' : '启动软件';
         
         if (data.defaultUsername) {
           inputUsername.placeholder = `例如: ${data.defaultUsername}`;
@@ -1587,7 +1579,7 @@
 
         const banner = document.getElementById('update-banner');
         if (banner) {
-          if (!isMac && data.isInstalled && data.isUpdateOverwritten) {
+          if (data.isInstalled && data.isUpdateOverwritten) {
             banner.hidden = false;
             const titleEl = document.getElementById('update-banner-title');
             const descEl = document.getElementById('update-banner-desc');
@@ -2344,7 +2336,6 @@
           remove.setAttribute('aria-label', `删除 ${file.tag} 的下载缓存`);
           const install = document.createElement('button');
           install.className = 'sec-btn release-cache-write';
-          install.dataset.releaseAction = 'install';
           install.textContent = '安装';
           install.setAttribute('aria-label', `安装 ${file.tag}`);
           install.dataset.invalid = String(Boolean(file.modified));

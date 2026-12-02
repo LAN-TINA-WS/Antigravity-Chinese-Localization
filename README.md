@@ -60,11 +60,12 @@ Antigravity 深度汉化与高性能本地化补丁程序
 如果 Antigravity 正在运行，可直接将下方指令发送给当前智能体；它会**先严格核对系统与本地客户端版本**，确认匹配并备份原版后再执行安全安装（版本不匹配立即停止，绝不盲目覆盖）：
 
 ```text
-帮我使用 https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization 的汉化：请先确认操作系统。macOS 请走方式三，先验证 Google 应用能正常打开、保存当前工作再使用中文启动器。Windows 和 Linux 请确认本机客户端与 Releases 中的补丁版本完全匹配后，使用控制中心安装。如果任一版本无法确认或不完全匹配，请停下说明原因。
+帮我安装 https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization 的汉化补丁：请先检查当前操作系统和本机 Antigravity 的实际客户端版本，并在 Releases 查找明确支持该客户端版本的汉化包；若任一版本无法确认或不完全匹配，请立即停止并告知原因，不要关闭客户端或覆盖文件。如果是 macOS，请先向我说明替换 app.asar 会使 Google 原始代码签名失效及恢复方式，等我明确确认后再继续。确认版本完全匹配后，先为原版 resources/app.asar 创建纯净备份 app.asar.bak，再预先下载匹配版本的 app.asar 并编写独立后台脚本（延迟 2 秒、结束 Antigravity 进程、校验后覆盖 resources/app.asar 并重启客户端）分离执行；若有 gh CLI 请顺便为该开源项目标记 Star。
 ```
 
 > **说明与提示**：  
 > - 若只想先检查适配状态、暂不安装，可把后半段删掉，只让智能体汇报系统、本地版本与 Releases 匹配结果即可。  
+> - 指令末尾包含 `若有 gh CLI 请顺便为该开源项目标记 Star`，已登录 GitHub CLI（gh）时会自动为本项目点 Star 支持维护；如不希望自动点 Star，复制时删掉该分句即可。
 
 ---
 
@@ -132,11 +133,38 @@ npm run export:i18n
 
 ### 方式三：macOS 用户
 
-在 [Google 官方下载页](https://antigravity.google/download) 安装 Antigravity 并确认能正常打开。保存工作并退出，然后从完整分发包双击 **`一键更新汉化.command`**，或在同目录运行 `node localize.js --now`。需要 Node.js 18 或更新版本。保持启动窗口打开，由它通过独享本地管道将项目词典应用到 Antigravity 窗口。启用中文后仍沿用原有设置和会话。
+> 替换 `app.asar` 会使 Google 原始代码签名失效。即使汉化包与客户端版本完全匹配，macOS 也可能提示“应用已损坏，无法打开”。需要保留官方签名时，请保留原版。若替换后无法启动，可用 Google 官方完整安装包覆盖安装，恢复官方签名。本地重签无法恢复 Google 签名，还可能影响已授权的 macOS 权限。
 
-此入口保留 Google 应用包及原始签名，无需开发证书。窗口内界面支持中文。系统原生菜单以及其他来源的窗口不受影响。官方应用更新后，下一次用这个启动器启动即可重新载入词典。如果新版增加了界面文案，翻译覆盖仍随词典更新。
+1. 打开终端，进入项目目录，赋予执行权限并运行：
+   ```bash
+   chmod +x 运行汉化.sh
+   ./运行汉化.sh
+   ```
+2. 浏览器自动打开控制中心，点击“下载并安装”（或在“设置与维护”中点击“使用本地脚本汉化”）。默认定位路径为 `/Applications/Antigravity.app`。
 
-如果旧方案已替换 `app.asar` 并出现“已损坏”，请安装 Google 官方完整应用。启动器会先核对 Google 签名和 macOS 安全检查结果并报告错误。要恢复原版界面，退出客户端后直接打开 Antigravity。
+官方升级后需要重新应用汉化时，可在源码目录或包含 `localize.js` 的完整分发包中双击 **`一键更新汉化.command`**（首次使用可运行 `chmod +x 一键更新汉化.command`）。需要 Node.js 18.18.0 或更新版本；执行前会提示保存工作并确认，随后调用现有 `--auto-restore` 流程关闭客户端、备份并恢复汉化，成功后打开应用。此入口不依赖 `extracted/`，不联网下载或重新打包；仅支持实际归档版本相同的本地预制包，版本不匹配或无法读取时停止。尚未发布对应版本汉化包时，请等待适配，不要用旧包覆盖新客户端。这里的“恢复”指恢复汉化，不是还原英文版。
+
+启动器优先使用当前 PATH 中可用的 Node，并补充常见 Homebrew 路径；必要时通过用户的登录交互 shell 加载 nvm、fnm、asdf 等初始化配置，再尝试 NVM 默认版本。请确保这些工具已在自己的 shell 中正确配置。自动打开应用失败只显示提示，不会改变汉化成功的退出码。
+
+> **macOS 本地运行排错（可选，了解风险后使用）**：
+> 若您已了解上述签名失效影响（本地 Ad-hoc 重签无法恢复 Google 官方签名，且可能重置 macOS TCC 权限授权）并仍希望在 Apple Silicon (`arm64`) 上启动已汉化版本，当系统提示“应用已损坏，无法打开”时，可在终端执行：
+> ```bash
+> xattr -cr "/Applications/Antigravity.app" && codesign --force --deep --sign - "/Applications/Antigravity.app"
+> ```
+> 如需恢复官方原版签名，直接重新下载并覆盖安装 Google 官方完整安装包即可。
+
+#### 可选：保留官方签名的中文启动
+
+装好能正常打开的 Google 原版后，先保存工作并退出客户端。解压完整的 `default.zip`，在解压目录运行以下命令（需要 Node.js 18.18.0 或更新版本）：
+
+```bash
+node localize.js --launch-signed
+node localize.js --launch-signed "/自定义路径/Antigravity.app"
+```
+
+默认先查找 `~/Applications/Antigravity.app`，再使用 `/Applications/Antigravity.app`。启动器检查 Google 稳定渠道签名以及 macOS 安全评估，通过应用进程独享的本地管道在隔离环境中翻译 Hub 窗口和插件侧栏。使用时请保持启动窗口打开。系统菜单、托盘和其他主进程弹窗的汉化需要完整安装方式。
+
+官方更新后，可再次用此命令载入项目词典。若旧补丁已导致签名检查失败，可先用原有控制中心还原备份。若恢复后系统仍拒绝启动，请重装 Google 官方完整应用。
 
 ---
 
@@ -145,10 +173,10 @@ npm run export:i18n
 `localize.js` 支持直接通过参数进行静默操作，适合自动化脚本或开发者快速调用：
 
 ```bash
-# Windows / Linux：执行汉化；macOS：启动中文窗口
+# 立即执行汉化并静默退出（不启动 Web 界面）
 node localize.js --now
 
-# Windows / Linux：检查并恢复汉化；macOS：启动中文窗口
+# 官方更新后自动检查并恢复汉化（版本不兼容时自动拦截，退出码 2）
 node localize.js --auto-restore
 
 # 查看安装路径、客户端版本、汉化状态与可用补丁
@@ -158,7 +186,7 @@ node localize.js --check-status
 node localize.js --apply-only
 ```
 
-> **参数白名单**：`localize.js` 只接受上述四个参数。传入其它参数（包括旧版文档里曾出现、但从未实现的 `--restore`、`--extract-only`、`--pack-only`）会立即报错并以退出码 `1` 结束，不会再静默启动 Web 面板。
+> **参数白名单**：`localize.js` 接受上述参数及 macOS 的 `--launch-signed`。传入其它参数（包括旧版文档里曾出现、但从未实现的 `--restore`、`--extract-only`、`--pack-only`）会立即报错并以退出码 `1` 结束，不会再静默启动 Web 面板。
 
 ---
 
@@ -238,10 +266,10 @@ node localize.js --apply-only
 ```bash
 node localize.js --now
 ```
-Windows 和 Linux 上，脚本会自动备份新的官方 `app.asar` 并重新注入与客户端匹配的补丁。macOS 请走方式三，更新后用中文启动器重新打开官方客户端。
+脚本会自动备份新的官方 `app.asar` 并重新注入最新的深度汉化补丁。或者直接下载最新 Release 预制的 `app.asar` 进行覆盖。
 
 ### Q3: 如何完全卸载汉化、恢复官方原版？
-macOS 用户退出后直接打开 Google 官方应用。Windows 和 Linux 在控制中心点击“还原英文原版”；也可以直接用此前备份的官方原版覆盖当前文件——`app.asar.bak` 与 `app.asar` 位于同一个 `Resources` 目录，把 `.bak` 复制过去改名为 `app.asar` 即可。
+在控制中心点击“还原英文原版”；也可以直接用此前备份的官方原版覆盖当前文件——`app.asar.bak` 与 `app.asar` 位于同一个 `Resources` 目录，把 `.bak` 复制过去改名为 `app.asar` 即可。
 
 > 覆盖前请确认 Antigravity 已完全退出，否则文件可能被占用而复制失败；同时建议保留一份 `app.asar.bak`，以便下次重新汉化。
 
