@@ -398,7 +398,8 @@ function applyTranslations(targetExtractDir = EXTRACT_DIR) {
     if (!fs.existsSync(filePath)) {
       throw new Error(`找不到要修改的文件: ${filePath}`);
     }
-    let existing = fs.readFileSync(filePath, 'utf-8');
+    const normalizedContent = String(content).replace(/\r\n?/g, '\n');
+    let existing = fs.readFileSync(filePath, 'utf-8').replace(/\r\n?/g, '\n');
     const markerIndex = existing.indexOf(startMarker);
     if (markerIndex !== -1) {
       const before = existing.substring(0, markerIndex).trimEnd();
@@ -406,17 +407,19 @@ function applyTranslations(targetExtractDir = EXTRACT_DIR) {
       if (endMarker) {
         const endIdx = existing.indexOf(endMarker, markerIndex);
         if (endIdx !== -1) {
-          const trailing = existing.substring(endIdx + endMarker.length).replace(/^\r?\n+/, '');
+          const trailing = existing.substring(endIdx + endMarker.length).replace(/^\n+/, '');
           if (trailing) {
             after = '\n\n' + trailing;
           }
         }
       }
-      existing = before + '\n\n' + content + after;
+      existing = before + '\n\n' + normalizedContent + after;
       fs.writeFileSync(filePath, existing, 'utf-8');
       log(`已更新 ${path.basename(filePath)} 中的 ${desc} 为最新版本。`);
     } else {
-      fs.appendFileSync(filePath, '\n\n' + content, 'utf-8');
+      const base = existing.trimEnd();
+      const updated = base ? base + '\n\n' + normalizedContent : normalizedContent;
+      fs.writeFileSync(filePath, updated, 'utf-8');
       log(`已向 ${path.basename(filePath)} 注入 ${desc}。`);
     }
   }
