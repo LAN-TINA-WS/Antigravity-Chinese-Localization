@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync, spawn } = require('child_process');
 const { DOM_TRANSLATOR_INJECTION } = require('./src/build-injection');
+const { launchMacLocalization, LAUNCH_GUIDANCE } = require('./src/macos-launch');
 const { createReleaseManager } = require('./release-manager');
 const { createPackageInstaller } = require('./package-installer');
 const { isAppRunningStrict, stopAntigravityProcesses } = require('./process-check');
@@ -2172,9 +2173,6 @@ async function runLocalizationWorkflow(appDir) {
       } catch (_) {}
     }
 
-    if (process.platform === 'darwin') {
-      log('macOS 提示：如启动时提示“已损坏”，请执行: xattr -cr "/Applications/Antigravity.app" && codesign --force --deep --sign - "/Applications/Antigravity.app"');
-    }
     log('Antigravity 2.0 一键汉化成功完成！现在您可以安全启动程序了。');
     log('=================== 汉化流程结束 ===================');
   }, { owner: 'localize', conflictMessage: '当前已有安装、下载或汉化任务正在进行，请稍候重试' });
@@ -2294,7 +2292,7 @@ const server = http.createServer(async (req, res) => {
 
     // Delegate release manager & package installer routes (equipped with securityToken & writeLock)
     if (releaseManager.handleRequest(req, res)) return;
-    if (packageInstaller.handleRequest(req, res)) return;
+    if (process.platform !== 'darwin' && packageInstaller.handleRequest(req, res)) return;
 
     const isMutating = req.method === 'POST' || req.method === 'DELETE' || req.method === 'PUT' || req.method === 'PATCH';
     verifySameOriginAndToken(req, {
@@ -2305,6 +2303,13 @@ const server = http.createServer(async (req, res) => {
 
     const urlObj = new URL(req.url || '/', `http://127.0.0.1:${activePort}`);
     const pathname = urlObj.pathname;
+    if (process.platform === 'darwin' && req.method === 'POST' &&
+        ['/api/release-install', '/api/auto-restore', '/api/localize', '/api/restore'].includes(pathname)) {
+      await readJsonBody(req, { allowEmpty: true });
+      sendJson(res, 409, { success: false, error: LAUNCH_GUIDANCE });
+      return;
+    }
+
 
     if (pathname === '/api/status' && req.method === 'GET') {
       const username = urlObj.searchParams.get('username') || '';
@@ -2630,6 +2635,13 @@ if (require.main === module) {
       console.error('[失败] 汉化注入失败:', err.message);
       process.exit(1);
     }
+  } else if (process.platform === 'darwin' &&
+      (process.argv.includes('--auto-restore') || process.argv.includes('--now'))) {
+    const app = path.dirname(getAppDir(getHostUsername(), true, ''));
+    launchMacLocalization(app, { isRunning: isAppRunningStrict }).catch(error => {
+      console.error(error.message);
+      process.exitCode = 1;
+    });
   } else if (process.argv.includes('--auto-restore')) {
     (async () => {
       console.log('=======================================================');

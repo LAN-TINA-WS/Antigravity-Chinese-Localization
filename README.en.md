@@ -58,12 +58,11 @@ A high-performance, non-destructive deep Chinese localization patch designed for
 If Antigravity is running, send the prompt below to your agent. It **verifies your OS and exact installed client version first**, backs up the original archive, and stops immediately on any version mismatch instead of blindly overwriting:
 
 ```text
-Help me install the Chinese localization patch from https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization: first check my OS and installed Antigravity client version, and look in Releases for a package that explicitly matches my exact client version. If either version is unknown or does not match exactly, stop immediately and explain why without closing the app or modifying files. On macOS, first explain that replacing app.asar invalidates Google's original signature and how to restore it, and wait for my explicit confirmation before proceeding. Once confirmed and matched, back up the untouched resources/app.asar to app.asar.bak, download the matching app.asar, and run a detached background script (wait 2s, stop Antigravity, verify and replace resources/app.asar, then relaunch); if gh CLI is available, also star the repository.
+Help me use the Chinese localization from https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization. First check my operating system. On macOS, follow Method 3 and verify the official Google app opens normally before using the localization launcher. On Windows or Linux, use the dashboard after checking that the client version matches a release package exactly. If it cannot be verified or does not match exactly, stop and explain.
 ```
 
 > **Note**:  
 > - If you only want a read-only compatibility check without installing, ask the agent to stop after reporting your OS, client version, and matching Release.  
-> - The final clause (`if gh CLI is available, also star the repository`) automatically stars the project when GitHub CLI (`gh`) is signed in; simply omit that clause if you prefer not to star.
 
 ---
 
@@ -130,25 +129,11 @@ npm run export:i18n
 
 ### Method 3: macOS Users
 
-> Replacing `app.asar` invalidates Google's original code signature. macOS may report the app as damaged even when the patch and client versions match. Keep the original installation if you need to retain Google's signature. If the app stops opening after patching, reinstall the complete official Google app to restore its signature. Local re-signing cannot restore Google's signature and may affect existing macOS permissions.
+Install [Google's official Antigravity app](https://antigravity.google/download) and make sure it opens normally. Save your work and quit, then double-click **`一键更新汉化.command`** from the complete distribution or run `node localize.js --now` from that directory. Node.js 18 or later is required. Keep the launcher window open while the client is running. A private local pipe applies the project's dictionary to the app window, using your existing profile and conversations.
 
-1. Open terminal, grant execute permission, and launch:
-   ```bash
-   chmod +x 运行汉化.sh
-   ./运行汉化.sh
-   ```
-2. Click "下载并安装" (or "使用本地脚本汉化" under Settings & Maintenance) in the dashboard. The default path is `/Applications/Antigravity.app`.
+This launcher preserves the original app and Google's code signature and requires no development certificate. It translates the app window. Native system menus and windows from other origins retain their original language. After an official update, use this launcher again to reload the dictionary. New UI strings may still need a dictionary update.
 
-After an official update, double-click **`一键更新汉化.command`** from the source checkout or a complete distribution containing `localize.js` (run `chmod +x 一键更新汉化.command` first if needed). This requires Node.js 18.18.0 or newer. It asks you to save your work and confirm before invoking the existing `--auto-restore` flow to close the client, back it up, and reapply localization; the app opens only after success. It does not require `extracted/`, download files, or rebuild archives. Only local prebuilt packages whose actual archive version matches the client are accepted; mismatched or unreadable versions stop the operation. Wait for a matching localization release rather than replacing a newer client with an older package. “Restore” here means restoring localization, not switching back to English.
-
-The launcher prefers a usable Node from the current PATH and adds common Homebrew locations. If needed, it loads the user’s login/interactive shell configuration for tools such as nvm, fnm, and asdf, then tries NVM’s default version. These tools must be configured in the user’s shell. Failure to open the app only displays a notice and does not change a successful localization exit code.
-
-> **macOS Local Launch Troubleshooting (Optional, Use After Reviewing Risks)**:  
-> If you understand the signature impact above (local ad-hoc re-signing cannot restore Google's original signature and may reset macOS TCC permissions) and still want to launch the localized build on Apple Silicon (`arm64`) when macOS reports "App is damaged", run:  
-> ```bash
-> xattr -cr "/Applications/Antigravity.app" && codesign --force --deep --sign - "/Applications/Antigravity.app"
-> ```
-> To restore Google's official signature at any time, reinstall the complete official Google installer.
+If an older patch replaced `app.asar` and the app reports that it is damaged, reinstall Google's complete official app. The launcher checks Google's signature and macOS security assessment before launch. To return to the original UI, quit and open Antigravity directly.
 
 ---
 
@@ -157,10 +142,10 @@ The launcher prefers a usable Node from the current PATH and adds common Homebre
 `localize.js` supports headless execution for automation or developer workflows:
 
 ```bash
-# Execute localization immediately and exit
+# Windows / Linux: apply the patch; macOS: launch the localized window
 node localize.js --now
 
-# Re-check and re-apply after an official update (exits 2 on version mismatch)
+# Windows / Linux: reapply after an official update; macOS: launch the localized window
 node localize.js --auto-restore
 
 # Show install path, client version, localization state and available patches
@@ -246,6 +231,8 @@ Ensure Antigravity is fully closed before running the script. Antigravity's Go b
 Resolution: Verify in Task Manager that all Antigravity processes have exited, then re-run `node localize.js --now`.
 
 ### Q2: What if an official update overwrites the localization?
+
+On macOS, reopen the official app with the localization launcher from Method 3. The archive restoration commands below apply to Windows and Linux.
 Official updates replace `app.asar`. Simply re-run:
 ```bash
 node localize.js --now
@@ -253,6 +240,8 @@ node localize.js --now
 The script will back up the new official file and inject the latest patch, or simply replace `app.asar` with the latest Release asset.
 
 ### Q3: How to cleanly uninstall and restore official English?
+
+On macOS, quit the app and open it directly. Reinstall the complete official app if an older patch altered the Google installation.
 Click "还原英文原版" in the dashboard; alternatively, copy the previously created official backup over the current file — `app.asar.bak` sits in the same `Resources` directory as `app.asar`, so renaming a copy of it to `app.asar` restores the original.
 
 > Make sure Antigravity is fully closed before copying, otherwise the file may be locked. Keeping a copy of `app.asar.bak` also lets you re-localize later.

@@ -414,20 +414,19 @@ check('模型名 Gemini 4 Pro 保持原生', translateString('Gemini 4 Pro'), 'G
 console.log('\n--- 4. PR #76 安装安全门禁与 macOS 签名指引一致性校验 ---');
 const genReleaseSrc = fs.readFileSync(path.join(ROOT, 'release-assets', 'generate-release-assets.js'), 'utf-8');
 check(
-  'README.md / README.en.md 兼具版本强校验门禁、macOS 签名风险前置与可选重签排错命令',
-  readmeZh.includes('Google 原始代码签名失效') &&
-    readmeZh.includes('xattr -cr "/Applications/Antigravity.app"') &&
+  '中英文文档要求版本匹配，并给出校验 Google 原签名的 macOS 启动入口',
+  readmeZh.includes('Google 应用包及原始签名') &&
     readmeZh.includes('任一版本无法确认或不完全匹配') &&
-    readmeEn.includes("Google's original code signature") &&
-    readmeEn.includes('xattr -cr "/Applications/Antigravity.app"') &&
-    readmeEn.includes('does not match exactly'),
+    readmeEn.includes("Google's code signature") &&
+    readmeEn.includes('does not match exactly') &&
+    !readmeZh.includes('xattr -cr') && !readmeEn.includes('xattr -cr'),
   true
 );
 check(
-  'generate-release-assets.js 发布说明同步版本严格匹配警示、macOS 官方恢复路径与可选重签提示',
+  '发行说明保留版本匹配提示，并说明无证书启动及 Google 官方恢复入口',
   genReleaseSrc.includes('安装前请确认客户端版本完全一致') &&
-    genReleaseSrc.includes('Google 官方完整安装包覆盖安装') &&
-    genReleaseSrc.includes('xattr -cr "/Applications/Antigravity.app"'),
+    genReleaseSrc.includes('Google 官方完整应用') &&
+    genReleaseSrc.includes('无需开发证书') && !genReleaseSrc.includes('xattr -cr'),
   true
 );
 

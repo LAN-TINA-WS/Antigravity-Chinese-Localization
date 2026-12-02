@@ -170,6 +170,21 @@ function buildMinimalAsar(pkgObj, preloadContent = '"use strict";\n') {
     );
     check('超大 JSON 请求体 (>16KB) 严格拦截返回 413', tooLargeRes.statusCode, 413);
 
+    if (process.platform === 'darwin') {
+      for (const route of ['/api/release-install', '/api/auto-restore', '/api/localize', '/api/restore']) {
+        const response = await httpRequest(srvPort, {
+          method: 'POST', path: route, headers: {
+            Host: `127.0.0.1:${srvPort}`,
+            'Content-Type': 'application/json',
+            'X-Localizer-Token': localizerApp.CSRF_TOKEN,
+          },
+        }, '{}');
+        check(`macOS ${route} 拒绝改包并指引中文启动入口`,
+          response.statusCode === 409 && JSON.parse(response.body).error.includes('一键更新汉化.command'), true);
+      }
+    }
+
+
     const statusRes = await httpRequest(srvPort, { path: '/api/status', headers: { Host: `127.0.0.1:${srvPort}` } });
     const statusJson = JSON.parse(statusRes.body);
     check('/api/status 返回 currentVersion 与 releaseVersion',
