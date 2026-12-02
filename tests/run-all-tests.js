@@ -75,6 +75,7 @@ const tests = [
   'ticket-67-v2370-features.test.js',
   'check-injection-syntax.js',
   'verify-ready-asar.js',
+  'lf-line-endings.test.js',
   'asar-version.test.js',
   'process-check.test.js',
   'package-installer.test.js',

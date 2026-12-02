@@ -12,7 +12,7 @@ const DOM_TRANSLATOR_SOURCE_PATH = path.join(__dirname, 'dom-translator.js');
  * Uses functional replacement callbacks to prevent `$` pattern corruption.
  */
 function buildDomTranslatorInjection(customDictionary = dictionary, customCoreWords = coreWords) {
-  const templateSource = fs.readFileSync(DOM_TRANSLATOR_SOURCE_PATH, 'utf8');
+  const templateSource = fs.readFileSync(DOM_TRANSLATOR_SOURCE_PATH, 'utf8').replace(/\r\n?/g, '\n');
   const dictJson = JSON.stringify(customDictionary, null, 4);
   const coreJson = JSON.stringify(customCoreWords, null, 4);
 
