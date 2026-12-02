@@ -43,7 +43,7 @@ check(
 check(
   '技能卡 native_swarm',
   translateString("(Preview & Quota Heavy) Run a swarm: several agents working in parallel on one task, each in its own conversation, collaborating through a shared message board. Use when the work splits into pieces that can be done at the same time, or when a second pair of eyes should check the first pair's work."),
-  '（预览版，消耗额度较多）运行一个编排集群：多个智能体并行处理同一任务，各自在独立对话中工作，并通过共享留言板协作。适用于任务可拆分为可同时推进的多块，或需要第二组人复核第一组工作的情况。'
+  '（预览版，消耗额度较多）运行一个 Swarm：多个智能体并行处理同一任务，各自在独立对话中工作，并通过共享留言板协作。适用于任务可拆分为可同时推进的多块，或需要第二组人复核第一组工作的情况。'
 );
 check(
   '技能卡 run-workflow',
@@ -53,24 +53,24 @@ check(
 check(
   '技能卡 swarm_monitor',
   translateString('ONLY for the native-swarm worker whose brief says it is the monitor. On a timer, it checks whether the whole swarm has stalled and calls on the one member who can unstick it. Coordinators and other workers: do not load this.'),
-  '仅用于简介中声明自己是 monitor 的 native-swarm 工作者。它按定时器检查整个集群是否停滞，并召集唯一能让其恢复推进的成员。协调者与其他工作者请勿加载本技能。'
+  '仅用于简介中声明自己是 monitor 的 native-swarm 工作者。它按定时器检查整个 Swarm 是否停滞，并召集唯一能让其恢复推进的成员。协调器与其他工作者请勿加载本技能。'
 );
 check(
   '技能卡 swarm_narrator',
   translateString("ONLY for the native-swarm worker whose brief says it is the narrator. It watches the board and keeps the facts behind the user's Overview (view.json) current. Coordinators and other workers: do not load this."),
-  '仅用于简介中声明自己是 narrator 的 native-swarm 工作者。它监视留言板，维护用户「概览」（view.json）背后的事实数据。协调者与其他工作者请勿加载本技能。'
+  '仅用于简介中声明自己是 narrator 的 native-swarm 工作者。它监视留言板，维护用户「概览」（view.json）背后的事实数据。协调器与其他工作者请勿加载本技能。'
 );
 check(
   '技能卡 swarm_pane',
   translateString("What the coordinator writes so the Swarm UI's Overview can show the swarm's goal, its groups of work and a screenshot timeline. Load it before you brief and add the first workers to a swarm."),
-  '协调者写入的内容，用于让 Swarm 界面的「概览」展示集群目标、工作分组与截图时间线。在为集群撰写简介并加入首批工作者之前加载本技能。'
+  '协调器写入的内容，用于让 Swarm 界面的「概览」展示 Swarm 目标、工作分组与截图时间线。在为 Swarm 撰写简介并加入首批工作者之前加载本技能。'
 );
 
 // -----------------------------------------------------------------------------
 // 2. 插件描述与遗漏界面文案
 // -----------------------------------------------------------------------------
 console.log('--- 2. 插件描述与遗漏词条 ---');
-check('插件卡 Swarm 描述', translateString('Unlock the power of agent swarms.'), '解锁智能体集群的全部能力。');
+check('插件卡 Swarm 描述', translateString('Unlock the power of agent swarms.'), '解锁智能体 Swarm 的全部能力。');
 // 实机确认的 v2.37.0 扩展市场词条与 aria-label 通用规则（吸收自 PR #112 并泛化升级）
 const marketplaceCopy = [
   ['Featured', '精选'],
