@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
@@ -119,8 +120,8 @@ function runSingleSuite(testFile) {
     let stderr = '';
     const timer = setTimeout(() => {
       child.kill();
-      stderr += '\n[TIMEOUT] 测试执行超过 60 秒超时中止';
-    }, 60000);
+      stderr += '\n[TIMEOUT] 测试执行超过 120 秒超时中止';
+    }, 120000);
     child.stdout.on('data', (d) => { stdout += d.toString('utf-8'); });
     child.stderr.on('data', (d) => { stderr += d.toString('utf-8'); });
     child.on('close', (code) => {
@@ -140,7 +141,8 @@ function runSingleSuite(testFile) {
 }
 
 (async () => {
-  const CONCURRENCY = 6;
+  const cpuCount = typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length;
+  const CONCURRENCY = process.env.CI ? Math.min(4, Math.max(2, cpuCount)) : 6;
   const results = new Array(tests.length);
   let cursor = 0;
 

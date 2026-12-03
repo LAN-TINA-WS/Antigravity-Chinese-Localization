@@ -94,6 +94,35 @@ check(
   0
 );
 
+// 5. Issue #116 既定口径防回退守卫：Worktree -> 工作树、Turn -> 轮次、Script Jail -> 脚本安全沙箱、Monokai、省略号对齐
+check('Script Jail 保持脚本安全沙箱', translateString('Script Jail'), '脚本安全沙箱');
+check('Monokai 纠偏为暗黑高彩', translateString('Monokai'), 'Monokai（暗黑高彩）');
+check('Worktree Name 统一为工作树名称', translateString('Worktree Name'), '工作树名称');
+check('Work in a New Worktree 统一为工作树', translateString('Work in a New Worktree'), '在新建工作树中工作');
+check('Turn 3 of 8 统一为轮次', translateString('Turn 3 of 8'), '第 3 / 8 轮次');
+check('3 turns 统一为轮次', translateString('3 turns'), '3 轮次');
+check('Turn 2 统一为轮次', translateString('Turn 2'), '第 2 轮次');
+check(
+  '词典 Worktree 译文不再残留英文 Worktree',
+  entries.filter(([k, v]) => /worktree/i.test(k) && /worktree/i.test(v)).length,
+  0
+);
+check(
+  '词典与 coreWords 不再残留“回合”旧译法',
+  entries.filter(([, v]) => v.includes('回合')).length,
+  0
+);
+check(
+  '词典省略号写法与英文原词 100% 对齐且无双中文省略号 ……',
+  entries.filter(([k, v]) => {
+    if (v.includes('……')) return true;
+    if (k.includes('...') && v.includes('…')) return true;
+    if (k.includes('…') && v.includes('...')) return true;
+    return false;
+  }).length,
+  0
+);
+
 console.log(`\n=== Ticket-68 结果: ${passed}/${total} 通过 ===`);
 if (passed !== total) {
   console.error('❌ Ticket-68 存在失败用例');

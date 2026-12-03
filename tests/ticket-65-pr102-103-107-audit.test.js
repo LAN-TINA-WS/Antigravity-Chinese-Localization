@@ -91,9 +91,9 @@ for (const [src, expected] of curatedEntries) {
 }
 
 // 2. Connecting to language server 夹生修复 + 常规远端主机仍可匹配
-check('Connecting to language server... 不再夹生', translateString('Connecting to language server...'), '正在连接语言服务器…');
+check('Connecting to language server... 不再夹生', translateString('Connecting to language server...'), '正在连接语言服务器...');
 check('Connecting to language server… 不再夹生', translateString('Connecting to language server…'), '正在连接语言服务器…');
-check('Connecting to Language Server... 大小写一致', translateString('Connecting to Language Server...'), '正在连接语言服务器…');
+check('Connecting to Language Server... 大小写一致', translateString('Connecting to Language Server...'), '正在连接语言服务器...');
 check('Connecting to dev-box... 常规主机规则不受影响', translateString('Connecting to dev-box...'), '正在连接到 dev-box…');
 
 // 3. PR #103 Turbo 权限档位统一为“无限制 / 无限制模式”

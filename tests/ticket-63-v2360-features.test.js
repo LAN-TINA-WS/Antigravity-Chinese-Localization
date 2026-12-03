@@ -87,7 +87,7 @@ const staticChecks = [
   ['Reply in Thread', '在线程中回复'],
   ['Add reaction', '添加回应'],
   ['FYI', '仅供参考'],
-  ['Sent as a quiet FYI (delivered on next turn without waking agent)', '作为静默提示发送（将在下一回合送达，不会唤醒智能体）'],
+  ['Sent as a quiet FYI (delivered on next turn without waking agent)', '作为静默提示发送（将在下一轮次送达，不会唤醒智能体）'],
   ['Organization prepaid wallet is empty', '组织预付钱包余额已耗尽'],
   ['Billing model', '计费模式'],
   ['Available licenses', '可用许可证'],

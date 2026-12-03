@@ -146,7 +146,7 @@ const misc = [
   ['Open in Cider', '在 Cider 中打开'],
   ["Couldn't connect", '无法连接'],
   ['Method not found', '方法不存在'],
-  ['Skipping...', '正在跳过…'],
+  ['Skipping...', '正在跳过...'],
   ['script source must not be empty', '脚本源码不能为空'],
 ];
 for (const [en, zh] of misc) check(en, translateString(en), zh);

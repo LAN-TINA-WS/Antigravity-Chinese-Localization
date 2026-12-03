@@ -85,7 +85,7 @@ check('已复制 Copied! 汉化', translateString('Copied!'), '已复制！');
 check('Conversation Name 汉化', translateString('Conversation Name'), '对话名称');
 check('Conversation ID 汉化', translateString('Conversation ID'), '对话 ID');
 check('Workspace Name 汉化', translateString('Workspace Name'), '工作区名称');
-check('Worktree Name 汉化', translateString('Worktree Name'), 'Worktree 名称');
+check('Worktree Name 汉化', translateString('Worktree Name'), '工作树名称');
 check('Project Name 汉化', translateString('Project Name'), '项目名称');
 
 // 3. 轨迹与反馈详情测试

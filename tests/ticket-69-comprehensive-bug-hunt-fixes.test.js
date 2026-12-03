@@ -144,12 +144,13 @@ function mockEl(tag, children = [], attrs = {}, classes = []) {
   const redosMs = performance.now() - tRedos;
   check('多行版本正则 26 行失配无指数级 ReDoS (< 100ms)', redosMs < 100 && redosOut.endsWith('Electron: 35.0'), true);
 
+  translateString('Permanently delete a including 1 active conversation!'); // warm up dynamic regexes
   const tPoly = performance.now();
-  translateString('Permanently delete' + ' '.repeat(600) + 'including 1 active conversation!');
-  translateString('Your quota for' + ' '.repeat(600) + 'has been reached!');
-  translateString('Exported' + ' '.repeat(600) + 'done');
+  translateString('Permanently delete' + ' '.repeat(1200) + 'including 1 active conversation!');
+  translateString('Your quota for' + ' '.repeat(1200) + 'has been reached!');
+  translateString('Exported' + ' '.repeat(1200) + 'done');
   const polyMs = performance.now() - tPoly;
-  check('空白回溯热点在 600 空格失配下 < 50ms', polyMs < 50, true);
+  check('空白回溯热点在 1200 空格失配下保持线性耗时 (< 100ms)', polyMs < 100, true);
 
   // -------------------------------------------------------------------------
   // 2. P0-2: contextIsolation webFrame 主世界桥接源码 + 拖拽补丁逻辑校验

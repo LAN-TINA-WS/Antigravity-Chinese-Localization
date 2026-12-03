@@ -249,8 +249,8 @@
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^(.+?)\s+(?:is|are)\s+(?:now\s+)?available on paid Pro and Ultra plans\.\s*Third-party model access will no longer be available on your current plan starting on\s*(.+?)\.$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+?)\s+(?:is|are)\s+(?:now\s+)?available on paid Pro and Ultra plans\.\s*Third-party model access will no longer be available on your current plan starting on\s*(.+?)\.$/i, (_m, models, d) => {
+    if (/^(.*?\S)\s+(?:is|are)\s+(?:now\s+)?available on paid Pro and Ultra plans\.\s*Third-party model access will no longer be available on your current plan starting on\s*(.+?)\.$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*?\S)\s+(?:is|are)\s+(?:now\s+)?available on paid Pro and Ultra plans\.\s*Third-party model access will no longer be available on your current plan starting on\s*(.+?)\.$/i, (_m, models, d) => {
         const months = { january: 1, february: 2, march: 3, april: 4, may: 5, june: 6, july: 7, august: 8, september: 9, october: 10, november: 11, december: 12 };
         const cn = (d || '').replace(/^([A-Za-z]+)\s+(\d{1,2}),?\s*(\d{4})$/, (_mm, mon, day, year) => {
           const idx = months[mon.toLowerCase()];
@@ -264,8 +264,8 @@
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^(?:((?:(?![.!?]\s).)+?)\s+)?will be removed(?:\s+from Antigravity)?\s+on\s+(.+?)\.?$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^(?:((?:(?![.!?]\s).)+?)\s+)?will be removed(\s+from Antigravity)?\s+on\s+(.+?)\.?$/i, (_m, model, fromAgy, d) => {
+    if (/will be removed/i.test(trimmed) && /^(?:((?:(?![.!?]\s).)*(?![.!?]\s)\S)\s+)?will be removed(?:\s+from Antigravity)?\s+on\s+(.+?)\.?$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^(?:((?:(?![.!?]\s).)*(?![.!?]\s)\S)\s+)?will be removed(\s+from Antigravity)?\s+on\s+(.+?)\.?$/i, (_m, model, fromAgy, d) => {
         const months = { january: 1, february: 2, march: 3, april: 4, may: 5, june: 6, july: 7, august: 8, september: 9, october: 10, november: 11, december: 12 };
         const cn = (d || '').replace(/^([A-Za-z]+)\s+(\d{1,2}),?\s*(\d{4})$/, (_mm, mon, day, year) => {
           const idx = months[mon.toLowerCase()];
@@ -279,9 +279,9 @@
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^([A-Za-z0-9._ -]+?)\s+that\s+may\s+offload\s+routine\s+steps\s+to\s+([A-Za-z0-9._ -]+?)\.\s*Same\s+([A-Za-z0-9._ -]+?)-level\s+quality,\s*fewer\s+tokens\s+used\.?$/i.test(trimmed)) {
+    if (/^([A-Za-z0-9._ -]*[A-Za-z0-9._-])\s+that\s+may\s+offload\s+routine\s+steps\s+to\s+([A-Za-z0-9._ -]*[A-Za-z0-9._-])\.\s*Same\s+([A-Za-z0-9._ -]*[A-Za-z0-9._-])-level\s+quality,\s*fewer\s+tokens\s+used\.?$/i.test(trimmed)) {
       const fixed = trimmed.replace(
-        /^([A-Za-z0-9._ -]+?)\s+that\s+may\s+offload\s+routine\s+steps\s+to\s+([A-Za-z0-9._ -]+?)\.\s*Same\s+([A-Za-z0-9._ -]+?)-level\s+quality,\s*fewer\s+tokens\s+used\.?$/i,
+        /^([A-Za-z0-9._ -]*[A-Za-z0-9._-])\s+that\s+may\s+offload\s+routine\s+steps\s+to\s+([A-Za-z0-9._ -]*[A-Za-z0-9._-])\.\s*Same\s+([A-Za-z0-9._ -]*[A-Za-z0-9._-])-level\s+quality,\s*fewer\s+tokens\s+used\.?$/i,
         '由 $1 主导，可将常规步骤分流至 $2 执行。保持 $3 级输出质量，消耗更少 Token。'
       );
       cacheSet(trimmed, fixed);
@@ -302,8 +302,8 @@
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^(.+?)\s+(?:is|are)\s+currently available to\s+(.+?)\s+subscribers?\.$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+?)\s+(?:is|are)\s+currently available to\s+(.+?)\s+subscribers?\.$/i, (_m, models, audience) => {
+    if (/^(.*?\S)\s+(?:is|are)\s+currently available to\s+(.+?)\s+subscribers?\.$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*?\S)\s+(?:is|are)\s+currently available to\s+(.+?)\s+subscribers?\.$/i, (_m, models, audience) => {
         const a = String(audience)
           .replace(/\bUltra and paid Pro plans?\b/gi, 'Ultra 与付费 Pro 方案')
           .replace(/\bpaid Pro and Ultra plans?\b/gi, '付费 Pro 与 Ultra 方案')
@@ -318,8 +318,8 @@
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^(.+?)\s+(?:is|are)\s+not available (?:on|in) your (?:current )?plan\.$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+?)\s+(?:is|are)\s+not available (?:on|in) your (?:current )?plan\.$/i, (_m, model) => model + ' 在你当前方案中不可用。');
+    if (/^(.*?\S)\s+(?:is|are)\s+not available (?:on|in) your (?:current )?plan\.$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*?\S)\s+(?:is|are)\s+not available (?:on|in) your (?:current )?plan\.$/i, (_m, model) => model + ' 在你当前方案中不可用。');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -430,7 +430,9 @@
     const hydrogenTooltipMatch = trimmed.match(/^Use Hydrogen for better quality with lower quota usage\.(?:\s+(.+))?$/i);
     if (hydrogenTooltipMatch) {
       const [, trailingText = ''] = hydrogenTooltipMatch;
-      const leavingMatch = trailingText.match(/^(?:(.+?)\s+)?(?:is\s+)?leaving on\s+(.+?)\.?$/i);
+      const leavingMatch = /leaving on\s+/i.test(trailingText)
+        ? trailingText.match(/^(?:(.*?\S)\s+)?(?:is\s+)?leaving on\s+(.+?)\.?$/i)
+        : null;
       let fixed = '使用 Hydrogen 可获得更好的质量，同时消耗更少配额。';
       const leavingDateCn = leavingMatch ? parseEnglishDateCn(leavingMatch[2]) : null;
       if (leavingMatch && leavingDateCn) {
@@ -443,7 +445,9 @@
     }
 
     // ===== 模型下线日期提示（严格要求合法英文月日日期 + 已知模型/this model 约束，杜绝误伤自然英文句子） =====
-    const modelLeavingMatch = trimmed.match(/^(?:(.+?)\s+)?(?:is\s+)?leaving on\s+(.+?)\.?$/i);
+    const modelLeavingMatch = /leaving on\s+/i.test(trimmed)
+      ? trimmed.match(/^(?:(.*?\S)\s+)?(?:is\s+)?leaving on\s+(.+?)\.?$/i)
+      : null;
     if (modelLeavingMatch) {
       const [, rawModel, rawDate] = modelLeavingMatch;
       const dateCn = parseEnglishDateCn(rawDate);
@@ -478,20 +482,20 @@
     }
 
     // ===== 键盘快捷键排队提示 =====
-    if (/^(.+?)\s+Queues after the turn$/.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+?)\s+Queues after the turn$/, (_m, key) => key + ' 在当前回合结束后排队');
+    if (trimmed.endsWith('Queues after the turn') && /^(.*?\S)\s+Queues after the turn$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*?\S)\s+Queues after the turn$/, (_m, key) => key + ' 在当前轮次结束后排队');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^(.+?)\s+Sends immediately$/.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+?)\s+Sends immediately$/, (_m, key) => key + ' 立即发送');
+    if (trimmed.endsWith('Sends immediately') && /^(.*?\S)\s+Sends immediately$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*?\S)\s+Sends immediately$/, (_m, key) => key + ' 立即发送');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^(.+?)\s+On empty prompt, sends next in queue$/.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+?)\s+On empty prompt, sends next in queue$/, (_m, key) => key + ' 输入框为空时，发送队列中的下一条');
+    if (trimmed.endsWith('On empty prompt, sends next in queue') && /^(.*?\S)\s+On empty prompt, sends next in queue$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*?\S)\s+On empty prompt, sends next in queue$/, (_m, key) => key + ' 输入框为空时，发送队列中的下一条');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -694,7 +698,7 @@
 
     // 项目选择器克隆子菜单副标题（gad(): `${repoLabel} · Clone locally` / `Open in Remote` / `Cloning locally…`）
     // 必须前置高于下方档位/状态 `·` 规则，并短路已译中文确保二次幂等且绝不误伤如 Max/Low/High/Compacting 等仓库名
-    if (/^([^\r\n]+?)\s*·\s*(Clone locally|Open in Remote|Cloning locally…|Cloning locally\.\.\.|克隆到本地|在远程打开|正在克隆到本地…|正在克隆到本地\.\.\.)$/.test(trimmed)) {
+    if (trimmed.includes('·') && /^([^\r\n]*\S)\s*·\s*(Clone locally|Open in Remote|Cloning locally…|Cloning locally\.\.\.|克隆到本地|在远程打开|正在克隆到本地…|正在克隆到本地\.\.\.)$/.test(trimmed)) {
       const cloneActMap = {
         'Clone locally': '克隆到本地',
         'Open in Remote': '在远程打开',
@@ -702,7 +706,7 @@
         'Cloning locally...': '正在克隆到本地...',
       };
       const fixed = trimmed.replace(
-        /^([^\r\n]+?)\s*·\s*(Clone locally|Open in Remote|Cloning locally…|Cloning locally\.\.\.|克隆到本地|在远程打开|正在克隆到本地…|正在克隆到本地\.\.\.)$/,
+        /^([^\r\n]*\S)\s*·\s*(Clone locally|Open in Remote|Cloning locally…|Cloning locally\.\.\.|克隆到本地|在远程打开|正在克隆到本地…|正在克隆到本地\.\.\.)$/,
         (_m, repoLabel, act) => repoLabel + ' · ' + (cloneActMap[act] || act)
       );
       cacheSet(trimmed, fixed);
@@ -921,8 +925,8 @@
     }
 
     // ===== 扩展市场通用模式匹配 =====
-    if (/^(.+)\s+plugin for Antigravity$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+)\s+plugin for Antigravity$/i, 'Antigravity 的 $1 插件');
+    if (/^(.*\S)\s+plugin for Antigravity$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*\S)\s+plugin for Antigravity$/i, 'Antigravity 的 $1 插件');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -1644,8 +1648,8 @@
       }
     }
 
-    if (!/^(?:You\s+have|Your)\b/i.test(trimmed) && /^(.+?)\s+(Weekly|Five[- ]Hour|5[- ]Hour|\d+[- ]?Hour|\d+h|Hourly|Daily|Monthly)\s+Limit(\s+Remaining)?$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+?)\s+(Weekly|Five[- ]Hour|5[- ]Hour|(\d+)[- ]?Hour|(\d+)h|Hourly|Daily|Monthly)\s+Limit(\s+Remaining)?$/i, (_m, prefix, period, h1, h2, rem) => {
+    if (!/^(?:You\s+have|Your)\b/i.test(trimmed) && /^(.*?\S)\s+(Weekly|Five[- ]Hour|5[- ]Hour|\d+[- ]?Hour|\d+h|Hourly|Daily|Monthly)\s+Limit(\s+Remaining)?$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*?\S)\s+(Weekly|Five[- ]Hour|5[- ]Hour|(\d+)[- ]?Hour|(\d+)h|Hourly|Daily|Monthly)\s+Limit(\s+Remaining)?$/i, (_m, prefix, period, h1, h2, rem) => {
         const pLower = period.toLowerCase();
         let periodCn = '每周限额';
         if (pLower.includes('five') || pLower === '5-hour' || pLower === '5 hour' || pLower === '5h') periodCn = '5 小时限额';
@@ -1707,7 +1711,7 @@
     }
 
     // 收紧主语词数上限（<= 4 词且不含从句连词），避免误伤英文长提示句
-    if (/^(.+)\s+does not exist\.?$/i.test(trimmed)) {
+    if (/^(.*\S)\s+does not exist\.?$/i.test(trimmed)) {
       const subj = trimmed.replace(/\s+does not exist\.?$/i, '').trim();
       if (subj.split(/\s+/).length <= 4 && !/\b(?:because|that|which|when|while)\b/i.test(subj)) {
         const fixed = subj + ' 不存在';
@@ -1716,7 +1720,7 @@
       }
     }
 
-    if (/^(.+)\s+was not found\.?$/i.test(trimmed)) {
+    if (/^(.*\S)\s+was not found\.?$/i.test(trimmed)) {
       const subj = trimmed.replace(/\s+was not found\.?$/i, '').trim();
       if (subj.split(/\s+/).length <= 4 && !/\b(?:because|that|which|when|while)\b/i.test(subj)) {
         const fixed = subj + ' 未找到';
@@ -1745,13 +1749,13 @@
     }
 
     if (/^\d+ turns?$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^(\d+) turns?$/i, '$1 回合');
+      const fixed = trimmed.replace(/^(\d+) turns?$/i, '$1 轮次');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Turn \d+$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^Turn (\d+)$/i, '第 $1 回合');
+      const fixed = trimmed.replace(/^Turn (\d+)$/i, '第 $1 轮次');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -1854,8 +1858,8 @@
     }
 
     // Computer Use / Agents Live 暂停接管横幅、窗口标题提示、游标胶囊与智能体状态芯片（长句在前，防 ^Agent: 短前缀截胡）
-    if (/^(.+?)\s+is paused in\s+(.+?);\s*its view keeps playing here\.\s*Resume to let it continue\.?$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+?)\s+is paused in\s+(.+?);\s*its view keeps playing here\.\s*Resume to let it continue\.?$/i, (_m, who, app) => {
+    if (/^(.*?\S)\s+is paused in\s+(.+?);\s*its view keeps playing here\.\s*Resume to let it continue\.?$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*?\S)\s+is paused in\s+(.+?);\s*its view keeps playing here\.\s*Resume to let it continue\.?$/i, (_m, who, app) => {
         const isGeneric = /^the agent$/i.test(who.trim());
         const whoCn = isGeneric ? '智能体' : translateString(who.trim());
         return whoCn + (isGeneric ? '已在 ' : ' 已在 ') + app + ' 中暂停；其画面仍在此处实时播放。点击“恢复”即可让其继续操作。';
@@ -1864,8 +1868,8 @@
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^(.+?)\s*·\s*(Agent:\s*.+?)\s*\((Focus this tile|Back to all agents)\)$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+?)\s*·\s*(Agent:\s*.+?)\s*\((Focus this tile|Back to all agents)\)$/i, (_m, title, ag, act) => {
+    if (trimmed.includes('·') && /^(.*?\S)\s*·\s*(Agent:\s*.+?)\s*\((Focus this tile|Back to all agents)\)$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*?\S)\s*·\s*(Agent:\s*.+?)\s*\((Focus this tile|Back to all agents)\)$/i, (_m, title, ag, act) => {
         const actCn = /focus/i.test(act) ? '聚焦此视图' : '返回全部智能体';
         return title + ' · ' + translateString(ag) + '（' + actCn + '）';
       });
@@ -2065,8 +2069,8 @@
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^(.+?)\s+may have looser code review\.\s*Review (?:its|their) contents before adding the bundle\.?$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+?)\s+may have looser code review\.\s*Review (?:its|their) contents before adding the bundle\.?$/i, (_m, items) => {
+    if (/^(.*?\S)\s+may have looser code review\.\s*Review (?:its|their) contents before adding the bundle\.?$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*?\S)\s+may have looser code review\.\s*Review (?:its|their) contents before adding the bundle\.?$/i, (_m, items) => {
         const itemsCn = items
           .replace(/\bPrototype\b/g, '原型')
           .replace(/\bExperimental\b/g, '实验性')
@@ -2900,8 +2904,8 @@
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^(.+?)\s+runs\s+on\s+(.+?);\s+open\s+it\s+there\.$/.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+?)\s+runs\s+on\s+(.+?);\s+open\s+it\s+there\.$/, '$1 运行在 $2 上，请在对应设备打开。');
+    if (/^(.*?\S)\s+runs\s+on\s+(.+?);\s+open\s+it\s+there\.$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*?\S)\s+runs\s+on\s+(.+?);\s+open\s+it\s+there\.$/, '$1 运行在 $2 上，请在对应设备打开。');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -3180,7 +3184,7 @@
     if (/^Turn (\d+) of (\d+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(
         /^Turn (\d+) of (\d+)$/i,
-        (_m, cur, total) => '第 ' + cur + ' / ' + total + ' 回合'
+        (_m, cur, total) => '第 ' + cur + ' / ' + total + ' 轮次'
       );
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
@@ -3189,7 +3193,7 @@
     if (/^Go to turn (\d+) of (\d+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(
         /^Go to turn (\d+) of (\d+)$/i,
-        (_m, cur, total) => '跳转到第 ' + cur + ' / ' + total + ' 回合'
+        (_m, cur, total) => '跳转到第 ' + cur + ' / ' + total + ' 轮次'
       );
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);

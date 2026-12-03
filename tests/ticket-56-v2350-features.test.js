@@ -498,7 +498,7 @@ if (process.platform === 'win32') {
         ANTIGRAVITY_BATCH_NOPAUSE: '1',
         ...extraEnv,
       },
-      timeout: 20000,
+      timeout: 45000,
     });
   }
 

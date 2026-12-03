@@ -199,7 +199,7 @@ console.log('\n[9] 键盘快捷键提示（执行 → 排队消息 的悬停说�
 check(
   'Enter 排队说明',
   translateString('Enter Queues after the turn'),
-  'Enter 在当前回合结束后排队'
+  'Enter 在当前轮次结束后排队'
 );
 check(
   'Alt+Enter 立即发送',
@@ -222,7 +222,7 @@ console.log('\n[10] 设置项下拉/开关的选项说明（悬停浮层）');
 check(
   '排队等待说明',
   translateString('Queue until after the current turn.'),
-  '在当前回合结束后排队。'
+  '在当前轮次结束后排队。'
 );
 check(
   '立即发送说明',

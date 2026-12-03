@@ -99,7 +99,7 @@ const CASES = [
   ["Everforest", "Everforest（森屿青）"],
   ["Gruvbox Material", "Gruvbox Material（复古暖棕）"],
   ["Dracula", "Dracula（德古拉）"],
-  ["Monokai", "Monokai（莫奈高彩）"],
+  ["Monokai", "Monokai（暗黑高彩）"],
   ["Tokyo Night", "霓虹夜幕（深靛蓝）"],
   ["Vesper", "Vesper（暮星）"]
 ];

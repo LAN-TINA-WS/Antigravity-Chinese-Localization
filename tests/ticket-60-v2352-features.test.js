@@ -62,8 +62,8 @@ console.log('\n--- 2. Web UI v2.35.2 新增静态词条校验 ---');
 const { translateString } = loadTranslatorSandbox();
 
 const staticChecks = [
-  ['Applies to /btw and messages sent after this turn', '适用于 /btw 及本回合之后发送的消息'],
-  ['Applies to messages sent after this turn', '适用于本回合之后发送的消息'],
+  ['Applies to /btw and messages sent after this turn', '适用于 /btw 及本轮次之后发送的消息'],
+  ['Applies to messages sent after this turn', '适用于本轮次之后发送的消息'],
   ['Model cannot be changed while the agent is running', '智能体运行期间无法切换模型'],
 ];
 
@@ -126,10 +126,10 @@ const preloadJs = fs.readFileSync(path.join(distDir, 'preload.js'), 'utf-8');
 const wizardPreloadJs = fs.readFileSync(path.join(distDir, 'ideInstall', 'wizardPreload.js'), 'utf-8');
 check(
   'extracted preload.js 与 wizardPreload.js 已实装 v2.35.2 新增词条与动态规则',
-  preloadJs.includes('适用于 /btw 及本回合之后发送的消息') &&
+  preloadJs.includes('适用于 /btw 及本轮次之后发送的消息') &&
     preloadJs.includes('智能体运行期间无法切换模型') &&
     preloadJs.includes('已拦截前往“') &&
-    wizardPreloadJs.includes('适用于 /btw 及本回合之后发送的消息') &&
+    wizardPreloadJs.includes('适用于 /btw 及本轮次之后发送的消息') &&
     wizardPreloadJs.includes('已拦截前往“'),
   true
 );

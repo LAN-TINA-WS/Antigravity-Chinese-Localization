@@ -79,7 +79,7 @@ check('等待您的回答', translateString('Waiting for your answer'), '等待�
 check('等待您的批准', translateString('Waiting for your approval'), '等待您的批准');
 check('已自动继续 Auto-proceeded with', translateString('Auto-proceeded with'), '已自动继续');
 check('Best of N 反馈问卷标题', translateString('Why did you choose this response?'), '你为什么选择此回复？');
-check('Worktree 仓库提示', translateString('Worktrees are available for Git repositories'), 'Git 仓库支持 Worktree');
+check('Worktree 仓库提示', translateString('Worktrees are available for Git repositories'), 'Git 仓库支持工作树');
 
 console.log('\n--- 4. 时间戳保持英文原样不被翻译（用户明确要求）---');
 check('2m ago 保持不变', translateString('2m ago'), '2m ago');

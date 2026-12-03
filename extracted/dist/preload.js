@@ -1037,7 +1037,7 @@ if (!isRemoteWindow) {
     "Running task...": "任务运行中...",
     "Task completed successfully": "任务成功完成",
     "An error occurred": "发生错误",
-    "Connecting to Language Server...": "正在连接语言服务器…",
+    "Connecting to Language Server...": "正在连接语言服务器...",
     "Connecting to Language Server…": "正在连接语言服务器…",
     "Language Server": "语言服务器",
     "Connected": "已连接",
@@ -1415,7 +1415,7 @@ if (!isRemoteWindow) {
     "Everforest": "Everforest（森屿青）",
     "Gruvbox Material": "Gruvbox Material（复古暖棕）",
     "Dracula": "Dracula（德古拉）",
-    "Monokai": "Monokai（莫奈高彩）",
+    "Monokai": "Monokai（暗黑高彩）",
     "Tokyo Night": "霓虹夜幕（深靛蓝）",
     "Vesper": "Vesper（暮星）",
     "Configure AI models and view your quota.": "配置 AI 模型并查看您的配额与可用点数。",
@@ -2218,7 +2218,7 @@ if (!isRemoteWindow) {
     "Conversation Name": "对话名称",
     "Conversation ID": "对话 ID",
     "Workspace Name": "工作区名称",
-    "Worktree Name": "Worktree 名称",
+    "Worktree Name": "工作树名称",
     "Project Name": "项目名称",
     "Copy": "复制",
     "Copied": "已复制",
@@ -2550,7 +2550,7 @@ if (!isRemoteWindow) {
     "Enable system notifications": "启用系统通知",
     "Enable system notifications on task completion": "任务完成时发送系统通知",
     "Task completion notifications": "任务完成通知",
-    "Receive desktop notifications when background tasks or agent turns finish.": "当后台任务或智能体回合完成时接收桌面通知。",
+    "Receive desktop notifications when background tasks or agent turns finish.": "当后台任务或智能体轮次完成时接收桌面通知。",
     "Play sound on task completion": "任务完成时播放提示音",
     "Sound effects": "声音效果",
     "Sound": "声音",
@@ -3799,7 +3799,7 @@ if (!isRemoteWindow) {
     "Work in a Cog workspace.": "在 Cog 工作区中工作。",
     "Work in an ABFS workspace.": "在 ABFS 工作区中工作。",
     "Your information (for example, passwords or credit card numbers) is private when it is sent to this site.": "你的信息（例如密码或信用卡号）在发送到该网站时属于私密信息。",
-    "(Optional) Tell us more or type your reason...": "（可选）告诉我们更多，或输入你的原因……",
+    "(Optional) Tell us more or type your reason...": "（可选）告诉我们更多，或输入你的原因...",
     "(empty)": "（空）",
     "// Greet a user by name": "// 按名称向用户问好",
     "A label for this computer when you connect from another device. Changing it reconnects.": "从其他设备连接时用于标识本机的名称。更改后会重新连接。",
@@ -3821,7 +3821,7 @@ if (!isRemoteWindow) {
     "Archive / Restore": "归档 / 恢复",
     "Ask about your code or any topic, get clear answers.": "就你的代码或任何话题提问，获得清晰的答案。",
     "Authenticate": "身份验证",
-    "Authenticating...": "正在验证身份……",
+    "Authenticating...": "正在验证身份...",
     "Authentication expired": "身份验证已过期",
     "Auto (detected)": "自动（已检测）",
     "Automatically decide if commands run.": "自动判断命令是否运行。",
@@ -4494,7 +4494,7 @@ if (!isRemoteWindow) {
     "You are in control": "掌控权在你",
     "Stay up to date.": "保持最新状态。",
     "Interrupt the agent and send immediately.": "中断智能体并立即发送。",
-    "Queue until after the current turn.": "在当前回合结束后排队。",
+    "Queue until after the current turn.": "在当前轮次结束后排队。",
     "The agent never asks for confirmation before executing terminal commands (except those in the Deny list). This provides the agent with the maximum ability to operate over long periods without intervention, but also has the highest risk of the agent executing an unsafe terminal command.": "智能体在执行终端命令前不会请求确认（拒绝列表中的命令除外）。这让智能体能在长时间内以最大自主能力运行，但同时也是最高风险：智能体可能执行不安全的终端命令。",
     "Terminal commands automatically proceed inside the sandbox. A command that needs to leave the sandbox proceeds only if an agent judges it reversible, and otherwise requests review.": "终端命令会在沙盒内自动执行。需要离开沙盒的命令，只有智能体判断其可逆时才会继续，否则会请求审核。",
     "The agent always asks for confirmation before executing terminal commands (except those in the Allow list).": "智能体在执行终端命令前始终请求确认（允许列表中的命令除外）。",
@@ -4761,8 +4761,8 @@ if (!isRemoteWindow) {
     "Extra": "极高",
     "Max": "最高",
     "Workspaces are not available for this project": "此项目暂不支持工作区",
-    "Worktrees are available for Git repositories": "Git 仓库支持 Worktree",
-    "Worktrees are not available for this project": "此项目暂不支持 Worktree",
+    "Worktrees are available for Git repositories": "Git 仓库支持工作树",
+    "Worktrees are not available for this project": "此项目暂不支持工作树",
     "This conversation grew too large, so the history before this point may be missing or incomplete.": "此对话已过长，因此该节点之前的历史记录可能已缺失或不完整。",
     "You said": "你说",
     "Agent working": "智能体正在工作",
@@ -4941,8 +4941,8 @@ if (!isRemoteWindow) {
     "No agent is working right now.": "当前没有正在工作的智能体。",
     "No agent is working right now": "当前没有正在工作的智能体",
     "Layout": "布局",
-    "Worktree Branches": "Worktree 分支",
-    "Work in a New Worktree": "在新建 Worktree 中工作",
+    "Worktree Branches": "工作树分支",
+    "Work in a New Worktree": "在新建工作树中工作",
     "Keeps your checkout untouched": "保持当前检出分支不受影响",
     "Couldn't load your SSH hosts": "无法加载您的 SSH 主机列表",
     "Couldn't load your SSH hosts. You can still type one.": "无法加载您的 SSH 主机列表，您仍可手动输入主机地址。",
@@ -5410,7 +5410,7 @@ if (!isRemoteWindow) {
     "e.g., example.com": "例如：example.com",
     "e.g., chromium/src": "例如：chromium/src",
     "e.g., /path/to/file": "例如：/path/to/file",
-    "Skipping...": "正在跳过…",
+    "Skipping...": "正在跳过...",
     "e.g., main or refs/heads/main": "例如：main 或 refs/heads/main",
     "script source must not be empty": "脚本源码不能为空",
     "Unlock the power of agent swarms.": "解锁智能体 Swarm 的全部能力。",
@@ -5931,8 +5931,8 @@ if (!isRemoteWindow) {
     "Generating commit message...": "正在生成提交信息...",
     "Committing...": "正在提交...",
     "All changes since the branch point": "自当前分支起点以来的所有更改",
-    "Applies to /btw and messages sent after this turn": "适用于 /btw 及本回合之后发送的消息",
-    "Applies to messages sent after this turn": "适用于本回合之后发送的消息",
+    "Applies to /btw and messages sent after this turn": "适用于 /btw 及本轮次之后发送的消息",
+    "Applies to messages sent after this turn": "适用于本轮次之后发送的消息",
     "Model cannot be changed while the agent is running": "智能体运行期间无法切换模型",
     "Create a project on a machine you reach over SSH. It opens in that host's own window.": "在通过 SSH 连接的远程主机上创建项目，并将在该主机的独立窗口中打开。",
     "Create a project on this computer or remotely.": "在本机或远程创建项目。",
@@ -6050,7 +6050,7 @@ if (!isRemoteWindow) {
     "Add reaction": "添加回应",
     "Reply in Thread": "在线程中回复",
     "Reply in thread": "在线程中回复",
-    "Sent as a quiet FYI (delivered on next turn without waking agent)": "作为静默提示发送（将在下一回合送达，不会唤醒智能体）",
+    "Sent as a quiet FYI (delivered on next turn without waking agent)": "作为静默提示发送（将在下一轮次送达，不会唤醒智能体）",
     "FYI": "仅供参考",
     "Open thread": "打开线程",
     "Group chat · Thread": "群聊 · 线程",
@@ -6283,7 +6283,7 @@ if (!isRemoteWindow) {
     "User Intent": "用户意图",
     "Verify that these licenses were provided by your administrator and that you trust the project ID before proceeding. Account activity and data may be logged by your organization.": "继续前请确认这些许可证由你的管理员提供，且你信任该项目 ID。你的账户活动与数据可能会被所在组织记录。",
     "Voice mode in progress": "语音模式进行中",
-    "Worktrees are a git feature. This folder is shared as is.": "Worktree 是 Git 的特性，此文件夹将按原样共享。",
+    "Worktrees are a git feature. This folder is shared as is.": "工作树是 Git 的特性，此文件夹将按原样共享。",
     "Error: Artifacts from remote conversations are not available here.": "错误：来自远程对话的产物在此处不可用。",
     "Error: No artifact URI provided in URL parameters.": "错误：URL 参数中未提供产物 URI。",
     "[Dev Mode] View full search results": "[开发者模式] 查看完整搜索结果",
@@ -6526,8 +6526,8 @@ if (!isRemoteWindow) {
     "explore": "探索",
     "change": "更改",
     "changes": "更改",
-    "turn": "回合",
-    "turns": "回合",
+    "turn": "轮次",
+    "turns": "轮次",
     "analyzed": "分析",
     "analyzing": "分析",
     "advanced": "高级",
@@ -6780,8 +6780,8 @@ if (!isRemoteWindow) {
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^(.+?)\s+(?:is|are)\s+(?:now\s+)?available on paid Pro and Ultra plans\.\s*Third-party model access will no longer be available on your current plan starting on\s*(.+?)\.$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+?)\s+(?:is|are)\s+(?:now\s+)?available on paid Pro and Ultra plans\.\s*Third-party model access will no longer be available on your current plan starting on\s*(.+?)\.$/i, (_m, models, d) => {
+    if (/^(.*?\S)\s+(?:is|are)\s+(?:now\s+)?available on paid Pro and Ultra plans\.\s*Third-party model access will no longer be available on your current plan starting on\s*(.+?)\.$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*?\S)\s+(?:is|are)\s+(?:now\s+)?available on paid Pro and Ultra plans\.\s*Third-party model access will no longer be available on your current plan starting on\s*(.+?)\.$/i, (_m, models, d) => {
         const months = { january: 1, february: 2, march: 3, april: 4, may: 5, june: 6, july: 7, august: 8, september: 9, october: 10, november: 11, december: 12 };
         const cn = (d || '').replace(/^([A-Za-z]+)\s+(\d{1,2}),?\s*(\d{4})$/, (_mm, mon, day, year) => {
           const idx = months[mon.toLowerCase()];
@@ -6795,8 +6795,8 @@ if (!isRemoteWindow) {
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^(?:((?:(?![.!?]\s).)+?)\s+)?will be removed(?:\s+from Antigravity)?\s+on\s+(.+?)\.?$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^(?:((?:(?![.!?]\s).)+?)\s+)?will be removed(\s+from Antigravity)?\s+on\s+(.+?)\.?$/i, (_m, model, fromAgy, d) => {
+    if (/will be removed/i.test(trimmed) && /^(?:((?:(?![.!?]\s).)*(?![.!?]\s)\S)\s+)?will be removed(?:\s+from Antigravity)?\s+on\s+(.+?)\.?$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^(?:((?:(?![.!?]\s).)*(?![.!?]\s)\S)\s+)?will be removed(\s+from Antigravity)?\s+on\s+(.+?)\.?$/i, (_m, model, fromAgy, d) => {
         const months = { january: 1, february: 2, march: 3, april: 4, may: 5, june: 6, july: 7, august: 8, september: 9, october: 10, november: 11, december: 12 };
         const cn = (d || '').replace(/^([A-Za-z]+)\s+(\d{1,2}),?\s*(\d{4})$/, (_mm, mon, day, year) => {
           const idx = months[mon.toLowerCase()];
@@ -6810,9 +6810,9 @@ if (!isRemoteWindow) {
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^([A-Za-z0-9._ -]+?)\s+that\s+may\s+offload\s+routine\s+steps\s+to\s+([A-Za-z0-9._ -]+?)\.\s*Same\s+([A-Za-z0-9._ -]+?)-level\s+quality,\s*fewer\s+tokens\s+used\.?$/i.test(trimmed)) {
+    if (/^([A-Za-z0-9._ -]*[A-Za-z0-9._-])\s+that\s+may\s+offload\s+routine\s+steps\s+to\s+([A-Za-z0-9._ -]*[A-Za-z0-9._-])\.\s*Same\s+([A-Za-z0-9._ -]*[A-Za-z0-9._-])-level\s+quality,\s*fewer\s+tokens\s+used\.?$/i.test(trimmed)) {
       const fixed = trimmed.replace(
-        /^([A-Za-z0-9._ -]+?)\s+that\s+may\s+offload\s+routine\s+steps\s+to\s+([A-Za-z0-9._ -]+?)\.\s*Same\s+([A-Za-z0-9._ -]+?)-level\s+quality,\s*fewer\s+tokens\s+used\.?$/i,
+        /^([A-Za-z0-9._ -]*[A-Za-z0-9._-])\s+that\s+may\s+offload\s+routine\s+steps\s+to\s+([A-Za-z0-9._ -]*[A-Za-z0-9._-])\.\s*Same\s+([A-Za-z0-9._ -]*[A-Za-z0-9._-])-level\s+quality,\s*fewer\s+tokens\s+used\.?$/i,
         '由 $1 主导，可将常规步骤分流至 $2 执行。保持 $3 级输出质量，消耗更少 Token。'
       );
       cacheSet(trimmed, fixed);
@@ -6833,8 +6833,8 @@ if (!isRemoteWindow) {
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^(.+?)\s+(?:is|are)\s+currently available to\s+(.+?)\s+subscribers?\.$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+?)\s+(?:is|are)\s+currently available to\s+(.+?)\s+subscribers?\.$/i, (_m, models, audience) => {
+    if (/^(.*?\S)\s+(?:is|are)\s+currently available to\s+(.+?)\s+subscribers?\.$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*?\S)\s+(?:is|are)\s+currently available to\s+(.+?)\s+subscribers?\.$/i, (_m, models, audience) => {
         const a = String(audience)
           .replace(/\bUltra and paid Pro plans?\b/gi, 'Ultra 与付费 Pro 方案')
           .replace(/\bpaid Pro and Ultra plans?\b/gi, '付费 Pro 与 Ultra 方案')
@@ -6849,8 +6849,8 @@ if (!isRemoteWindow) {
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^(.+?)\s+(?:is|are)\s+not available (?:on|in) your (?:current )?plan\.$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+?)\s+(?:is|are)\s+not available (?:on|in) your (?:current )?plan\.$/i, (_m, model) => model + ' 在你当前方案中不可用。');
+    if (/^(.*?\S)\s+(?:is|are)\s+not available (?:on|in) your (?:current )?plan\.$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*?\S)\s+(?:is|are)\s+not available (?:on|in) your (?:current )?plan\.$/i, (_m, model) => model + ' 在你当前方案中不可用。');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -6961,7 +6961,9 @@ if (!isRemoteWindow) {
     const hydrogenTooltipMatch = trimmed.match(/^Use Hydrogen for better quality with lower quota usage\.(?:\s+(.+))?$/i);
     if (hydrogenTooltipMatch) {
       const [, trailingText = ''] = hydrogenTooltipMatch;
-      const leavingMatch = trailingText.match(/^(?:(.+?)\s+)?(?:is\s+)?leaving on\s+(.+?)\.?$/i);
+      const leavingMatch = /leaving on\s+/i.test(trailingText)
+        ? trailingText.match(/^(?:(.*?\S)\s+)?(?:is\s+)?leaving on\s+(.+?)\.?$/i)
+        : null;
       let fixed = '使用 Hydrogen 可获得更好的质量，同时消耗更少配额。';
       const leavingDateCn = leavingMatch ? parseEnglishDateCn(leavingMatch[2]) : null;
       if (leavingMatch && leavingDateCn) {
@@ -6974,7 +6976,9 @@ if (!isRemoteWindow) {
     }
 
     // ===== 模型下线日期提示（严格要求合法英文月日日期 + 已知模型/this model 约束，杜绝误伤自然英文句子） =====
-    const modelLeavingMatch = trimmed.match(/^(?:(.+?)\s+)?(?:is\s+)?leaving on\s+(.+?)\.?$/i);
+    const modelLeavingMatch = /leaving on\s+/i.test(trimmed)
+      ? trimmed.match(/^(?:(.*?\S)\s+)?(?:is\s+)?leaving on\s+(.+?)\.?$/i)
+      : null;
     if (modelLeavingMatch) {
       const [, rawModel, rawDate] = modelLeavingMatch;
       const dateCn = parseEnglishDateCn(rawDate);
@@ -7009,20 +7013,20 @@ if (!isRemoteWindow) {
     }
 
     // ===== 键盘快捷键排队提示 =====
-    if (/^(.+?)\s+Queues after the turn$/.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+?)\s+Queues after the turn$/, (_m, key) => key + ' 在当前回合结束后排队');
+    if (trimmed.endsWith('Queues after the turn') && /^(.*?\S)\s+Queues after the turn$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*?\S)\s+Queues after the turn$/, (_m, key) => key + ' 在当前轮次结束后排队');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^(.+?)\s+Sends immediately$/.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+?)\s+Sends immediately$/, (_m, key) => key + ' 立即发送');
+    if (trimmed.endsWith('Sends immediately') && /^(.*?\S)\s+Sends immediately$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*?\S)\s+Sends immediately$/, (_m, key) => key + ' 立即发送');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^(.+?)\s+On empty prompt, sends next in queue$/.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+?)\s+On empty prompt, sends next in queue$/, (_m, key) => key + ' 输入框为空时，发送队列中的下一条');
+    if (trimmed.endsWith('On empty prompt, sends next in queue') && /^(.*?\S)\s+On empty prompt, sends next in queue$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*?\S)\s+On empty prompt, sends next in queue$/, (_m, key) => key + ' 输入框为空时，发送队列中的下一条');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -7225,7 +7229,7 @@ if (!isRemoteWindow) {
 
     // 项目选择器克隆子菜单副标题（gad(): `${repoLabel} · Clone locally` / `Open in Remote` / `Cloning locally…`）
     // 必须前置高于下方档位/状态 `·` 规则，并短路已译中文确保二次幂等且绝不误伤如 Max/Low/High/Compacting 等仓库名
-    if (/^([^\r\n]+?)\s*·\s*(Clone locally|Open in Remote|Cloning locally…|Cloning locally\.\.\.|克隆到本地|在远程打开|正在克隆到本地…|正在克隆到本地\.\.\.)$/.test(trimmed)) {
+    if (trimmed.includes('·') && /^([^\r\n]*\S)\s*·\s*(Clone locally|Open in Remote|Cloning locally…|Cloning locally\.\.\.|克隆到本地|在远程打开|正在克隆到本地…|正在克隆到本地\.\.\.)$/.test(trimmed)) {
       const cloneActMap = {
         'Clone locally': '克隆到本地',
         'Open in Remote': '在远程打开',
@@ -7233,7 +7237,7 @@ if (!isRemoteWindow) {
         'Cloning locally...': '正在克隆到本地...',
       };
       const fixed = trimmed.replace(
-        /^([^\r\n]+?)\s*·\s*(Clone locally|Open in Remote|Cloning locally…|Cloning locally\.\.\.|克隆到本地|在远程打开|正在克隆到本地…|正在克隆到本地\.\.\.)$/,
+        /^([^\r\n]*\S)\s*·\s*(Clone locally|Open in Remote|Cloning locally…|Cloning locally\.\.\.|克隆到本地|在远程打开|正在克隆到本地…|正在克隆到本地\.\.\.)$/,
         (_m, repoLabel, act) => repoLabel + ' · ' + (cloneActMap[act] || act)
       );
       cacheSet(trimmed, fixed);
@@ -7452,8 +7456,8 @@ if (!isRemoteWindow) {
     }
 
     // ===== 扩展市场通用模式匹配 =====
-    if (/^(.+)\s+plugin for Antigravity$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+)\s+plugin for Antigravity$/i, 'Antigravity 的 $1 插件');
+    if (/^(.*\S)\s+plugin for Antigravity$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*\S)\s+plugin for Antigravity$/i, 'Antigravity 的 $1 插件');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -8175,8 +8179,8 @@ if (!isRemoteWindow) {
       }
     }
 
-    if (!/^(?:You\s+have|Your)\b/i.test(trimmed) && /^(.+?)\s+(Weekly|Five[- ]Hour|5[- ]Hour|\d+[- ]?Hour|\d+h|Hourly|Daily|Monthly)\s+Limit(\s+Remaining)?$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+?)\s+(Weekly|Five[- ]Hour|5[- ]Hour|(\d+)[- ]?Hour|(\d+)h|Hourly|Daily|Monthly)\s+Limit(\s+Remaining)?$/i, (_m, prefix, period, h1, h2, rem) => {
+    if (!/^(?:You\s+have|Your)\b/i.test(trimmed) && /^(.*?\S)\s+(Weekly|Five[- ]Hour|5[- ]Hour|\d+[- ]?Hour|\d+h|Hourly|Daily|Monthly)\s+Limit(\s+Remaining)?$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*?\S)\s+(Weekly|Five[- ]Hour|5[- ]Hour|(\d+)[- ]?Hour|(\d+)h|Hourly|Daily|Monthly)\s+Limit(\s+Remaining)?$/i, (_m, prefix, period, h1, h2, rem) => {
         const pLower = period.toLowerCase();
         let periodCn = '每周限额';
         if (pLower.includes('five') || pLower === '5-hour' || pLower === '5 hour' || pLower === '5h') periodCn = '5 小时限额';
@@ -8238,7 +8242,7 @@ if (!isRemoteWindow) {
     }
 
     // 收紧主语词数上限（<= 4 词且不含从句连词），避免误伤英文长提示句
-    if (/^(.+)\s+does not exist\.?$/i.test(trimmed)) {
+    if (/^(.*\S)\s+does not exist\.?$/i.test(trimmed)) {
       const subj = trimmed.replace(/\s+does not exist\.?$/i, '').trim();
       if (subj.split(/\s+/).length <= 4 && !/\b(?:because|that|which|when|while)\b/i.test(subj)) {
         const fixed = subj + ' 不存在';
@@ -8247,7 +8251,7 @@ if (!isRemoteWindow) {
       }
     }
 
-    if (/^(.+)\s+was not found\.?$/i.test(trimmed)) {
+    if (/^(.*\S)\s+was not found\.?$/i.test(trimmed)) {
       const subj = trimmed.replace(/\s+was not found\.?$/i, '').trim();
       if (subj.split(/\s+/).length <= 4 && !/\b(?:because|that|which|when|while)\b/i.test(subj)) {
         const fixed = subj + ' 未找到';
@@ -8276,13 +8280,13 @@ if (!isRemoteWindow) {
     }
 
     if (/^\d+ turns?$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^(\d+) turns?$/i, '$1 回合');
+      const fixed = trimmed.replace(/^(\d+) turns?$/i, '$1 轮次');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Turn \d+$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^Turn (\d+)$/i, '第 $1 回合');
+      const fixed = trimmed.replace(/^Turn (\d+)$/i, '第 $1 轮次');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -8385,8 +8389,8 @@ if (!isRemoteWindow) {
     }
 
     // Computer Use / Agents Live 暂停接管横幅、窗口标题提示、游标胶囊与智能体状态芯片（长句在前，防 ^Agent: 短前缀截胡）
-    if (/^(.+?)\s+is paused in\s+(.+?);\s*its view keeps playing here\.\s*Resume to let it continue\.?$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+?)\s+is paused in\s+(.+?);\s*its view keeps playing here\.\s*Resume to let it continue\.?$/i, (_m, who, app) => {
+    if (/^(.*?\S)\s+is paused in\s+(.+?);\s*its view keeps playing here\.\s*Resume to let it continue\.?$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*?\S)\s+is paused in\s+(.+?);\s*its view keeps playing here\.\s*Resume to let it continue\.?$/i, (_m, who, app) => {
         const isGeneric = /^the agent$/i.test(who.trim());
         const whoCn = isGeneric ? '智能体' : translateString(who.trim());
         return whoCn + (isGeneric ? '已在 ' : ' 已在 ') + app + ' 中暂停；其画面仍在此处实时播放。点击“恢复”即可让其继续操作。';
@@ -8395,8 +8399,8 @@ if (!isRemoteWindow) {
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^(.+?)\s*·\s*(Agent:\s*.+?)\s*\((Focus this tile|Back to all agents)\)$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+?)\s*·\s*(Agent:\s*.+?)\s*\((Focus this tile|Back to all agents)\)$/i, (_m, title, ag, act) => {
+    if (trimmed.includes('·') && /^(.*?\S)\s*·\s*(Agent:\s*.+?)\s*\((Focus this tile|Back to all agents)\)$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*?\S)\s*·\s*(Agent:\s*.+?)\s*\((Focus this tile|Back to all agents)\)$/i, (_m, title, ag, act) => {
         const actCn = /focus/i.test(act) ? '聚焦此视图' : '返回全部智能体';
         return title + ' · ' + translateString(ag) + '（' + actCn + '）';
       });
@@ -8596,8 +8600,8 @@ if (!isRemoteWindow) {
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^(.+?)\s+may have looser code review\.\s*Review (?:its|their) contents before adding the bundle\.?$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+?)\s+may have looser code review\.\s*Review (?:its|their) contents before adding the bundle\.?$/i, (_m, items) => {
+    if (/^(.*?\S)\s+may have looser code review\.\s*Review (?:its|their) contents before adding the bundle\.?$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*?\S)\s+may have looser code review\.\s*Review (?:its|their) contents before adding the bundle\.?$/i, (_m, items) => {
         const itemsCn = items
           .replace(/\bPrototype\b/g, '原型')
           .replace(/\bExperimental\b/g, '实验性')
@@ -9431,8 +9435,8 @@ if (!isRemoteWindow) {
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^(.+?)\s+runs\s+on\s+(.+?);\s+open\s+it\s+there\.$/.test(trimmed)) {
-      const fixed = trimmed.replace(/^(.+?)\s+runs\s+on\s+(.+?);\s+open\s+it\s+there\.$/, '$1 运行在 $2 上，请在对应设备打开。');
+    if (/^(.*?\S)\s+runs\s+on\s+(.+?);\s+open\s+it\s+there\.$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^(.*?\S)\s+runs\s+on\s+(.+?);\s+open\s+it\s+there\.$/, '$1 运行在 $2 上，请在对应设备打开。');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -9711,7 +9715,7 @@ if (!isRemoteWindow) {
     if (/^Turn (\d+) of (\d+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(
         /^Turn (\d+) of (\d+)$/i,
-        (_m, cur, total) => '第 ' + cur + ' / ' + total + ' 回合'
+        (_m, cur, total) => '第 ' + cur + ' / ' + total + ' 轮次'
       );
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
@@ -9720,7 +9724,7 @@ if (!isRemoteWindow) {
     if (/^Go to turn (\d+) of (\d+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(
         /^Go to turn (\d+) of (\d+)$/i,
-        (_m, cur, total) => '跳转到第 ' + cur + ' / ' + total + ' 回合'
+        (_m, cur, total) => '跳转到第 ' + cur + ' / ' + total + ' 轮次'
       );
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
