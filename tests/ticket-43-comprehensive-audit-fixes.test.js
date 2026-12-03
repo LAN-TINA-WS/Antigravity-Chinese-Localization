@@ -278,7 +278,9 @@ function buildMinimalAsar(pkgObj, preloadContent = '"use strict";\n') {
   check('Resets in 3 days 修复为 "3 天后重置" (无 天ays 残余)', translateString('Resets in 3 days'), '3 天后重置');
   const weeklyRefresh = translateString('You have used some of your weekly limit it will fully refresh in: 2 days 19 hours');
   check('每周限额刷新动态语句消除中英双冒号 "：:"', !weeklyRefresh.includes('：:') && weeklyRefresh.includes('2 天 19 小时'), true);
-  check('LaTeX \\textcolor 字符串不被控制字符污染', dictSrc.includes('\\t') === false || !JSON.stringify(require('../src/dictionary').dictionary).includes('\\tcolor'), true);
+  const dictObj = require('../src/dictionary').dictionary;
+  const hasTabCorruptedLatex = Object.entries(dictObj).some(([k, v]) => k.includes('\t') || v.includes('\t'));
+  check('LaTeX \\textcolor 字符串不被控制字符 Tab 污染', hasTabCorruptedLatex, false);
   check('$ 替换符安全性: 含 $& / $$ 的动态参数不被篡改', translateString('Open in $&App').includes('$&App'), true);
 
   // Chinglish guard + 38 audited v2.32.2 phrases + 4 JSX split parenthesis prefixes

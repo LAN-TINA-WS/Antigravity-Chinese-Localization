@@ -135,7 +135,7 @@ To prevent password managers (1Password, Bitwarden, etc.) from falsely recognizi
 
 ## 6. Package Slimming & Upgrades
 
-### 1. Official Slim Size Guarantee (4.53 MB on v2.12.0 / ~6.23 MB on v2.33.0 / ~7.40 MiB on v2.34.0 / ~7.56 MiB on v2.35.0 / ~7.60 MiB on v2.35.1 / ~7.61 MiB on v2.35.2 / ~7.75 MiB on v2.36.0 / ~7.82 MiB on v2.37.0)
+### 1. Official Slim Size Guarantee (4.53 MB on v2.12.0 / ~6.23 MB on v2.33.0 / ~7.40 MiB on v2.34.0 / ~7.56 MiB on v2.35.0 / ~7.60 MiB on v2.35.1 / ~7.61 MiB on v2.35.2 / ~7.75 MiB on v2.36.0 / ~7.89 MiB on v2.37.0)
 Native modules like `chrome-devtools-mcp` reside in `resources/app.asar.unpacked/`. Packing rules must explicitly decouple them:
 ```bash
 npx --yes @electron/asar@3.2.18 pack "<extract_dir>" "<output_asar>" --unpack-dir "**/chrome-devtools-mcp/**"

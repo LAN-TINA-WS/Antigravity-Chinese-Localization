@@ -124,7 +124,7 @@
 ### 1. 代码编辑区、用户输入与 AI 正文绝对免疫
 - **穿透 Shadow DOM**：递归检测目标节点直至根级；
 - **全方位白名单过滤**：严格免疫 `INPUT`、`TEXTAREA`、`contenteditable`、Monaco Editor 容器及内部行、带有 `.group/user-input-step` / `[data-testid="user-message-content"]` 的用户对话气泡，以及 `CODE` / `PRE` / `KBD` / `SAMP` / `VAR` 行内代码标签；
-- **AI 对话正文 `[data-markdown-root]` 物理隔离**：基于官方前端全部 11 处 `w1` Markdown 渲染调用点审计，对 AI 回复正文、侧边提问回复、工件预览、`markdown-code-block-preview`、`automation-instructions-markdown` 与悬浮文档正文实施物理跳过，仅白名单放行 `toast-notification` 与 `nux-card` 两类系统 UI 提示组件（且其内部行内代码与组合句锚点仍严格锁定）；同时将 `Quote` / `Ask /btw` 与执行状态药丸统一纳入 `inProtectedAncestor` 祖先链校验，并通过统一 `hasAttr` 辅助函数避免极简 DOM 环境下 `undefined !== null` 误判；
+- **AI 对话正文 `[data-markdown-root]` 物理隔离**：基于官方前端全部 11 处 `w1` Markdown 渲染调用点审计，对 AI 回复正文、侧边提问回复、产物预览、`markdown-code-block-preview`、`automation-instructions-markdown` 与悬浮文档正文实施物理跳过，仅白名单放行 `toast-notification` 与 `nux-card` 两类系统 UI 提示组件（且其内部行内代码与组合句锚点仍严格锁定）；同时将 `Quote` / `Ask /btw` 与执行状态药丸统一纳入 `isProtectedElementSelf` 祖先链校验，并通过统一 `hasAttr` 辅助函数避免极简 DOM 环境下 `undefined !== null` 误判；
 - **属性锁死**：对于输入控件的 `value` 属性，无论匹配到何种词条均绝对拒绝替换，严防篡改用户的代码与指令。
 
 ### 2. 控制中心防密码管理器篡改装甲 (Autofill Armor)
@@ -137,7 +137,7 @@
 
 ## 六、打包瘦身与热升级机制 (Packaging & Upgrades)
 
-### 1. 官方基准瘦身原理（v2.12.0 基线 4.53 MB / v2.33.0 约 6.23 MB / v2.34.0 约 7.40 MiB / v2.35.0 约 7.56 MiB / v2.35.1 约 7.60 MiB / v2.35.2 约 7.61 MiB / v2.36.0 约 7.75 MiB / v2.37.0 约 7.82 MiB）
+### 1. 官方基准瘦身原理（v2.12.0 基线 4.53 MB / v2.33.0 约 6.23 MB / v2.34.0 约 7.40 MiB / v2.35.0 约 7.56 MiB / v2.35.1 约 7.60 MiB / v2.35.2 约 7.61 MiB / v2.36.0 约 7.75 MiB / v2.37.0 约 7.89 MiB）
 官方 Antigravity 在打包时将 `chrome-devtools-mcp` 等原生依赖模块存放在 `resources/app.asar.unpacked/` 中。若重新打包时不加过滤，打包工具会将外置文件冗余压缩进 `app.asar` 导致体积大幅膨胀至 21MB+。  
 本项目在重打包命令中严谨注入：
 ```bash

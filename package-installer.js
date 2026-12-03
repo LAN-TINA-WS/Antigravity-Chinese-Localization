@@ -64,7 +64,10 @@ async function hashFile(filePath) {
 function assertCompatiblePackageVersion(targetAsarPath, candidatePath) {
   const v1 = readAsarPackageVersion(targetAsarPath);
   const v2 = readAsarPackageVersion(candidatePath);
-  if (v1 !== null && v2 !== null && normalizeVersion(v1) !== normalizeVersion(v2)) {
+  if (v1 === null || v2 === null) {
+    throw failure('无法读取当前客户端或待安装汉化包的版本信息（归档可能已损坏），已阻止覆盖', 409);
+  }
+  if (normalizeVersion(v1) !== normalizeVersion(v2)) {
     throw failure(`汉化包版本 (v${v2}) 与当前客户端版本 (v${v1}) 不一致，已阻止跨版本覆盖`, 409);
   }
 }

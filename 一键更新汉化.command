@@ -4,7 +4,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd)" || exit 1
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 
 node_is_usable() {
-  [ -n "$1" ] && [ -x "$1" ] && "$1" -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 14 ? 0 : 1)' >/dev/null 2>&1
+  [ -n "$1" ] && [ -x "$1" ] && "$1" -e 'const [M, m] = process.versions.node.split(".").map(Number); process.exit((M > 18 || (M === 18 && m >= 18)) ? 0 : 1)' >/dev/null 2>&1
 }
 
 NODE_BIN="$(command -v node 2>/dev/null)"
@@ -22,7 +22,7 @@ fi
 
 echo 'Antigravity 一键更新与恢复汉化（macOS）'
 if ! node_is_usable "$NODE_BIN"; then
-  echo '需要 Node.js 14 或更新版本。请安装后重试，或按 README 手动替换同版本预制包。'
+  echo '需要 Node.js 18.18.0 或更新版本。请安装后重试，或按 README 手动替换同版本预制包。'
   read -r -p '按回车关闭…' _
   exit 1
 fi

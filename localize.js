@@ -67,6 +67,7 @@ const writeLock = createAsyncWriteLock();
 const releaseManager = createReleaseManager({
   workspaceDir: WORKSPACE_DIR,
   securityToken: CSRF_TOKEN,
+  writeLock,
 });
 const packageInstaller = createPackageInstaller({
   workspaceDir: WORKSPACE_DIR,
@@ -105,6 +106,8 @@ function getAsarCmd() {
   return `npx --yes ${ASAR_PACKAGE_SPEC}`;
 }
 
+const ASAR_PINNED_VERSION = ASAR_PACKAGE_SPEC.split('@').pop();
+
 function resolveCachedAsarCliJs() {
   try {
     return require.resolve('@electron/asar/bin/asar.js');
@@ -121,12 +124,55 @@ function resolveCachedAsarCliJs() {
     try {
       const dirs = fs.readdirSync(root);
       for (const d of dirs) {
-        const cliCandidate = path.join(root, d, 'node_modules', '@electron', 'asar', 'bin', 'asar.js');
-        if (fs.existsSync(cliCandidate)) {
-          return cliCandidate;
+        const pkgRoot = path.join(root, d, 'node_modules', '@electron', 'asar');
+        const cliCandidate = path.join(pkgRoot, 'bin', 'asar.js');
+        const pkgJsonPath = path.join(pkgRoot, 'package.json');
+        if (fs.existsSync(cliCandidate) && fs.existsSync(pkgJsonPath)) {
+          try {
+            const pkg = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8'));
+            if (pkg && pkg.version === ASAR_PINNED_VERSION) {
+              return cliCandidate;
+            }
+          } catch (_) {}
         }
       }
     } catch (_) {}
+  }
+  return null;
+}
+
+function resolveNpxCliJs() {
+  const nodeDir = path.dirname(process.execPath);
+  const candidates = [
+    path.join(nodeDir, 'node_modules', 'npm', 'bin', 'npx-cli.js'),
+    path.join(nodeDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js'),
+  ];
+  if (process.platform === 'win32') {
+    if (process.env.APPDATA) {
+      candidates.push(path.join(process.env.APPDATA, 'npm', 'node_modules', 'npm', 'bin', 'npx-cli.js'));
+    }
+    if (process.env.ProgramFiles) {
+      candidates.push(path.join(process.env.ProgramFiles, 'nodejs', 'node_modules', 'npm', 'bin', 'npx-cli.js'));
+    }
+    try {
+      const whereOut = execFileSync('where.exe', ['npx.cmd'], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: 5000,
+      });
+      for (const line of String(whereOut).split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const binDir = path.dirname(trimmed);
+        candidates.push(path.join(binDir, 'node_modules', 'npm', 'bin', 'npx-cli.js'));
+        candidates.push(path.join(binDir, '..', 'node_modules', 'npm', 'bin', 'npx-cli.js'));
+      }
+    } catch (_) {}
+  }
+  for (const cand of candidates) {
+    if (fs.existsSync(cand)) {
+      return cand;
+    }
   }
   return null;
 }
@@ -142,28 +188,24 @@ function runAsarCli(asarArgs) {
     return;
   }
 
-  const nodeDir = path.dirname(process.execPath);
-  const npxCliCandidates = [
-    path.join(nodeDir, 'node_modules', 'npm', 'bin', 'npx-cli.js'),
-    path.join(nodeDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js'),
-  ];
-  for (const npxCli of npxCliCandidates) {
-    if (fs.existsSync(npxCli)) {
-      execFileSync(process.execPath, [npxCli, '--yes', ASAR_PACKAGE_SPEC, ...asarArgs], {
-        cwd: WORKSPACE_DIR,
-        stdio: 'pipe',
-        timeout: 180000,
-      });
-      return;
-    }
+  const npxCli = resolveNpxCliJs();
+  if (npxCli) {
+    execFileSync(process.execPath, [npxCli, '--yes', ASAR_PACKAGE_SPEC, ...asarArgs], {
+      cwd: WORKSPACE_DIR,
+      stdio: 'pipe',
+      timeout: 180000,
+    });
+    return;
   }
 
-  const npxBin = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-  execFileSync(npxBin, ['--yes', ASAR_PACKAGE_SPEC, ...asarArgs], {
+  if (process.platform === 'win32') {
+    throw new Error('未找到可用的 @electron/asar 缓存或 npx-cli.js，已阻止不安全的 shell 兜底执行。请确认 Node.js / npm 安装完整。');
+  }
+
+  execFileSync('npx', ['--yes', ASAR_PACKAGE_SPEC, ...asarArgs], {
     cwd: WORKSPACE_DIR,
     stdio: 'pipe',
     timeout: 180000,
-    shell: process.platform === 'win32',
   });
 }
 
@@ -207,8 +249,13 @@ async function stopAndWaitAppExit(timeoutMs = 5000) {
 }
 
 function assertNotSymlinkOrJunction(targetPath, label = '目标路径') {
-  if (!fs.existsSync(targetPath)) return;
-  const st = fs.lstatSync(targetPath);
+  let st;
+  try {
+    st = fs.lstatSync(targetPath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return;
+    throw err;
+  }
   if (st.isSymbolicLink()) {
     throw httpError(`${label}不允许使用符号链接或目录联接: ${targetPath}`, 400);
   }
@@ -289,9 +336,9 @@ function cleanAppCache(username) {
 function getAppDir(username, useDefault, customPath) {
   let dir = '';
   const isCustom = (useDefault === false || useDefault === 'false');
-  if (isCustom && customPath !== undefined && customPath !== null && String(customPath).trim() !== '') {
-    if (typeof customPath !== 'string') {
-      throw httpError('自定义路径参数格式无效', 400);
+  if (isCustom) {
+    if (typeof customPath !== 'string' || !customPath.trim()) {
+      throw httpError('请填写自定义安装路径', 400);
     }
     const trimmed = customPath.trim();
     if (trimmed.includes('\0')) {
@@ -414,11 +461,13 @@ function applyTranslations(targetExtractDir = EXTRACT_DIR) {
         }
       }
       existing = before + '\n\n' + normalizedContent + after;
+      if (!existing.endsWith('\n')) existing += '\n';
       fs.writeFileSync(filePath, existing, 'utf-8');
       log(`已更新 ${path.basename(filePath)} 中的 ${desc} 为最新版本。`);
     } else {
       const base = existing.trimEnd();
-      const updated = base ? base + '\n\n' + normalizedContent : normalizedContent;
+      let updated = base ? base + '\n\n' + normalizedContent : normalizedContent;
+      if (!updated.endsWith('\n')) updated += '\n';
       fs.writeFileSync(filePath, updated, 'utf-8');
       log(`已向 ${path.basename(filePath)} 注入 ${desc}。`);
     }
@@ -662,7 +711,7 @@ const menuTranslationMap = {
   'For My Team': '团队共享',
 };
 function translateMenu(menuItem) {
-  if (menuItem.label && menuTranslationMap[menuItem.label]) {
+  if (typeof menuItem.label === 'string' && Object.prototype.hasOwnProperty.call(menuTranslationMap, menuItem.label)) {
     menuItem.label = menuTranslationMap[menuItem.label];
   }
   if (menuItem.submenu) {
@@ -1008,17 +1057,17 @@ const contextMenuTranslationMap = {
 function translateContextLabel(lbl) {
   if (!lbl) return '';
   const trimmed = typeof lbl === 'string' ? lbl.trim() : '';
-  if (contextMenuTranslationMap[lbl]) return contextMenuTranslationMap[lbl];
-  if (contextMenuTranslationMap[trimmed]) return contextMenuTranslationMap[trimmed];
+  if (typeof lbl === 'string' && Object.prototype.hasOwnProperty.call(contextMenuTranslationMap, lbl)) return contextMenuTranslationMap[lbl];
+  if (trimmed && Object.prototype.hasOwnProperty.call(contextMenuTranslationMap, trimmed)) return contextMenuTranslationMap[trimmed];
   if (/\\s+\\(Default\\)$/i.test(trimmed)) {
     const base = trimmed.replace(/\\s+\\(Default\\)$/i, '').trim();
-    if (contextMenuTranslationMap[base]) return contextMenuTranslationMap[base] + '（默认）';
+    if (Object.prototype.hasOwnProperty.call(contextMenuTranslationMap, base)) return contextMenuTranslationMap[base] + '（默认）';
     const openMatch = base.match(/^Open in\\s+(.+)$/i);
     if (openMatch) return '在 ' + openMatch[1] + ' 中打开（默认）';
   }
   const statusSuffixMatch = trimmed.match(/^(.+?)\\s+\\((Not running|Sidecar disabled)\\)$/);
   if (statusSuffixMatch) {
-    const baseCn = contextMenuTranslationMap[statusSuffixMatch[1]] || statusSuffixMatch[1];
+    const baseCn = Object.prototype.hasOwnProperty.call(contextMenuTranslationMap, statusSuffixMatch[1]) ? contextMenuTranslationMap[statusSuffixMatch[1]] : statusSuffixMatch[1];
     const reasonCn = statusSuffixMatch[2] === 'Sidecar disabled' ? 'Sidecar 已禁用' : '未运行';
     return baseCn + '（' + reasonCn + '）';
   }
@@ -2107,27 +2156,40 @@ async function runLocalizationWorkflow(appDir) {
     // 1. Kill running instances and wait until file locks are released
     await stopAndWaitAppExit(5000);
 
-    // 2. Backup app.asar (avoid backing up an already localized file or keeping stale version .bak)
+    // 2. Backup app.asar (atomic stage write; refresh if missing, corrupted/0-byte, localized, or stale version)
+    const writeBackupAtomically = () => {
+      const bakStage = path.join(resourcesDir, `.app.asar.bak-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.stage`);
+      try {
+        fs.copyFileSync(asarPath, bakStage, fs.constants.COPYFILE_EXCL);
+        fs.renameSync(bakStage, backupPath);
+      } catch (bakErr) {
+        try { if (fs.existsSync(bakStage)) fs.unlinkSync(bakStage); } catch (_) {}
+        throw bakErr;
+      }
+    };
     const clientVer = readAsarPackageVersion(asarPath);
     if (!fs.existsSync(backupPath)) {
       if (isLocalizedAsar(asarPath)) {
         log('提示：当前系统 app.asar 已包含汉化代码，跳过自动备份以避免污染官方原版备份。');
       } else {
         log('正在创建 app.asar 的初始安全备份...');
-        fs.copyFileSync(asarPath, backupPath);
+        writeBackupAtomically();
         log('安全备份创建成功：' + backupPath);
       }
     } else if (isLocalizedAsar(backupPath)) {
       log('警告：检测到备份文件 app.asar.bak 已被汉化包污染！');
       if (!isLocalizedAsar(asarPath)) {
-        fs.copyFileSync(asarPath, backupPath);
+        writeBackupAtomically();
         log('已用当前纯净官方原版修复 app.asar.bak。');
       }
     } else if (!isLocalizedAsar(asarPath)) {
       const bakVer = readAsarPackageVersion(backupPath);
-      if (clientVer && bakVer && compareVersions(clientVer, bakVer) !== 0) {
+      if (!bakVer) {
+        log('警告：检测到备份文件 app.asar.bak 损坏或为 0 字节，正在使用当前官方原版重新生成安全备份...');
+        writeBackupAtomically();
+      } else if (clientVer && compareVersions(clientVer, bakVer) !== 0) {
         log(`检测到官方客户端已从 v${bakVer} 更新至 v${clientVer}，正在刷新原版备份...`);
-        fs.copyFileSync(asarPath, backupPath);
+        writeBackupAtomically();
       } else {
         log('安全备份已存在且为官方原版，跳过备份。备份文件: ' + backupPath);
       }
@@ -2162,7 +2224,10 @@ async function runLocalizationWorkflow(appDir) {
 
       log('正在部署新的汉化 app.asar...');
       try {
-        fs.copyFileSync(tempAsar, stageAsar);
+        if (isAppRunningStrict()) {
+          throw new Error('部署前检测到 Antigravity 已重新启动，已中止写入以保护客户端完整性。');
+        }
+        fs.copyFileSync(tempAsar, stageAsar, fs.constants.COPYFILE_EXCL);
         fs.renameSync(stageAsar, asarPath);
         log('汉化 app.asar 部署成功！');
       } catch (e) {
@@ -2227,23 +2292,30 @@ async function runRestoreWorkflow(appDir) {
     await stopAndWaitAppExit(5000);
 
     log(`正在从安全备份 (${path.basename(backupPath)}) 恢复原始官方 app.asar...`);
-    const stageRestore = path.join(resourcesDir, `app.asar.restore-${process.pid}-${Date.now()}`);
+    const stageRestore = path.join(resourcesDir, `.app.asar.restore-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.stage`);
     try {
-      fs.copyFileSync(backupPath, stageRestore);
-      fs.renameSync(stageRestore, asarPath);
-      if (backupPath !== legacyBackupPath && !fs.existsSync(legacyBackupPath)) {
-        // Keep a convenient reference without duplicating if unnecessary; rename above already restored asarPath
+      fs.copyFileSync(backupPath, stageRestore, fs.constants.COPYFILE_EXCL);
+      let renamed = false;
+      let lastRenameErr = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          fs.renameSync(stageRestore, asarPath);
+          renamed = true;
+          break;
+        } catch (renameErr) {
+          lastRenameErr = renameErr;
+          if (attempt < 2) {
+            await new Promise((r) => setTimeout(r, 200));
+          }
+        }
+      }
+      if (!renamed) {
+        throw lastRenameErr || new Error('原子替换 app.asar 失败');
       }
       log('还原原始 app.asar 成功！软件已恢复为官方英文版。');
     } catch (e) {
       try { if (fs.existsSync(stageRestore)) fs.unlinkSync(stageRestore); } catch (_) {}
-      // Fallback direct copy if cross-device or Windows transient rename lock
-      try {
-        fs.copyFileSync(backupPath, asarPath);
-        log('还原原始 app.asar 成功！软件已恢复为官方英文版。');
-      } catch (copyErr) {
-        throw new Error('恢复文件失败: ' + copyErr.message);
-      }
+      throw new Error('恢复文件失败（已中止非原子覆写以防原文件损坏）: ' + e.message);
     }
     log('=================== 还原流程结束 ===================');
   }, { owner: 'restore', conflictMessage: '当前已有安装、还原或汉化任务正在进行，请稍候重试' });
@@ -2611,19 +2683,19 @@ function probeExistingLocalizerService(port) {
   });
 }
 
-// 命令行参数白名单校验（issue #40）
+// 命令行参数白名单校验（issue #40，仅直接 CLI 执行时校验，避免 require('./localize') 被宿主参数中断）
 const KNOWN_CLI_FLAGS = ['--apply-only', '--auto-restore', '--check-status', '--now', '--launch-signed'];
-const unknownCliFlags = process.argv
-  .slice(2)
-  .filter((arg) => arg.startsWith('--') && arg.length > 2 && !KNOWN_CLI_FLAGS.includes(arg));
-if (unknownCliFlags.length > 0) {
-  console.error(`[参数错误] 未识别的命令行参数: ${unknownCliFlags.join(', ')}`);
-  console.error(`可用参数: ${KNOWN_CLI_FLAGS.join(' | ')}`);
-  console.error('如需启动 Web 管理面板，请不带任何参数运行: node localize.js');
-  process.exit(1);
-}
 
 if (require.main === module) {
+  const unknownCliFlags = process.argv
+    .slice(2)
+    .filter((arg) => arg.startsWith('--') && arg.length > 2 && !KNOWN_CLI_FLAGS.includes(arg));
+  if (unknownCliFlags.length > 0) {
+    console.error(`[参数错误] 未识别的命令行参数: ${unknownCliFlags.join(', ')}`);
+    console.error(`可用参数: ${KNOWN_CLI_FLAGS.join(' | ')}`);
+    console.error('如需启动 Web 管理面板，请不带任何参数运行: node localize.js');
+    process.exit(1);
+  }
   if (process.argv.includes('--launch-signed')) {
     const [flag, appPath, extra] = process.argv.slice(2);
     if (process.platform !== 'darwin') {

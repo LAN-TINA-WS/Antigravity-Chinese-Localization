@@ -29,8 +29,24 @@ function isAppRunningStrict({ platform = process.platform, run = execFileSync } 
     // pgrep uses exit 1 for no matches; execution and permission failures
     // must propagate so the installer cannot mistake them for an idle app.
     if (error && error.status === 1) return false;
-    throw error;
+    if (error && (error.code === 'ENOENT' || error.code === 'ETIMEDOUT')) throw error;
+    if (!error || error.status !== 2) throw error;
   }
+
+  // Fallback for BusyBox / older Linux pgrep variants lacking -i support (mirrors stopAntigravityProcesses [M-01]).
+  for (const name of ['antigravity', 'Antigravity', 'language_server']) {
+    try {
+      run('pgrep', ['-x', name], {
+        stdio: 'ignore',
+        timeout: DEFAULT_TIMEOUT_MS
+      });
+      return true;
+    } catch (error) {
+      if (error && error.status === 1) continue;
+      throw error;
+    }
+  }
+  return false;
 }
 
 function stopAntigravityProcesses({ platform = process.platform, run = execFileSync } = {}) {

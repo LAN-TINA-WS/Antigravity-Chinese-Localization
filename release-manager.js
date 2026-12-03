@@ -56,7 +56,8 @@ function createReleaseManager({
   workspaceDir,
   request = https.request,
   requestTimeoutMs = 20000,
-  securityToken
+  securityToken,
+  writeLock
 } = {}) {
   if (!workspaceDir) throw new Error('workspaceDir is required');
   const workspace = path.resolve(workspaceDir);
@@ -112,6 +113,14 @@ function createReleaseManager({
         if (url.protocol === 'https:') {
           requestOptions.rejectUnauthorized = true;
         }
+        let activeRes = null;
+        const abortWith = (err) => {
+          if (activeRes && !activeRes._agAbortError) {
+            activeRes._agAbortError = err;
+            try { activeRes.destroy(err); } catch (_) {}
+          }
+          req.destroy(err);
+        };
         req = request(url, requestOptions, res => {
           const code = res.statusCode || 0;
           if ([301, 302, 303, 307, 308].includes(code)) {
@@ -133,11 +142,12 @@ function createReleaseManager({
             reject(fail(`GitHub 返回 HTTP ${code}`));
             return;
           }
+          activeRes = res;
           resolve(res);
         });
         req.once('error', error => reject(error.statusCode ? error : fail('GitHub 请求失败或连接中断')));
-        req.setTimeout(requestTimeoutMs, () => req.destroy(fail('GitHub 请求超时')));
-        const deadline = setTimeout(() => req.destroy(fail('GitHub 请求超过最大时限')), 5 * 60 * 1000);
+        req.setTimeout(requestTimeoutMs, () => abortWith(fail('GitHub 请求超时')));
+        const deadline = setTimeout(() => abortWith(fail('GitHub 请求超过最大时限')), 5 * 60 * 1000);
         deadline.unref();
         req.once('close', () => clearTimeout(deadline));
         req.end();
@@ -345,7 +355,12 @@ function createReleaseManager({
             callback(null, chunk);
           }
         });
-        await pipeline(response, meter, fs.createWriteStream(partPath, { flags: 'wx' }));
+        try {
+          await pipeline(response, meter, fs.createWriteStream(partPath, { flags: 'wx' }));
+        } catch (pipeError) {
+          if (response && response._agAbortError) throw response._agAbortError;
+          throw pipeError;
+        }
         actual = hash.digest('hex');
         if (download.receivedBytes !== asset.size) throw fail('下载文件不完整，大小与发布资产不符');
         if (actual !== expected) throw fail('SHA256 校验失败，下载文件未保存为可用缓存');
@@ -440,7 +455,9 @@ function createReleaseManager({
         checkOrigin(req, true);
         const { releaseId } = await readBody(req);
         if (!Number.isSafeInteger(releaseId) || releaseId <= 0) throw fail('releaseId 必须是正整数', 400);
-        if (download.status === 'downloading' || writeBusy) throw fail('已有下载、安装或缓存操作正在进行，请等待完成', 409);
+        if (download.status === 'downloading' || writeBusy || (writeLock && writeLock.isLocked())) {
+          throw fail('已有下载、安装或缓存操作正在进行，请等待完成', 409);
+        }
         download = { status: 'downloading', releaseId, tag: '', filename: FILE_NAME, cacheId: '',
           receivedBytes: 0, totalBytes: 0, percent: 0, path: '', error: '', sha256: '', verified: false };
         send(res, 202, { success: true, download });
@@ -451,7 +468,9 @@ function createReleaseManager({
       } else if (url.pathname === '/api/release-cache' && req.method === 'DELETE') {
         checkOrigin(req, true);
         const { cacheId } = await readBody(req);
-        if (download.status === 'downloading' || writeBusy) throw fail('已有下载、安装或缓存操作正在进行，暂时不能删除缓存', 409);
+        if (download.status === 'downloading' || writeBusy || (writeLock && writeLock.isLocked())) {
+          throw fail('已有下载、安装或缓存操作正在进行，暂时不能删除缓存', 409);
+        }
         // Reserve the writer before the first filesystem await, so a concurrent
         // POST cannot reuse a file while this request is deleting it.
         writeBusy = true;

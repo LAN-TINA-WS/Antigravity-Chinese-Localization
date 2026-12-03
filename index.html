@@ -1478,9 +1478,12 @@
       document.body.removeChild(textArea);
     }
 
+    let clearedLogCount = 0;
+    let lastServerLogCount = 0;
+
     function clearLogs() {
+      clearedLogCount = lastServerLogCount;
       consoleEl.innerHTML = '<div class="console-line info">[系统] 控制台已清空。等待后续操作...</div>';
-      lastLogsHash = '';
       showToast('控制台日志已清空', 'info');
     }
 
@@ -1640,12 +1643,14 @@
           runEl.innerHTML = '<span class="dot green"></span>已关闭 (就绪)';
         }
       } catch (e) {
-        if (revision !== statusRevision) return;
+        if (revision !== statusRevision) return false;
         document.getElementById('status-installed').innerHTML = '<span class="dot red"></span>未连接服务';
         document.getElementById('status-backup').innerHTML = '<span class="dot red"></span>未连接服务';
         document.getElementById('status-running').innerHTML = '<span class="dot red"></span>未连接服务';
         showDisconnectedStatus();
+        return false;
       }
+      return true;
     }
 
     async function fetchLogs() {
@@ -1653,8 +1658,14 @@
         const res = await fetch(`${API_BASE}/api/logs`, { headers: buildApiHeaders({}, 'GET') });
         if (!res.ok) throw new Error();
         const data = await res.json();
-        
-        const currentLogsStr = JSON.stringify(data.logs);
+        const serverLogs = Array.isArray(data.logs) ? data.logs : [];
+        if (serverLogs.length < clearedLogCount) {
+          clearedLogCount = 0;
+        }
+        lastServerLogCount = serverLogs.length;
+        const visibleLogs = serverLogs.slice(clearedLogCount);
+
+        const currentLogsStr = JSON.stringify(visibleLogs);
         if (currentLogsStr === lastLogsHash) {
           if (!isServiceConnected) {
             isServiceConnected = true;
@@ -1662,11 +1673,15 @@
           }
           return;
         }
-        
+
         lastLogsHash = currentLogsStr;
-        consoleEl.innerHTML = '';
-        data.logs.forEach(appendLog);
-        
+        if (visibleLogs.length === 0 && clearedLogCount > 0) {
+          consoleEl.innerHTML = '<div class="console-line info">[系统] 控制台已清空。等待后续操作...</div>';
+        } else {
+          consoleEl.innerHTML = '';
+          visibleLogs.forEach(appendLog);
+        }
+
         if (!isServiceConnected) {
           isServiceConnected = true;
           updateStatus();
@@ -1901,7 +1916,10 @@
       appendLog('[系统] 正在检测配置的安装路径，请稍候...');
       setButtonLoading('btn-detect', true, '正在检测...');
       try {
-        await updateStatus();
+        const ok = await updateStatus();
+        if (!ok) {
+          throw new Error('service_offline');
+        }
         appendLog('[系统] 检测路径完成，已更新上方应用检测指示灯。');
         showToast('安装路径检测完成', 'info');
       } catch (e) {

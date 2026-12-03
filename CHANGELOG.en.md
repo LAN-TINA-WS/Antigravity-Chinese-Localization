@@ -4,6 +4,7 @@ This document tracks all version releases, core architecture adaptations, and fe
 
 ---
 
+<a id="v2370-2026-12-01"></a>
 ## v2.37.0 (2026-12-01) — Official v2.37.0 Sync: MCP App Views & Loading-Overlay Window Controls, Model Plan Prompts (Issue #110), Remote Automation Chat Cards & Reaction Popovers
 
 ### 1. Official v2.37.0 Main-Process Audit & Sync
@@ -23,6 +24,7 @@ This document tracks all version releases, core architecture adaptations, and fe
 
 ---
 
+<a id="v23601-2026-11-30"></a>
 ## v2.36.0.1 (2026-11-30) — Terminology Unification, v2.36.0 Quota-Exhaustion Rules, Deep Swarm Localization & Pure MIT i18n Corpus Exporter
 
 ### 1. Community PR Integrations & Repository-Wide Terminology Unification (PR #101 `@Speechlessmanbilibili`, PR #102/#103 `@yangx378`, PR #107 `@Justin-Mai`)
@@ -42,6 +44,7 @@ This document tracks all version releases, core architecture adaptations, and fe
 
 ---
 
+<a id="v2360-2026-11-28"></a>
 ## v2.36.0 (2026-11-28) — Official v2.36.0 Sync: Git Worktree Forking, Env Vars & Network Secrets, Feed Stream, Session Threads/FYI & Billing Notices
 
 ### 1. Official v2.36.0 Verification & Version Baseline Alignment (Merged PR #96 by `@Justin-Mai`, Curated PR #98 by `@mojingjing-git`, plus PR #92 by `@Jzhiyshen` & PR #93/#94 by `@omsd512-W`)
@@ -62,6 +65,7 @@ This document tracks all version releases, core architecture adaptations, and fe
 
 ---
 
+<a id="v2352-2026-11-26"></a>
 ## v2.35.2 (2026-11-26) — Official v2.35.2 Sync: Mid-Turn Model Switch Notices, Navigation/Error Prefix Rules & Agent Error-Card Combined Sentence Fix
 
 ### 1. Official v2.35.2 Verification & Version Baseline Alignment (Merged PR #90 by `@Justin-Mai`)
@@ -78,6 +82,7 @@ This document tracks all version releases, core architecture adaptations, and fe
 
 ---
 
+<a id="v2351-2026-11-25"></a>
 ## v2.35.1 (2026-11-25) — Official v2.35.1 Sync, AI Chat Markdown & Inline-Code Isolation (Issue #80) & Web UI Coverage Expansion
 
 ### 1. Official v2.35.1 Verification & Version Baseline Alignment (Merged PR #82 by `@Justin-Mai`, with thanks to PR #83 by `@wyun100`)
@@ -99,6 +104,7 @@ This document tracks all version releases, core architecture adaptations, and fe
 
 ---
 
+<a id="v2350-2026-11-24"></a>
 ## v2.35.0 (2026-11-24) — Full Official v2.35.0 Support: Inbox Mode & Auto-Resolve, Plugin Permissions, Multi-Language Voice Dictation, Side Question Promotion, Onboarding/WIF Auth & Remote Agents
 
 ### 1. Official v2.35.0 Main-Process Sync & Patch Verification
@@ -126,6 +132,7 @@ This document tracks all version releases, core architecture adaptations, and fe
 
 ---
 
+<a id="v23401-2026-11-23"></a>
 ## v2.34.0.1 (2026-11-23) — Swarm & `plugin://` Subframe Localization, Scoped Sidebar Project Protection, High-Frequency UI & Native Context Menu Upgrades
 
 ### 1. Swarm Multi-Agent Panel & `plugin://` Subframe Hook (Ticket-53)

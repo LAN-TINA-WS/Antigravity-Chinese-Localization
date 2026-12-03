@@ -216,7 +216,7 @@ const dynamicChecks = [
   ['1 person reacted with 👍', '1 人添加了回应 👍'],
   ['5 people reacted with 👍', '5 人添加了回应 👍'],
   ['Alice and 2 others reacted with 👍', 'Alice 以及其他 2 人添加了回应 👍'],
-  ['Alice, Bob, and 3 others reacted with heart', 'Alice、Bob 以及其他 3 人添加了回应 heart'],
+  ['Alice, Bob, and 3 others reacted with heart', 'Alice、Bob 以及其他 3 人添加了回应 爱心'],
   ['You and Alice reacted with 👍', '你 和 Alice 添加了回应 👍'],
   ['Alice Johnson, Bob Williams, and Carol Davis reacted with 👍', 'Alice Johnson、Bob Williams 和 Carol Davis 添加了回应 👍'],
   ['Christopher Alexander and Elizabeth Montgomery reacted with 👍', 'Christopher Alexander 和 Elizabeth Montgomery 添加了回应 👍'],

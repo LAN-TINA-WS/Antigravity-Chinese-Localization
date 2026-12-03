@@ -118,7 +118,7 @@ check('ipcHandlers.js 包含 Split Down 映射', ipcHandlersSource.includes("'Sp
 check('ipcHandlers.js 包含 Replace with New 映射', ipcHandlersSource.includes("'Replace with New': '替换为新建'"), true);
 check('ipcHandlers.js 包含 Ask /btw 映射', ipcHandlersSource.includes("'Ask /btw': '通过 /btw 提问'"), true);
 check('preload.js 包含 Ask /btw 动态正则与词典汉化', preloadSource.includes('通过 /btw 提问'), true);
-check('preload.js 包含 Ask /btw 选区气泡特权放行', preloadSource.includes('Ask(?:\\s+|\\s*\\/\\s*)btw') && preloadSource.includes('skipCache.set(element, false)'), true);
+check('preload.js 包含 Ask /btw 选区气泡特权放行', preloadSource.includes('Ask(?:\\s+|\\s*\\/\\s*)btw') && preloadSource.includes('isQuoteOrBtwBubble') && preloadSource.includes('syncPassFalseCache.set(element, false)'), true);
 check('preload.js 包含 自动化空状态容器级防夹生收敛', preloadSource.includes('emptyStateMap') && preloadSource.includes('暂无自动化'), true);
 
 // 2.32.1 补充：Google Workspace 新标语与 Gmail 插件

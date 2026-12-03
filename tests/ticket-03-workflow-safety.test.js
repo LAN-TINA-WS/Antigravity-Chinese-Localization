@@ -23,11 +23,17 @@ for (const fn of requiredFunctions) {
   console.log(`[PASS] 核心工作流函数 ${fn} 存在且完整`);
 }
 
-// 2. 验证安全备份与一键恢复逻辑机制
-assert(source.includes("fs.copyFileSync(asarPath, backupPath)"), '必须包含对 app.asar 的初始安全备份逻辑');
+// 2. 验证安全备份与一键恢复逻辑机制（原子暂存替换，杜绝半截覆写损坏）
+assert(
+  source.includes('writeBackupAtomically') && source.includes('fs.renameSync(bakStage, backupPath)'),
+  '必须包含对 app.asar 的原子暂存安全备份逻辑'
+);
 console.log('[PASS] 安全备份创建逻辑已锁定');
 
-assert(source.includes("fs.copyFileSync(backupPath, asarPath)"), '必须包含从 app.asar.bak 恢复原始文件的还原逻辑');
+assert(
+  source.includes('fs.copyFileSync(backupPath, stageRestore') && source.includes('fs.renameSync(stageRestore, asarPath)'),
+  '必须包含从官方备份原子还原 app.asar 的逻辑'
+);
 console.log('[PASS] 原始安全还原逻辑已锁定');
 
 // 3. 验证全局注入脚本的沙盒容错机制

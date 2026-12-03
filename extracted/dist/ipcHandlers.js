@@ -1369,17 +1369,17 @@ const contextMenuTranslationMap = {
 function translateContextLabel(lbl) {
   if (!lbl) return '';
   const trimmed = typeof lbl === 'string' ? lbl.trim() : '';
-  if (contextMenuTranslationMap[lbl]) return contextMenuTranslationMap[lbl];
-  if (contextMenuTranslationMap[trimmed]) return contextMenuTranslationMap[trimmed];
+  if (typeof lbl === 'string' && Object.prototype.hasOwnProperty.call(contextMenuTranslationMap, lbl)) return contextMenuTranslationMap[lbl];
+  if (trimmed && Object.prototype.hasOwnProperty.call(contextMenuTranslationMap, trimmed)) return contextMenuTranslationMap[trimmed];
   if (/\s+\(Default\)$/i.test(trimmed)) {
     const base = trimmed.replace(/\s+\(Default\)$/i, '').trim();
-    if (contextMenuTranslationMap[base]) return contextMenuTranslationMap[base] + '（默认）';
+    if (Object.prototype.hasOwnProperty.call(contextMenuTranslationMap, base)) return contextMenuTranslationMap[base] + '（默认）';
     const openMatch = base.match(/^Open in\s+(.+)$/i);
     if (openMatch) return '在 ' + openMatch[1] + ' 中打开（默认）';
   }
   const statusSuffixMatch = trimmed.match(/^(.+?)\s+\((Not running|Sidecar disabled)\)$/);
   if (statusSuffixMatch) {
-    const baseCn = contextMenuTranslationMap[statusSuffixMatch[1]] || statusSuffixMatch[1];
+    const baseCn = Object.prototype.hasOwnProperty.call(contextMenuTranslationMap, statusSuffixMatch[1]) ? contextMenuTranslationMap[statusSuffixMatch[1]] : statusSuffixMatch[1];
     const reasonCn = statusSuffixMatch[2] === 'Sidecar disabled' ? 'Sidecar 已禁用' : '未运行';
     return baseCn + '（' + reasonCn + '）';
   }

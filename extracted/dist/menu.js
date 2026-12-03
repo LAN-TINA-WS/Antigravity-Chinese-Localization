@@ -483,7 +483,7 @@ const menuTranslationMap = {
   'For My Team': '团队共享',
 };
 function translateMenu(menuItem) {
-  if (menuItem.label && menuTranslationMap[menuItem.label]) {
+  if (typeof menuItem.label === 'string' && Object.prototype.hasOwnProperty.call(menuTranslationMap, menuItem.label)) {
     menuItem.label = menuTranslationMap[menuItem.label];
   }
   if (menuItem.submenu) {

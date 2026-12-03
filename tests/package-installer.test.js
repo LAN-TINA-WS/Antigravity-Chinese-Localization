@@ -12,14 +12,29 @@ const { createPackageInstaller } = require('../package-installer');
 
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 
+function makeMinimalAsar(version, marker = '') {
+  const pkgJson = Buffer.from(JSON.stringify({ name: 'antigravity', version, marker }), 'utf8');
+  const headerJson = Buffer.from(JSON.stringify({
+    files: { 'package.json': { size: pkgJson.length, offset: '0' } }
+  }), 'utf8');
+  const headerPad = (4 - (headerJson.length % 4)) % 4;
+  const headerBuf = Buffer.concat([headerJson, Buffer.alloc(headerPad)]);
+  const headerPickle = Buffer.alloc(16);
+  headerPickle.writeUInt32LE(4, 0);
+  headerPickle.writeUInt32LE(headerBuf.length + 8, 4);
+  headerPickle.writeUInt32LE(headerBuf.length + 4, 8);
+  headerPickle.writeUInt32LE(headerJson.length, 12);
+  return Buffer.concat([headerPickle, headerBuf, pkgJson]);
+}
+
 async function fixture(t, { isAppRunning, stopProcesses, stopTimeoutMs = 0 } = {}) {
   const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), 'antigravity-install-test-'));
   const appDir = path.join(workspaceDir, 'fake-program');
   const resources = path.join(appDir, 'resources');
   const asarPath = path.join(resources, 'app.asar');
   await fs.mkdir(resources, { recursive: true });
-  const original = Buffer.from('original official archive fixture');
-  const localized = Buffer.from('selected localized archive fixture');
+  const original = makeMinimalAsar('1.0.0', 'original official archive fixture');
+  const localized = makeMinimalAsar('1.0.0', 'selected localized archive fixture');
   await fs.writeFile(asarPath, original);
   await fs.writeFile(path.join(resources, 'app.asar.bak'), 'legacy backup must survive');
   await fs.writeFile(path.join(resources, 'app.asar.backup-previous'), 'previous installation backup');
@@ -422,4 +437,22 @@ test('install, downloads and cache deletion share a single write lock', async t 
   } finally { allowCopy(); fs.copyFile = copyFile; }
   assert.deepEqual(await fs.readFile(f.asarPath), f.localized);
   assert.deepEqual(await fs.readFile(f.cachePath), f.localized);
+});
+
+test('fail-closed rejects corrupt or non-ASAR candidate archives without overwriting valid app.asar', async t => {
+  const f = await fixture(t);
+  const corruptBytes = Buffer.from('NOT A VALID ASAR ARCHIVE AT ALL');
+  const corruptHash = hash(corruptBytes);
+  const corruptCacheId = `release-v1.0.0-99-${corruptHash}`;
+  const corruptDir = path.join(f.workspaceDir, 'downloads', corruptCacheId);
+  await fs.mkdir(corruptDir, { recursive: true });
+  await fs.writeFile(path.join(corruptDir, 'app.asar.ready'), corruptBytes);
+  await fs.writeFile(path.join(corruptDir, 'download.json'), JSON.stringify({
+    format: 1, cacheId: corruptCacheId, releaseId: 99, tag: 'v1.0.0', filename: 'app.asar.ready',
+    size: corruptBytes.length, sha256: corruptHash, downloadedAt: '2026-10-15T00:00:00Z'
+  }));
+  const res = await f.call('/api/release-install', 'POST', { cacheId: corruptCacheId, useDefault: true });
+  assert.equal(res.status, 409);
+  assert.match(res.body.error, /无法读取|已阻止覆盖/);
+  assert.deepEqual(await fs.readFile(f.asarPath), f.original);
 });

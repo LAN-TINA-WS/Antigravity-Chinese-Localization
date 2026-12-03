@@ -156,7 +156,7 @@ check('ipcHandlers.js 包含 Quote -> 引用', ipcSource.includes("'Quote': '引
 check('ipcHandlers.js 包含 Quote Ctrl+L -> 引用 Ctrl+L', ipcSource.includes("'Quote Ctrl+L': '引用 Ctrl+L'"), true);
 
 check('preload.js 包含 Quote 浮动引用按钮动态正则规则', preloadSource.includes('选中文本浮动引用按钮') && preloadSource.includes('引用'), true);
-check('preload.js 包含 Quote 选区引用气泡特权放行', preloadSource.includes('选中文本快捷引用气泡') && preloadSource.includes('skipCache.set(element, false)'), true);
+check('preload.js 包含 Quote 选区引用气泡特权放行', preloadSource.includes('选中文本快捷引用气泡') && preloadSource.includes('isQuoteOrBtwBubble') && preloadSource.includes('syncPassFalseCache.set(element, false)'), true);
 check('preload.js 包含 置顶对话排序菜单动态双重保障', preloadSource.includes('置顶对话排序菜单动态双重保障'), true);
 
 check('app.asar.ready 包含 Sort By 汉化', asarSource.includes('排序方式'), true);

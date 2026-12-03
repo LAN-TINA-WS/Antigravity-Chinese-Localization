@@ -19,16 +19,31 @@ if not exist "%~dp0localize.js" goto NO_SCRIPT
 where node >nul 2>&1
 if errorlevel 1 goto NO_NODE
 
+node -e "const [M,m]=process.versions.node.split('.').map(Number);process.exit((M>18||(M===18&&m>=18))?0:1)" >nul 2>&1
+if errorlevel 1 goto OLD_NODE
+
+set "DASHBOARD_PORT=%PORT%"
+if not defined DASHBOARD_PORT set "DASHBOARD_PORT=3388"
+
 echo 正在启动汉化管理服务与客户端更新检查...
-echo 将在默认浏览器中打开控制台：http://127.0.0.1:3388
+echo 将在默认浏览器中打开控制台：http://127.0.0.1:%DASHBOARD_PORT%
 echo.
 
-if not defined ANTIGRAVITY_NO_BROWSER start "" /b cmd /c "ping -n 2 127.0.0.1 >nul & start http://127.0.0.1:3388"
+if not defined ANTIGRAVITY_NO_BROWSER start "" /b cmd /c "ping -n 2 127.0.0.1 >nul & start http://127.0.0.1:%DASHBOARD_PORT%"
 
 node "%~dp0localize.js"
 set "EXIT_CODE=%errorlevel%"
 if not "%EXIT_CODE%"=="0" goto SERVICE_ERROR
 goto CLEANUP
+
+:OLD_NODE
+echo [提示] 检测到当前 Node.js 版本低于 18.18.0，无法运行本地 Web 可视化控制中心。
+echo        请前往官网升级 Node.js (^>= 18.18.0)：https://nodejs.org
+echo.
+if defined ANTIGRAVITY_BATCH_NOPAUSE goto NO_NODE_EXIT
+if exist "%~dp0一键更新汉化.bat" if exist "%~dp0app.asar.ready" goto BRIDGE_OFFLINE
+pause
+goto NO_NODE_EXIT
 
 :NO_NODE
 echo [提示] 未检测到 Node.js 运行环境，无法启动本地 Web 可视化控制中心。

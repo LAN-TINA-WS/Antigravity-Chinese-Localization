@@ -98,7 +98,7 @@ async function main() {
     const userApp = path.join(home, 'Applications', 'Antigravity.app');
     fs.mkdirSync(userApp, { recursive: true });
     assert.equal(resolveMacApp(undefined, home), userApp);
-    assert.equal(resolveMacApp(app, home), app);
+    assert.equal(resolveMacApp(app, home), path.resolve(app));
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }

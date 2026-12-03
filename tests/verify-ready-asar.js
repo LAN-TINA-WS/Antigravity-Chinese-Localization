@@ -2,13 +2,18 @@
 
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 const assert = require('assert');
 const { readAsarPackageVersion } = require('../asar-version');
 const { isLocalizedAsar } = require('../auto-restore');
+const { buildDomTranslatorInjection } = require('../src/build-injection');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const readyAsarPath = path.join(ROOT_DIR, 'app.asar.ready');
+const extractedDir = path.join(ROOT_DIR, 'extracted');
 const localizeSource = fs.readFileSync(path.join(ROOT_DIR, 'localize.js'), 'utf-8');
+const START_MARKER = '// Antigravity 2.0 Chinese Localization Engine Enhanced';
+const END_MARKER = '// Antigravity 2.0 Chinese Localization Engine End';
 
 function extractFileFromAsar(asarPath, relPath) {
   const fd = fs.openSync(asarPath, 'r');
@@ -27,14 +32,59 @@ function extractFileFromAsar(asarPath, relPath) {
       assert.ok(node && node.files && node.files[seg], `ASAR missing path segment "${seg}" in "${relPath}"`);
       node = node.files[seg];
     }
+    assert.strictEqual(Boolean(node.unpacked), false, `ASAR file "${relPath}" is marked unpacked and cannot be read from packed payload`);
+    assert.ok(node.offset !== undefined && node.size !== undefined, `ASAR node "${relPath}" missing offset/size metadata`);
     const size = Number(node.size);
     const offset = baseOffset + Number(node.offset);
+    assert.ok(Number.isFinite(size) && Number.isFinite(offset) && size >= 0 && offset >= baseOffset, `Invalid ASAR offset/size for "${relPath}"`);
     const out = Buffer.alloc(size);
     fs.readSync(fd, out, 0, size, offset);
     return out.toString('utf-8');
   } finally {
     fs.closeSync(fd);
   }
+}
+
+function listAsarDistJsFiles(asarPath) {
+  const fd = fs.openSync(asarPath, 'r');
+  try {
+    const pre = Buffer.alloc(16);
+    fs.readSync(fd, pre, 0, 16, 0);
+    const jsonLen = pre.readUInt32LE(12);
+    const headerBuf = Buffer.alloc(jsonLen);
+    fs.readSync(fd, headerBuf, 0, jsonLen, 16);
+    const header = JSON.parse(headerBuf.toString('utf-8'));
+    const out = [];
+    function walk(node, prefix) {
+      if (!node || !node.files) return;
+      for (const [name, child] of Object.entries(node.files)) {
+        const rel = prefix ? `${prefix}/${name}` : name;
+        if (child.files) {
+          walk(child, rel);
+        } else if (!child.unpacked && rel.startsWith('dist/') && rel.endsWith('.js')) {
+          out.push(rel);
+        }
+      }
+    }
+    walk(header, '');
+    return out.sort();
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function assertSingleInjectionMatchesSource(content, label, expectedPayload) {
+  assert.strictEqual(content.includes('\r'), false, `${label} 必须保持纯 LF（不含 CR）`);
+  const firstStart = content.indexOf(START_MARKER);
+  assert.notStrictEqual(firstStart, -1, `${label} 缺少 DOM 汉化引擎起始标记`);
+  const secondStart = content.indexOf(START_MARKER, firstStart + START_MARKER.length);
+  assert.strictEqual(secondStart, -1, `${label} 存在重复的 DOM 汉化引擎起始标记`);
+  const firstEnd = content.indexOf(END_MARKER, firstStart);
+  assert.notStrictEqual(firstEnd, -1, `${label} 缺少 DOM 汉化引擎结束标记`);
+  const secondEnd = content.indexOf(END_MARKER, firstEnd + END_MARKER.length);
+  assert.strictEqual(secondEnd, -1, `${label} 存在重复的 DOM 汉化引擎结束标记`);
+  const embedded = content.slice(firstStart, firstEnd + END_MARKER.length);
+  assert.strictEqual(embedded, expectedPayload, `${label} 内嵌的 DOM 汉化引擎与当前 src/build-injection.js 构建结果不一致，请重打 app.asar.ready`);
 }
 
 console.log('=== 开始 app.asar.ready 预编译包完整性与规格验收 ===\n');
@@ -54,18 +104,38 @@ const localized = isLocalizedAsar(readyAsarPath);
 console.log(`3. isLocalizedAsar 指纹识别: ${localized}`);
 assert.strictEqual(localized, true, 'isLocalizedAsar(app.asar.ready) 必须返回 true');
 
+const expectedInjection = buildDomTranslatorInjection();
 const preloadStr = extractFileFromAsar(readyAsarPath, 'dist/preload.js');
 const wizardPreloadStr = extractFileFromAsar(readyAsarPath, 'dist/ideInstall/wizardPreload.js');
 const menuStr = extractFileFromAsar(readyAsarPath, 'dist/menu.js');
 const ipcStr = extractFileFromAsar(readyAsarPath, 'dist/ipcHandlers.js');
 const trayStr = extractFileFromAsar(readyAsarPath, 'dist/tray.js');
 const updaterStr = extractFileFromAsar(readyAsarPath, 'dist/updater.js');
+const loadingOverlayStr = extractFileFromAsar(readyAsarPath, 'dist/loadingOverlay.js');
 
-assert.ok(preloadStr.includes('// Antigravity 2.0 Chinese Localization Engine'), 'dist/preload.js 缺少 DOM 汉化引擎注入标记');
-assert.ok(wizardPreloadStr.includes('// Antigravity 2.0 Chinese Localization Engine'), 'dist/ideInstall/wizardPreload.js 缺少 DOM 汉化引擎注入标记');
+assertSingleInjectionMatchesSource(preloadStr, 'app.asar.ready/dist/preload.js', expectedInjection);
+assertSingleInjectionMatchesSource(wizardPreloadStr, 'app.asar.ready/dist/ideInstall/wizardPreload.js', expectedInjection);
 assert.ok(menuStr.includes('const menuTranslationMap = {'), 'dist/menu.js 缺少原生菜单翻译映射');
 assert.ok(ipcStr.includes('const contextMenuTranslationMap = {'), 'dist/ipcHandlers.js 缺少原生右键菜单翻译映射');
 assert.ok(trayStr.includes('退出'), 'dist/tray.js 缺少系统托盘汉化文案');
 assert.ok(updaterStr.includes('检查更新') && updaterStr.includes('重启以应用更新'), 'dist/updater.js 缺少更新菜单状态机汉化映射');
+assert.ok(loadingOverlayStr.includes('最小化') && loadingOverlayStr.includes('关闭'), 'dist/loadingOverlay.js 缺少自定义窗口控制按钮汉化');
+console.log('4. 注入一致性核验: preload.js 与 wizardPreload.js 内嵌引擎与 src/build-injection.js 逐字节一致且纯 LF');
 
-console.log('\n验收 100% 通过：app.asar.ready 版本、轻量体积与核心汉化注入层全部完整有效！');
+// 5. 全量校验 app.asar.ready 内所有 dist/*.js 语法合法性，以及与 extracted/ 的一致性
+const distJsFiles = listAsarDistJsFiles(readyAsarPath);
+assert.ok(distJsFiles.length >= 20, `ASAR dist/*.js 数量异常 (${distJsFiles.length})`);
+let parityChecked = 0;
+for (const rel of distJsFiles) {
+  const code = extractFileFromAsar(readyAsarPath, rel);
+  new vm.Script(code, { filename: `app.asar.ready/${rel}` });
+  const extPath = path.join(extractedDir, rel);
+  if (fs.existsSync(extPath)) {
+    const extCode = fs.readFileSync(extPath, 'utf-8');
+    assert.strictEqual(code, extCode, `app.asar.ready/${rel} 与 extracted/${rel} 内容不一致`);
+    parityChecked++;
+  }
+}
+console.log(`5. 语法与源码一致性: ${distJsFiles.length} 个 dist/*.js 全部通过 JS 语法校验（${parityChecked} 个与 extracted/ 逐字节一致）`);
+
+console.log('\n验收 100% 通过：app.asar.ready 版本、轻量体积、纯 LF 注入与全量 dist/*.js 语法全部完整有效！');

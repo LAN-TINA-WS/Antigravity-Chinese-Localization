@@ -373,79 +373,140 @@ async function executeAutoRestore({
     }
   }
 
-  // 执行安全备份
+  // 安全检查：拒绝符号链接/目录联接（直接 lstat，杜绝悬空符号链接绕过）
+  async function assertNotLink(targetPath, label) {
+    try {
+      const st = await fsp.lstat(targetPath);
+      if (st.isSymbolicLink()) {
+        throw new Error(`${label}不允许使用符号链接或目录联接: ${targetPath}`);
+      }
+      return st;
+    } catch (err) {
+      if (err && err.code === 'ENOENT') return null;
+      throw err;
+    }
+  }
+
+  // 执行安全备份与原子安装（若补丁来自 download-cache，通过 releaseManager.withCachedFile 协同加锁并强制 SHA-256 校验）
   const asarPath = status.asarPath;
   const resourcesDir = status.resourcesDir;
-  let createdBackupPath = null;
   const standardBackup = path.join(resourcesDir, 'app.asar.bak');
 
-  try {
-    const backupExists = fs.existsSync(standardBackup);
-    const backupLocalized = backupExists && isLocalizedAsar(standardBackup);
-    const backupVersion = backupExists ? readAsarPackageVersion(standardBackup) : null;
-    const isDifferentVersion = backupExists && status.appVersion && backupVersion &&
-      (normalizeVersion(status.appVersion) !== normalizeVersion(backupVersion));
-
-    // 如果备份不存在、已被汉化污染、或备份版本与当前官方原版不一致（官方更新覆盖了新版本原版）
-    if (!backupExists || backupLocalized || isDifferentVersion) {
-      if (backupExists && !backupLocalized) {
-        const archivedName = `app.asar.bak.${backupVersion || 'old'}.${Date.now().toString().slice(-6)}`;
-        try {
-          await fsp.copyFile(standardBackup, path.join(resourcesDir, archivedName));
-        } catch (_) {}
-      }
-      await fsp.copyFile(asarPath, standardBackup);
-      createdBackupPath = standardBackup;
-    }
-  } catch (err) {
-    // 备份若失败，不强行写目标
-    return {
-      success: false,
-      code: 'BACKUP_FAILED',
-      message: `创建安全原版备份失败: ${err.message}`
-    };
-  }
-
-  // 原子安装补丁
-  const token = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
-  const stagePath = path.join(resourcesDir, `.app.asar.restore-${token}.stage`);
-  try {
-    // 1. 复制到同目录暂存文件
-    await fsp.copyFile(patch.path, stagePath);
-    // 2. 哈希比对确认复制完整性
-    const patchHash = await hashFile(patch.path);
-    const stageHash = await hashFile(stagePath);
-    if (patchHash !== stageHash) {
-      throw new Error('汉化包暂存写入校验失败，SHA256 不一致');
-    }
-    // 等待进程退出和复制期间文件可能变化，提交前再次核对实际版本。
-    if (normalizeVersion(readAsarPackageVersion(stagePath)) !== appNorm ||
-        normalizeVersion(readAsarPackageVersion(asarPath)) !== appNorm) {
-      throw new Error('客户端或暂存汉化包版本已变化，已阻止覆盖，请重新检查后重试');
-    }
-    // 3. 原子重命名覆盖目标
-    await fsp.rename(stagePath, asarPath);
-
-    return {
-      success: true,
-      code: 'RESTORED',
-      appVersion: status.appVersion,
-      patchVersion,
-      patchPath: patch.path,
-      backupPath: createdBackupPath || standardBackup,
-      message: `汉化补丁 (v${patchVersion}) 已成功安全恢复！`
-    };
-  } catch (err) {
-    // 清理暂存文件
+  const performBackupAndInstall = async (sourcePatchPath, expectedSha256) => {
     try {
-      if (fs.existsSync(stagePath)) await fsp.unlink(stagePath);
-    } catch (_) {}
-    return {
-      success: false,
-      code: 'INSTALL_FAILED',
-      message: `覆盖汉化补丁失败: ${err.message}`
-    };
+      await assertNotLink(appDir, '安装目录');
+      await assertNotLink(resourcesDir, 'Resources 目录');
+      await assertNotLink(asarPath, 'app.asar');
+      await assertNotLink(standardBackup, 'app.asar.bak');
+      await assertNotLink(sourcePatchPath, '汉化补丁文件');
+    } catch (err) {
+      return {
+        success: false,
+        code: 'BACKUP_FAILED',
+        message: `安全路径校验失败: ${err.message}`
+      };
+    }
+
+    let createdBackupPath = null;
+    try {
+      const backupStat = await assertNotLink(standardBackup, 'app.asar.bak');
+      const backupExists = Boolean(backupStat);
+      const backupLocalized = backupExists && isLocalizedAsar(standardBackup);
+      const backupVersion = backupExists ? readAsarPackageVersion(standardBackup) : null;
+      const backupInvalid = backupExists && (!backupStat.isFile() || backupStat.size === 0 || !backupVersion);
+      const isDifferentVersion = backupExists && status.appVersion && backupVersion &&
+        (normalizeVersion(status.appVersion) !== normalizeVersion(backupVersion));
+
+      // 如果备份不存在、0 字节/损坏无法读取版本、已被汉化污染、或备份版本与当前官方原版不一致
+      if (!backupExists || backupLocalized || backupInvalid || isDifferentVersion) {
+        if (backupExists && !backupLocalized && !backupInvalid) {
+          const archivedName = `app.asar.bak.${backupVersion || 'old'}.${Date.now().toString().slice(-6)}`;
+          try {
+            await fsp.copyFile(standardBackup, path.join(resourcesDir, archivedName), fs.constants.COPYFILE_EXCL);
+          } catch (_) {}
+        }
+        const bakStage = path.join(resourcesDir, `.app.asar.bak-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.stage`);
+        try {
+          await fsp.copyFile(asarPath, bakStage, fs.constants.COPYFILE_EXCL);
+          if (await hashFile(asarPath) !== await hashFile(bakStage)) {
+            throw new Error('备份暂存写入校验失败，SHA256 不一致');
+          }
+          await fsp.rename(bakStage, standardBackup);
+        } catch (bakErr) {
+          try { await fsp.unlink(bakStage); } catch (_) {}
+          throw bakErr;
+        }
+        createdBackupPath = standardBackup;
+      }
+    } catch (err) {
+      // 备份若失败，不强行写目标
+      return {
+        success: false,
+        code: 'BACKUP_FAILED',
+        message: `创建安全原版备份失败: ${err.message}`
+      };
+    }
+
+    // 原子安装补丁
+    const token = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
+    const stagePath = path.join(resourcesDir, `.app.asar.restore-${token}.stage`);
+    try {
+      // 1. 以 COPYFILE_EXCL 复制到同目录暂存文件，杜绝预设软链替换
+      await fsp.copyFile(sourcePatchPath, stagePath, fs.constants.COPYFILE_EXCL);
+      // 2. 哈希比对确认复制完整性，并强校验下载缓存声明的期望 SHA-256
+      const patchHash = await hashFile(sourcePatchPath);
+      const stageHash = await hashFile(stagePath);
+      if (patchHash !== stageHash) {
+        throw new Error('汉化包暂存写入校验失败，SHA256 不一致');
+      }
+      if (expectedSha256 && stageHash !== String(expectedSha256).toLowerCase()) {
+        throw new Error('汉化包 SHA256 校验失败，缓存文件可能已损坏或被篡改');
+      }
+      // 等待进程退出和复制期间文件可能变化，提交前再次核对实际版本。
+      if (normalizeVersion(readAsarPackageVersion(stagePath)) !== appNorm ||
+          normalizeVersion(readAsarPackageVersion(asarPath)) !== appNorm) {
+        throw new Error('客户端或暂存汉化包版本已变化，已阻止覆盖，请重新检查后重试');
+      }
+      // 3. 原子重命名覆盖目标
+      await fsp.rename(stagePath, asarPath);
+
+      return {
+        success: true,
+        code: 'RESTORED',
+        appVersion: status.appVersion,
+        patchVersion,
+        patchPath: sourcePatchPath,
+        backupPath: createdBackupPath || standardBackup,
+        message: `汉化补丁 (v${patchVersion}) 已成功安全恢复！`
+      };
+    } catch (err) {
+      // 清理暂存文件
+      try {
+        await fsp.unlink(stagePath);
+      } catch (_) {}
+      return {
+        success: false,
+        code: 'INSTALL_FAILED',
+        message: `覆盖汉化补丁失败: ${err.message}`
+      };
+    }
+  };
+
+  if (patch.source === 'download-cache' && patch.cacheId && releaseManager && typeof releaseManager.withCachedFile === 'function') {
+    try {
+      return await releaseManager.withCachedFile(patch.cacheId, async (verifiedCache) => {
+        return performBackupAndInstall(verifiedCache.path, verifiedCache.sha256 || patch.sha256);
+      });
+    } catch (err) {
+      return {
+        success: false,
+        code: 'INSTALL_FAILED',
+        message: `缓存校验或加锁失败: ${err.message}`
+      };
+    }
   }
+
+  return performBackupAndInstall(patch.path, patch.sha256);
 }
 
 module.exports = {

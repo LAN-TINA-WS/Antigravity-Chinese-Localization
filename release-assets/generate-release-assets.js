@@ -8,6 +8,8 @@ const { execFileSync } = require('child_process');
 const ITEMS_TO_ZIP = [
   'app.asar.ready',
   'src',
+  'scripts',
+  '.gitattributes',
   'package.json',
   'index.html',
   'localize.js',
@@ -31,13 +33,7 @@ const ITEMS_TO_ZIP = [
 ];
 
 const OPTIONAL_ITEMS = new Set([
-  'src',
   'tests',
-  'auto-restore.js',
-  'asar-version.js',
-  'process-check.js',
-  'package-installer.js',
-  'release-manager.js',
   'README.en.md',
   'CHANGELOG.en.md'
 ]);
@@ -69,12 +65,25 @@ def add_file(zf, full_path, arcname):
     lower = arc_norm.lower()
     is_exec_shell = lower.endswith(".sh") or lower.endswith(".command")
     is_win_batch = lower.endswith(".bat") or lower.endswith(".cmd")
+    is_lf_text = (
+        lower.endswith(".js")
+        or lower.endswith(".json")
+        or lower.endswith(".md")
+        or lower.endswith(".html")
+        or lower.endswith(".yml")
+        or lower.endswith(".yaml")
+        or lower == ".gitattributes"
+        or lower.endswith("/.gitattributes")
+    )
 
     if is_exec_shell:
         data = data.replace(b"\\r\\n", b"\\n").replace(b"\\r", b"\\n")
         mode = 0o100755
     elif is_win_batch:
         data = data.replace(b"\\r\\n", b"\\n").replace(b"\\r", b"\\n").replace(b"\\n", b"\\r\\n")
+        mode = 0o100644
+    elif is_lf_text:
+        data = data.replace(b"\\r\\n", b"\\n").replace(b"\\r", b"\\n")
         mode = 0o100644
     else:
         mode = 0o100644

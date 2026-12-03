@@ -133,7 +133,7 @@ const ICU_TEMPLATES = [
     id: 'quota.limit_hit.refreshes_in',
     category: 'quota',
     en: 'You have hit your {limitLabel}, it refreshes in {duration}.',
-    zhCN: '您已达到{limitLabel}，将在{duration}后刷新。',
+    zhCN: '您已达到 {limitLabel}，将在 {duration} 后刷新。',
     example: {
       en: 'You have hit your 5-hour limit, it refreshes in < 1 minute.',
       zhCN: '您已达到 5 小时限额，将在不到 1 分钟后刷新。',
@@ -147,6 +147,26 @@ const ICU_TEMPLATES = [
     example: {
       en: 'Your quota for Gemini 2.5 Pro will reset on Dec 1. Switch to another available model to continue.',
       zhCN: 'Gemini 2.5 Pro 的配额将于 Dec 1 重置。请切换至其他可用模型以继续。',
+    },
+  },
+  {
+    id: 'quota.model_standalone.resets_at',
+    category: 'quota',
+    en: 'Your quota for {model} resets at {resetAt}.',
+    zhCN: '{model} 的配额将于 {resetAt} 重置。',
+    example: {
+      en: 'Your quota for Gemini 3.1 Pro resets at 3:00 PM.',
+      zhCN: 'Gemini 3.1 Pro 的配额将于 3:00 PM 重置。',
+    },
+  },
+  {
+    id: 'quota.model_standalone.reached',
+    category: 'quota',
+    en: 'Your quota for {model} has been reached.',
+    zhCN: '{model} 的配额已用尽。',
+    example: {
+      en: 'Your quota for Gemini 3.1 Pro has been reached.',
+      zhCN: 'Gemini 3.1 Pro 的配额已用尽。',
     },
   },
   {
@@ -183,10 +203,10 @@ const ICU_TEMPLATES = [
     id: 'quota.model.leaving_on',
     category: 'quota',
     en: '{model} is leaving on {date}.',
-    zhCN: '{model} 将于 {date} 下线。',
+    zhCN: '{model} 将于 {date}下线。',
     example: {
       en: 'Gemini 2.0 Flash is leaving on June 1, 2026.',
-      zhCN: 'Gemini 2.0 Flash 将于 2026 年 6 月 1 日 下线。',
+      zhCN: 'Gemini 2.0 Flash 将于 2026 年 6 月 1 日下线。',
     },
   },
 
@@ -198,7 +218,7 @@ const ICU_TEMPLATES = [
     zhCN: '思考了 {duration}',
     example: {
       en: 'Thought for 4s',
-      zhCN: '思考了 4 秒',
+      zhCN: '思考了 4s',
     },
   },
   {
@@ -215,10 +235,10 @@ const ICU_TEMPLATES = [
     id: 'execution.explored_files',
     category: 'execution',
     en: 'Explored {count, plural, one {# file} other {# files}}',
-    zhCN: '已浏览 {count} 个文件',
+    zhCN: '已探索 {count} 个文件',
     example: {
       en: 'Explored 5 files',
-      zhCN: '已浏览 5 个文件',
+      zhCN: '已探索 5 个文件',
     },
   },
   {
@@ -239,6 +259,26 @@ const ICU_TEMPLATES = [
     example: {
       en: 'Send all (3)',
       zhCN: '全部发送 (3)',
+    },
+  },
+  {
+    id: 'execution.working_duration',
+    category: 'execution',
+    en: 'Working · {duration}',
+    zhCN: '正在处理 · {duration}',
+    example: {
+      en: 'Working · 12s',
+      zhCN: '正在处理 · 12s',
+    },
+  },
+  {
+    id: 'execution.browser_steps',
+    category: 'execution',
+    en: '{count, plural, one {# browser step} other {# browser steps}}',
+    zhCN: '{count} 个浏览器步骤',
+    example: {
+      en: '3 browser steps',
+      zhCN: '3 个浏览器步骤',
     },
   },
   {
@@ -498,8 +538,8 @@ const ICU_TEMPLATES = [
   {
     id: 'automation.every_interval',
     category: 'automation',
-    en: 'Every {count} {unit, select, hour {hour} hours {hours} minute {minute} other {minutes}}',
-    zhCN: '每 {count} {unit, select, hour {小时} hours {小时} other {分钟}}',
+    en: 'Every {count} {unit, select, second {second} seconds {seconds} minute {minute} minutes {minutes} hour {hour} hours {hours} day {day} days {days} week {week} other {weeks}}',
+    zhCN: '每 {count} {unit, select, second {秒} seconds {秒} minute {分钟} minutes {分钟} hour {小时} hours {小时} day {天} days {天} week {周} other {周}}',
     example: {
       en: 'Every 30 minutes',
       zhCN: '每 30 分钟',

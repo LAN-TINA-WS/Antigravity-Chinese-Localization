@@ -3,14 +3,29 @@
 *.sh text eol=lf
 *.command text eol=lf
 
-# Force JavaScript and JSON files to always use LF line endings so Windows
-# checkouts (core.autocrlf=true) keep preload bundles and scripts pure LF.
+# Force JavaScript, JSON, Markdown, HTML, SVG, and YAML files to always use LF
+# line endings so Windows checkouts keep preload bundles, docs, and CI clean LF.
 *.js text eol=lf
 *.mjs text eol=lf
 *.cjs text eol=lf
 *.json text eol=lf
+*.md text eol=lf
+*.html text eol=lf
+*.svg text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+.gitattributes text eol=lf
 
 # Force Windows batch scripts to always use CRLF line endings,
 # to prevent cmd.exe command parsing truncation and EOF issues.
 *.bat text eol=crlf
 *.cmd text eol=crlf
+
+# Binary archives and media assets must never undergo line-ending conversion.
+*.asar binary
+*.ready binary
+*.zip binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary

@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Test & Verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Check injection & localize syntax
+        run: node tests/check-injection-syntax.js
+
+      - name: Verify app.asar.ready parity & syntax
+        run: node tests/verify-ready-asar.js
+
+      - name: Run full TDD test suite
+        run: npm test
+
+      - name: Verify pure zh-CN i18n corpus export
+        run: npm run export:i18n

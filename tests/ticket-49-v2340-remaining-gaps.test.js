@@ -43,7 +43,7 @@ check(
 check(
   '技能卡 native_swarm',
   translateString("(Preview & Quota Heavy) Run a swarm: several agents working in parallel on one task, each in its own conversation, collaborating through a shared message board. Use when the work splits into pieces that can be done at the same time, or when a second pair of eyes should check the first pair's work."),
-  '（预览版，消耗额度较多）运行一个 Swarm：多个智能体并行处理同一任务，各自在独立对话中工作，并通过共享留言板协作。适用于任务可拆分为可同时推进的多块，或需要第二组人复核第一组工作的情况。'
+  '（预览版，消耗配额较多）运行一个 Swarm：多个智能体并行处理同一任务，各自在独立对话中工作，并通过共享看板协作。适用于任务可拆分为可同时推进的多块，或需要第二组人复核第一组工作的情况。'
 );
 check(
   '技能卡 run-workflow',
@@ -58,7 +58,7 @@ check(
 check(
   '技能卡 swarm_narrator',
   translateString("ONLY for the native-swarm worker whose brief says it is the narrator. It watches the board and keeps the facts behind the user's Overview (view.json) current. Coordinators and other workers: do not load this."),
-  '仅用于简介中声明自己是 narrator 的 native-swarm 工作者。它监视留言板，维护用户「概览」（view.json）背后的事实数据。协调器与其他工作者请勿加载本技能。'
+  '仅用于简介中声明自己是旁白的 native-swarm 工作者。它监视看板，维护用户「概览」（view.json）背后的事实数据。协调器与其他工作者请勿加载本技能。'
 );
 check(
   '技能卡 swarm_pane',
