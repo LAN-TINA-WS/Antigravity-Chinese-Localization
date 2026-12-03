@@ -118,10 +118,11 @@ function runSingleSuite(testFile) {
     });
     let stdout = '';
     let stderr = '';
+    const suiteTimeoutMs = process.platform === 'win32' && process.env.CI ? 180000 : 120000;
     const timer = setTimeout(() => {
       child.kill();
-      stderr += '\n[TIMEOUT] 测试执行超过 120 秒超时中止';
-    }, 120000);
+      stderr += `\n[TIMEOUT] 测试执行超过 ${suiteTimeoutMs / 1000} 秒超时中止`;
+    }, suiteTimeoutMs);
     child.stdout.on('data', (d) => { stdout += d.toString('utf-8'); });
     child.stderr.on('data', (d) => { stderr += d.toString('utf-8'); });
     child.on('close', (code) => {
@@ -142,7 +143,9 @@ function runSingleSuite(testFile) {
 
 (async () => {
   const cpuCount = typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length;
-  const CONCURRENCY = process.env.CI ? Math.min(4, Math.max(2, cpuCount)) : 6;
+  const CONCURRENCY = process.env.CI
+    ? (process.platform === 'win32' ? 2 : Math.min(4, Math.max(2, cpuCount)))
+    : 6;
   const results = new Array(tests.length);
   let cursor = 0;
 

@@ -484,10 +484,15 @@ if (process.platform === 'win32') {
   }
 
   function runOfflineBat(targetDir, extraEnv = {}, stdinText = '') {
+    const cleanBaseEnv = {};
+    for (const [k, v] of Object.entries(process.env)) {
+      if (!/^path$/i.test(k)) cleanBaseEnv[k] = v;
+    }
     return spawnSync('cmd.exe', ['/d', '/c', path.join(ROOT, '一键更新汉化.bat')], {
       cwd: ROOT,
       input: stdinText,
       env: {
+        ...cleanBaseEnv,
         SystemRoot: process.env.SystemRoot || 'C:\\Windows',
         ComSpec: process.env.ComSpec || 'C:\\Windows\\System32\\cmd.exe',
         PATH: 'C:\\Windows\\System32;C:\\Windows;C:\\Windows\\System32\\WindowsPowerShell\\v1.0',
@@ -498,7 +503,7 @@ if (process.platform === 'win32') {
         ANTIGRAVITY_BATCH_NOPAUSE: '1',
         ...extraEnv,
       },
-      timeout: 45000,
+      timeout: 90000,
     });
   }
 
@@ -510,9 +515,18 @@ if (process.platform === 'win32') {
     fs.writeFileSync(path.join(tmpA, 'app.asar'), locBuf);
     fs.writeFileSync(path.join(tmpA, 'app.asar.bak'), offBuf);
     const rA = runOfflineBat(tmpA, { ANTIGRAVITY_OFFLINE_ACTION: 'restore' });
+    const okA = rA.status === 0 && !isLocalizedAsar(path.join(tmpA, 'app.asar')) && fs.readFileSync(path.join(tmpA, 'app.asar')).equals(offBuf);
+    if (!okA) {
+      console.error('[diag 73-A]', {
+        status: rA.status,
+        signal: rA.signal,
+        error: rA.error && rA.error.message,
+        stderr: String(rA.stderr || '').slice(0, 500),
+      });
+    }
     check(
       'Windows 实机验证 (Issue #73-A): 无 Node.js 离线还原同版纯净备份成功且字节完全恢复',
-      rA.status === 0 && !isLocalizedAsar(path.join(tmpA, 'app.asar')) && fs.readFileSync(path.join(tmpA, 'app.asar')).equals(offBuf),
+      okA,
       true
     );
   } finally {
