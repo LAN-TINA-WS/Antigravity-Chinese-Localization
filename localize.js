@@ -2612,7 +2612,7 @@ function probeExistingLocalizerService(port) {
 }
 
 // 命令行参数白名单校验（issue #40）
-const KNOWN_CLI_FLAGS = ['--apply-only', '--auto-restore', '--check-status', '--now'];
+const KNOWN_CLI_FLAGS = ['--apply-only', '--auto-restore', '--check-status', '--now', '--launch-signed'];
 const unknownCliFlags = process.argv
   .slice(2)
   .filter((arg) => arg.startsWith('--') && arg.length > 2 && !KNOWN_CLI_FLAGS.includes(arg));
@@ -2624,7 +2624,22 @@ if (unknownCliFlags.length > 0) {
 }
 
 if (require.main === module) {
-  if (process.argv.includes('--apply-only')) {
+  if (process.argv.includes('--launch-signed')) {
+    const [flag, appPath, extra] = process.argv.slice(2);
+    if (process.platform !== 'darwin') {
+      console.error('--launch-signed 仅支持 macOS。');
+      process.exitCode = 1;
+    } else if (flag !== '--launch-signed' || extra !== undefined || appPath?.startsWith('--') || appPath === '') {
+      console.error('用法: node localize.js --launch-signed [Antigravity.app 路径]');
+      process.exitCode = 1;
+    } else {
+      const { launchMacLocalization, resolveMacApp } = require('./src/macos-launch');
+      launchMacLocalization(resolveMacApp(appPath), { isRunning: isAppRunningStrict }).catch(error => {
+        console.error(error.message);
+        process.exitCode = 1;
+      });
+    }
+  } else if (process.argv.includes('--apply-only')) {
     try {
       applyTranslations();
       console.log('[成功] 静态文件汉化注入全部成功！');

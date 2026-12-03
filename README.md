@@ -146,12 +146,25 @@ npm run export:i18n
 
 启动器优先使用当前 PATH 中可用的 Node，并补充常见 Homebrew 路径；必要时通过用户的登录交互 shell 加载 nvm、fnm、asdf 等初始化配置，再尝试 NVM 默认版本。请确保这些工具已在自己的 shell 中正确配置。自动打开应用失败只显示提示，不会改变汉化成功的退出码。
 
-> **macOS 本地运行排错（可选，了解风险后使用）**：  
-> 若您已了解上述签名失效影响（本地 Ad-hoc 重签无法恢复 Google 官方签名，且可能重置 macOS TCC 权限授权）并仍希望在 Apple Silicon (`arm64`) 上启动已汉化版本，当系统提示“应用已损坏，无法打开”时，可在终端执行：  
+> **macOS 本地运行排错（可选，了解风险后使用）**：
+> 若您已了解上述签名失效影响（本地 Ad-hoc 重签无法恢复 Google 官方签名，且可能重置 macOS TCC 权限授权）并仍希望在 Apple Silicon (`arm64`) 上启动已汉化版本，当系统提示“应用已损坏，无法打开”时，可在终端执行：
 > ```bash
 > xattr -cr "/Applications/Antigravity.app" && codesign --force --deep --sign - "/Applications/Antigravity.app"
 > ```
 > 如需恢复官方原版签名，直接重新下载并覆盖安装 Google 官方完整安装包即可。
+
+#### 可选：保留官方签名的中文启动
+
+装好能正常打开的 Google 原版后，先保存工作并退出客户端。解压完整的 `default.zip`，在解压目录运行以下命令（需要 Node.js 18.18.0 或更新版本）：
+
+```bash
+node localize.js --launch-signed
+node localize.js --launch-signed "/自定义路径/Antigravity.app"
+```
+
+默认先查找 `~/Applications/Antigravity.app`，再使用 `/Applications/Antigravity.app`。启动器检查 Google 稳定渠道签名以及 macOS 安全评估，通过应用进程独享的本地管道在隔离环境中翻译 Hub 窗口和插件侧栏。使用时请保持启动窗口打开。系统菜单、托盘和其他主进程弹窗的汉化需要完整安装方式。
+
+官方更新后，可再次用此命令载入项目词典。若旧补丁已导致签名检查失败，可先用原有控制中心还原备份。若恢复后系统仍拒绝启动，请重装 Google 官方完整应用。
 
 ---
 
@@ -173,7 +186,7 @@ node localize.js --check-status
 node localize.js --apply-only
 ```
 
-> **参数白名单**：`localize.js` 只接受上述四个参数。传入其它参数（包括旧版文档里曾出现、但从未实现的 `--restore`、`--extract-only`、`--pack-only`）会立即报错并以退出码 `1` 结束，不会再静默启动 Web 面板。
+> **参数白名单**：`localize.js` 接受上述参数及 macOS 的 `--launch-signed`。传入其它参数（包括旧版文档里曾出现、但从未实现的 `--restore`、`--extract-only`、`--pack-only`）会立即报错并以退出码 `1` 结束，不会再静默启动 Web 面板。
 
 ---
 

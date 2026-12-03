@@ -143,12 +143,25 @@ After an official update, double-click **`一键更新汉化.command`** from the
 
 The launcher prefers a usable Node from the current PATH and adds common Homebrew locations. If needed, it loads the user’s login/interactive shell configuration for tools such as nvm, fnm, and asdf, then tries NVM’s default version. These tools must be configured in the user’s shell. Failure to open the app only displays a notice and does not change a successful localization exit code.
 
-> **macOS Local Launch Troubleshooting (Optional, Use After Reviewing Risks)**:  
-> If you understand the signature impact above (local ad-hoc re-signing cannot restore Google's original signature and may reset macOS TCC permissions) and still want to launch the localized build on Apple Silicon (`arm64`) when macOS reports "App is damaged", run:  
+> **macOS Local Launch Troubleshooting (Optional, Use After Reviewing Risks)**:
+> If you understand the signature impact above (local ad-hoc re-signing cannot restore Google's original signature and may reset macOS TCC permissions) and still want to launch the localized build on Apple Silicon (`arm64`) when macOS reports "App is damaged", run:
 > ```bash
 > xattr -cr "/Applications/Antigravity.app" && codesign --force --deep --sign - "/Applications/Antigravity.app"
 > ```
 > To restore Google's official signature at any time, reinstall the complete official Google installer.
+
+#### Optional: Launch Chinese UI with Google's Signature Intact
+
+Install Google's original app and confirm it opens. Save your work and quit Antigravity, then run one of these commands from the extracted `default.zip` (Node.js 18.18.0 or later):
+
+```bash
+node localize.js --launch-signed
+node localize.js --launch-signed "/custom/path/Antigravity.app"
+```
+
+The launcher checks `~/Applications/Antigravity.app` first, then `/Applications/Antigravity.app`. It checks Google's stable-channel signature and macOS security assessment, then uses a private process pipe to translate Hub windows and plugin sidebars in an isolated JavaScript world. Keep the launcher open while using this mode. Native menus, the tray, and other main-process dialogs are translated by the full patch workflow.
+
+After a Google update, use this command again to load the project dictionary. If an older patch causes a signature failure, restore the original backup through the existing dashboard. If macOS still refuses to launch the restored app, reinstall Google's official full app.
 
 ---
 
@@ -170,7 +183,7 @@ node localize.js --check-status
 node localize.js --apply-only
 ```
 
-> **Argument whitelist**: `localize.js` accepts only the four flags above. Any other argument — including `--restore`, `--extract-only` and `--pack-only`, which older docs listed but were never implemented — now fails immediately with exit code `1` instead of silently starting the web dashboard.
+> **Argument whitelist**: `localize.js` accepts the flags above and macOS-only `--launch-signed`. Any other argument — including `--restore`, `--extract-only` and `--pack-only`, which older docs listed but were never implemented — now fails immediately with exit code `1` instead of silently starting the web dashboard.
 
 ---
 
