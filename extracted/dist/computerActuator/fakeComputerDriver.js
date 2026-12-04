@@ -56,12 +56,45 @@ class FakeComputerDriver {
         this.hooks = {};
         /** If set, this op blocks until abort(), then fails with USER_TAKEOVER. */
         this.gateOp = '';
+        /**
+         * P0-1B: ops the fake's Layer 1 gate stops (by op name) when a call asks
+         * for the gate; `force` gates any gated call with `forceGated`. An
+         * expect_fingerprint call runs only if it matches `liveFingerprint[op]`
+         * (default: the gated op's own fingerprint).
+         */
+        this.gated = {};
+        /** P0-1B: the surface honors the gate (describe's sensitiveGate). */
+        this.sensitiveGate = true;
+        /** Background keys (describe's backgroundKeys, AX_KEY). */
+        this.backgroundKeys = false;
+        /** The ladder: describe's unsupportedReasons and foregroundStep. */
+        this.unsupportedReasons = false;
+        this.foregroundStep = false;
+        /** describe's windowCoordinates (window_id on pointer actions). */
+        this.windowCoordinates = false;
+        /** describe's backgroundWindowPointer (background window-scoped pointer ops). */
+        this.backgroundWindowPointer = false;
+        /** Foreground batch restores (describe's fgRestore, fgRestore()). */
+        this.fgRestoreOn = false;
+        /** What fgRestore answers (the default: restored). */
+        this.fgRestoreResult = {
+            app: 'com.apple.TextEdit',
+            restoredFront: true,
+            restoredBundleId: 'com.apple.Terminal',
+            skipped: '',
+        };
+        this.liveFingerprint = {};
+        /** The gate mode of every gated call, in order (op, mode). */
+        this.gateCalls = [];
         this.armed = false;
         this.fenced = false;
         /** The actor every call carried, in call order (absent: none). */
         this.actors = [];
         this.inputListeners = new Set();
         this.executorListeners = new Set();
+        this.capabilityListeners = new Set();
+        /** Optional live global mouse outcomes per op (e.g. click, drag, scroll). */
+        this.mouseOutcomes = {};
     }
     async describe() {
         this.record('describe', {});
@@ -76,6 +109,13 @@ class FakeComputerDriver {
             osVersion: 'macOS 15.8.1',
             executorVersion: '0.1.0',
             appConfinementVersion: this.confinement,
+            sensitiveGate: this.sensitiveGate,
+            ...(this.backgroundKeys ? { backgroundKeys: true } : {}),
+            ...(this.unsupportedReasons ? { unsupportedReasons: true } : {}),
+            ...(this.foregroundStep ? { foregroundStep: true } : {}),
+            ...(this.windowCoordinates ? { windowCoordinates: true } : {}),
+            ...(this.backgroundWindowPointer ? { backgroundWindowPointer: true } : {}),
+            ...(this.fgRestoreOn ? { fgRestore: true } : {}),
         };
     }
     async capture(o) {
@@ -106,20 +146,51 @@ class FakeComputerDriver {
                         : 'click';
         }
         this.noteActor(op, o);
-        await this.run(op, { ...action, policy: o.policy });
+        this.checkGate(op, o);
+        await this.run(op, {
+            ...action,
+            policy: o.policy,
+            ...(o.fgSession ? { fgSession: o.fgSession } : {}),
+            ...(o.backgroundOnly ? { backgroundOnly: true } : {}),
+            ...(o.batchVerify ? { batchVerify: o.batchVerify } : {}),
+        });
+        return this.mouseOutcomes[op];
     }
     async key(keys, o) {
         this.noteActor('key', o);
-        await this.run('key', { keys, policy: o.policy });
+        this.checkGate('key', o);
+        await this.run('key', {
+            keys,
+            policy: o.policy,
+            ...(o.fgSession ? { fgSession: o.fgSession } : {}),
+        });
     }
     async text(text, o) {
         this.noteActor('type', o);
-        await this.run('type', { text, policy: o.policy });
+        this.checkGate('type', o);
+        await this.run('type', {
+            text,
+            policy: o.policy,
+            ...(o.fgSession ? { fgSession: o.fgSession } : {}),
+        });
     }
     async focusApp(app, o) {
         this.noteActor('focus_app', o ?? {});
-        await this.run('focus_app', { app });
-        return { appId: exports.FAKE_FOCUSED.appId };
+        await this.run('focus_app', {
+            app,
+            ...(o?.fgSession ? { fgSession: o.fgSession } : {}),
+            ...(o?.noLaunch ? { noLaunch: true } : {}),
+            ...(o?.windowId ? { windowId: o.windowId } : {}),
+        });
+        return { appId: app.includes('.') ? app : exports.FAKE_FOCUSED.appId };
+    }
+    async fgRestore(session, o) {
+        if (!this.fgRestoreOn) {
+            return undefined;
+        }
+        this.noteActor('fg_restore', o ?? {});
+        this.record('fg_restore', { session });
+        return { ...this.fgRestoreResult };
     }
     async focused() {
         this.record('focused', {});
@@ -154,6 +225,17 @@ class FakeComputerDriver {
             this.executorListeners.delete(listener);
         };
     }
+    onCapabilityChange(listener) {
+        this.capabilityListeners.add(listener);
+        return () => {
+            this.capabilityListeners.delete(listener);
+        };
+    }
+    emitCapabilityChange() {
+        for (const l of [...this.capabilityListeners]) {
+            l();
+        }
+    }
     /** Simulates real user input (the surface fences itself first). */
     fireUserInput(reason = 'hid_input') {
         this.fenced = true;
@@ -178,6 +260,34 @@ class FakeComputerDriver {
             throw new Error(`no ${op} call`);
         }
         return c.args;
+    }
+    /** P0-1B: the fake's gate (see `gated`); throws when it stops the op. */
+    checkGate(op, o) {
+        const g = o.gate;
+        if (!g) {
+            return;
+        }
+        if (!this.sensitiveGate) {
+            // Like the Mac driver with an older helper: refused, never run.
+            throw new driver_1.ComputerDriverError('ACTION_FAILED', 'ACTION_FAILED: the desktop helper is too old to check sensitive actions', { reason: 'GATE_UNSUPPORTED' });
+        }
+        this.gateCalls.push({ op, gate: g });
+        if ('expectFingerprint' in g) {
+            const live = this.liveFingerprint[op] ??
+                this.gated[op]?.fingerprint ??
+                this.forceGated?.fingerprint;
+            if (live !== g.expectFingerprint) {
+                throw new driver_1.ComputerDriverError('SCREEN_CHANGED', 'SCREEN_CHANGED: what the user approved changed on screen');
+            }
+            return;
+        }
+        const hit = this.gated[op] ?? (g.force ? this.forceGated : undefined);
+        if (hit) {
+            throw new driver_1.ComputerGatedError({
+                ...hit,
+                crop: hit.crop ? { ...hit.crop, png: hit.crop.png.slice() } : undefined,
+            });
+        }
     }
     noteActor(op, o) {
         this.actors.push(o?.actor ? { op, actor: { ...o.actor } } : { op });
@@ -231,6 +341,10 @@ class FakeBackgroundComputerDriver extends FakeComputerDriver {
         this.multi = true;
         /** notePreviewTarget calls, in order (not in `calls`: no surface op). */
         this.previewTargets = [];
+        /** P0-3B: alias_refs each snapshot was asked for, and the answers. */
+        this.aliasRefsSeen = [];
+        this.aliasMap = {};
+        this.snapshotTruncated = false;
         /** The text the next snapshots return. */
         this.snapshotText = 's1:e1 AXWindow "Untitled"\n  s1:e2 AXTextArea value=""';
         /** The app element actions report as the element's owner. */
@@ -275,19 +389,26 @@ class FakeBackgroundComputerDriver extends FakeComputerDriver {
         if (o.windowId !== undefined) {
             args.windowId = o.windowId;
         }
+        if (o.aliasRefs) {
+            this.aliasRefsSeen.push([...o.aliasRefs]);
+        }
         this.noteActor('ax_snapshot', o);
         await this.run('ax_snapshot', args);
         return {
             text: this.snapshotText,
             epoch: 1,
             nodeCount: this.snapshotText.split('\n').length,
-            truncated: false,
+            truncated: this.snapshotTruncated,
             targetWindow: { ...this.window },
             appId: this.resolve(o.appId),
+            ...(o.aliasRefs?.length
+                ? { aliases: o.aliasRefs.map((r) => this.aliasMap[r] ?? '') }
+                : {}),
         };
     }
     async axPress(ref, o) {
         this.noteActor('ax_press', o);
+        this.checkGate('ax_press', o);
         await this.run('ax_press', { ref, policy: o.policy });
         return this.target();
     }
@@ -297,11 +418,29 @@ class FakeBackgroundComputerDriver extends FakeComputerDriver {
     }
     async clickRef(ref, o) {
         this.noteActor('click_ref', o);
-        await this.run('click_ref', { ref, policy: o.policy });
-        return this.target();
+        this.checkGate('click_ref', o);
+        await this.run('click_ref', {
+            ref,
+            policy: o.policy,
+            ...(o.restoreFront ? { restoreFront: true } : {}),
+            ...(o.fgSession ? { fgSession: o.fgSession } : {}),
+        });
+        const t = this.target();
+        return o.restoreFront
+            ? {
+                ...t,
+                foregroundStep: {
+                    app: t.appId,
+                    restoredFront: true,
+                    restoredBundleId: 'com.apple.Terminal',
+                    skipped: '',
+                },
+            }
+            : t;
     }
     async axSetValue(ref, text, o) {
         this.noteActor('ax_set_value', o);
+        this.checkGate('ax_set_value', o);
         await this.run('ax_set_value', {
             ref,
             text,
@@ -312,7 +451,14 @@ class FakeBackgroundComputerDriver extends FakeComputerDriver {
     }
     async axSelect(ref, o) {
         this.noteActor('ax_select', o);
+        this.checkGate('ax_select', o);
         await this.run('ax_select', { ref, policy: o.policy });
+        return this.target();
+    }
+    async axKey(ref, keys, o) {
+        this.noteActor('ax_key', o);
+        this.checkGate('ax_key', o);
+        await this.run('ax_key', { ref, keys, policy: o.policy });
         return this.target();
     }
     async axScroll(ref, delta, o) {

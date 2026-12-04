@@ -28,8 +28,8 @@ const {
   findAvailablePatch,
 } = require('./auto-restore');
 
-const CURRENT_VERSION = '2.37.0';
-const RELEASE_VERSION = '2.37.0'; // 补丁发版追踪号；CURRENT_VERSION 保持与目标客户端及 app.asar.ready 一致
+const CURRENT_VERSION = '2.38.0';
+const RELEASE_VERSION = '2.38.0'; // 补丁发版追踪号；CURRENT_VERSION 保持与目标客户端及 app.asar.ready 一致
 
 function compareVersions(v1, v2) {
   const parse = (v) => {
@@ -518,6 +518,9 @@ const menuTranslationMap = {
   'Cut': '剪切',
   'Copy': '复制',
   'Paste': '粘贴',
+  'Paste and Match Style': '粘贴并匹配样式',
+  'Paste And Match Style': '粘贴并匹配样式',
+  'Delete': '删除',
   'Select All': '全选',
   'Minimize': '最小化',
   'Close': '关闭',
@@ -732,6 +735,11 @@ function translateMenu(menuItem) {
   );
   replaceInFile(
     menuPath,
+    "const editSubmenu = appMenu.items?.find((item) => item.label === 'Edit')?.submenu;",
+    "const editSubmenu = appMenu.items?.find((item) => item.label === 'Edit' || item.label === '编辑')?.submenu;"
+  );
+  replaceInFile(
+    menuPath,
     "const viewMenuItem = appMenu.items?.find((item) => item.label === 'View');",
     "const viewMenuItem = appMenu.items?.find((item) => item.label === 'View' || item.label === '视图');"
   );
@@ -823,6 +831,8 @@ const contextMenuTranslationMap = {
   'Cut': '剪切',
   'Copy': '复制',
   'Paste': '粘贴',
+  'Paste and Match Style': '粘贴并匹配样式',
+  'Paste And Match Style': '粘贴并匹配样式',
   'Select All': '全选',
   'Undo': '撤销',
   'Redo': '重做',
@@ -1113,6 +1123,11 @@ function translateContextLabel(lbl) {
     );
     replaceInFile(
       wslPath,
+      'throw new Error(`Invalid WSL server version: ${JSON.stringify(version)}`);',
+      'throw new Error(`无效的 WSL 服务端版本：${JSON.stringify(version)}`);'
+    );
+    replaceInFile(
+      wslPath,
       "onStatus?.(`Installing into ${distro}\\u2026`);",
       "onStatus?.(`正在安装到 ${distro}\\u2026`);"
     );
@@ -1132,6 +1147,9 @@ function translateContextLabel(lbl) {
     replaceInFile(mainPath, "detail: 'There may be agents or background tasks running.',", "detail: '可能还有智能体或后台任务正在运行。',");
     replaceInFile(mainPath, "buttons: ['Cancel', 'Quit'],", "buttons: ['取消', '退出'],");
     replaceInFile(mainPath, "label: 'New Window',", "label: '新建窗口',");
+    replaceInFile(mainPath, "label: 'No agents running',", "label: '没有智能体在运行',");
+    replaceInFile(mainPath, "label: `Open ${electron_1.app.getName()}`,", "label: `打开 ${electron_1.app.getName()}`,");
+    replaceInFile(mainPath, "label: 'Quit',", "label: '退出',");
   }
 
   // 9.1. Localize dist/webauthn.js (Passkey 账户选择对话框)
@@ -2035,6 +2053,71 @@ function describeSshConfigProblem(file, { what, why, fix }) {
       `function overlayDisplayName(label) {
     return \`智能体：\${label === 'unnamed' ? '未命名' : label}\`;
 }`
+    );
+  }
+
+  // 25b. Localize v2.38.0 dist/computer/computerTray.js & desktopTrayController.js (Computer Use 托盘与系统通知)
+  const computerTrayPath = path.join(targetExtractDir, 'dist', 'computer', 'computerTray.js');
+  if (fs.existsSync(computerTrayPath)) {
+    replaceInFile(
+      computerTrayPath,
+      `                title: row.status === 'needs_confirmation'
+                    ? 'An agent needs your confirmation'
+                    : 'An agent needs your permission',`,
+      `                title: row.status === 'needs_confirmation'
+                    ? '有智能体需要您确认'
+                    : '有智能体需要您授权',`
+    );
+  }
+
+  const desktopTrayCtrlPath = path.join(targetExtractDir, 'dist', 'computer', 'desktopTrayController.js');
+  if (fs.existsSync(desktopTrayCtrlPath)) {
+    replaceInFile(
+      desktopTrayCtrlPath,
+      `const STATUS_TEXT = {
+    needs_confirmation: 'Needs confirmation',
+    needs_permission: 'Needs permission',
+    in_control: "You're in control",
+    working: 'Working',
+};`,
+      `const STATUS_TEXT = {
+    needs_confirmation: '需要确认',
+    needs_permission: '需要授权',
+    in_control: '由您接管',
+    working: '正在处理',
+};`
+    );
+    replaceInFile(
+      desktopTrayCtrlPath,
+      "label: sanitizeTrayLabel(a.actor.label) || 'Agent',",
+      "label: sanitizeTrayLabel(a.actor.label) || '智能体',"
+    );
+    replaceInFile(
+      desktopTrayCtrlPath,
+      `                rootConversationId: '',
+                label: 'Agent',`,
+      `                rootConversationId: '',
+                label: '智能体',`
+    );
+    replaceInFile(
+      desktopTrayCtrlPath,
+      `    items.push({ label: 'Review in Hub', click: () => a.review(r) });
+    items.push({
+        // Escape '&' as '&&' for Electron Menu.buildFromTemplate accelerator mnemonic.
+        label: r.status === 'needs_confirmation' ? 'Deny && Stop' : 'Stop',
+        click: () => a.stop(r.actorId),
+    });`,
+      `    items.push({ label: '在中心查看', click: () => a.review(r) });
+    items.push({
+        // Escape '&' as '&&' for Electron Menu.buildFromTemplate accelerator mnemonic.
+        label: r.status === 'needs_confirmation' ? '拒绝并停止' : '停止',
+        click: () => a.stop(r.actorId),
+    });`
+    );
+    replaceInFile(
+      desktopTrayCtrlPath,
+      `        { id: exports.TRAY_STOP_ALL_ID, label: 'Stop all agents', click: () => a.stopAll() },`,
+      `        { id: exports.TRAY_STOP_ALL_ID, label: '停止全部智能体', click: () => a.stopAll() },`
     );
   }
 

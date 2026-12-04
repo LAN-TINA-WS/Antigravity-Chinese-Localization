@@ -45,6 +45,7 @@ exports.mintBootstrapTokenWithRetry = mintBootstrapTokenWithRetry;
 exports.withBootstrapTokenFragment = withBootstrapTokenFragment;
 exports.redactUrlTokens = redactUrlTokens;
 exports.redactSensitiveArgsForLog = redactSensitiveArgsForLog;
+exports.appendWslEnvForwarding = appendWslEnvForwarding;
 exports.appendWslAuthEnvForwarding = appendWslAuthEnvForwarding;
 exports.buildLsRestartWindowUrl = buildLsRestartWindowUrl;
 const http = __importStar(require("node:http"));
@@ -365,22 +366,40 @@ function redactSensitiveArgsForLog(args) {
     return redacted;
 }
 /**
+ * Appends colon-separated `WSLENV` entries (e.g. `FOO/u:BAR/u`) to `env.WSLENV`
+ * (respecting case-insensitive Windows env keys) without clobbering or
+ * duplicating existing `WSLENV` entries.
+ */
+function appendWslEnvForwarding(env, entries) {
+    const toAdd = entries.split(':').filter(Boolean);
+    if (toAdd.length === 0) {
+        return;
+    }
+    const wslEnvKey = Object.keys(env).find((k) => k.toUpperCase() === 'WSLENV') || 'WSLENV';
+    const existing = env[wslEnvKey]?.trim().replace(/:+$/, '');
+    if (!existing) {
+        env[wslEnvKey] = [...new Set(toAdd)].join(':');
+        return;
+    }
+    const existingEntries = new Set(existing.split(':').filter(Boolean));
+    const missing = [];
+    for (const entry of toAdd) {
+        if (!existingEntries.has(entry)) {
+            existingEntries.add(entry);
+            missing.push(entry);
+        }
+    }
+    if (missing.length > 0) {
+        env[wslEnvKey] = `${existing}:${missing.join(':')}`;
+    }
+}
+/**
  * Appends `ANTIGRAVITY_SERVER_CSRF_TOKEN/u:AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP/u`
  * to `env.WSLENV` (respecting case-insensitive Windows env keys) without
  * clobbering existing `WSLENV` entries.
  */
 function appendWslAuthEnvForwarding(env) {
-    const wslEnvKey = Object.keys(env).find((k) => k.toUpperCase() === 'WSLENV') || 'WSLENV';
-    const existing = env[wslEnvKey]?.trim().replace(/:+$/, '');
-    if (!existing) {
-        env[wslEnvKey] = exports.WSL_AUTH_ENV_FORWARD;
-        return;
-    }
-    const existingEntries = new Set(existing.split(':').filter(Boolean));
-    const missing = exports.WSL_AUTH_ENV_FORWARD.split(':').filter((entry) => !existingEntries.has(entry));
-    if (missing.length > 0) {
-        env[wslEnvKey] = `${existing}:${missing.join(':')}`;
-    }
+    appendWslEnvForwarding(env, exports.WSL_AUTH_ENV_FORWARD);
 }
 /**
  * Constructs the re-navigation URL on `newServerBaseUrl` for an existing Hub

@@ -4,6 +4,26 @@
 
 ---
 
+<a id="v2380-2026-12-04"></a>
+## v2.38.0 (2026-12-04) — 全面适配官方 2.38.0 版本：Chrome Cookie 导入、Windows 原生 Computer Use 托盘与权限确认、Gemini API 密钥、备用配额重置与工作区信任
+
+### 1. 官方 v2.38.0 主进程差异全量核验与同步（精选吸收 PR #122 `@jigongke` 与 PR #123 `@Sierror0908`）
+- **逐文件审计官方 `app.asar` 架构演进**：比对官方 `v2.38.0` 原版 `app.asar` 全部 201 个 `dist/` 模块（新增 23 个文件：Chrome Cookie 导入链路 10 个模块 `chromeCookie*.js` / `chromePaths.js` / `chromeProfileGate.js` / `siteSuffixes.js` / `webviewCookieSites.js`，Windows 原生 Computer Use 驱动与应用分级授权/托盘控制 13 个模块 `computer/windowsComputerDriver.js` / `computerTray.js` / `desktopTrayController.js` / `appConsent.js` / `appPolicyHooks.js` / `appPolicyStore.js` / `appTiers.js` / `actuatorGrants.js` / `computerActuator/appAdmission.js` / `axDiff.js` / `parkedOps.js` / `desktopHost/agentCursor.js` / `appLock.js`；修改 42 个文件；`node_modules/` 零差异），全量同步至 `extracted/` 并核验 `localize.js` 全量 248 处主进程补丁/注入（含 `utils.js` 的 `plugin://` 子框架隔离钩子）0 跳过。
+- **Computer Use 原生托盘、默认托盘、编辑菜单与 WSL 提示汉化**：新增对 `dist/computer/computerTray.js`、`dist/computer/desktopTrayController.js`、`dist/main.js`、`dist/menu.js`、`dist/ipcHandlers.js` 与 `dist/wsl.js` 的幂等本地化补丁，将系统通知（`有智能体需要您确认` / `有智能体需要您授权`）、桌面控制托盘菜单（`停止全部智能体`、`在中心查看`、`拒绝并停止`、`停止`、`需要确认` / `需要授权` / `由您接管` / `正在处理` 及默认名 `智能体`）、`main.js` 默认托盘项（`没有智能体在运行` / `打开 <AppName>` / `退出`，吸收 PR #122）、`v2.38.0` `configureEditMenu` 剥离 `role` 后的 `Delete` / `Paste and Match Style` / `Paste And Match Style` 菜单项，以及 `Invalid WSL server version:` 错误提示全部汉化。
+- **版本门禁与官方瘦身规格重编**：将 `localize.js`（`CURRENT_VERSION` / `RELEASE_VERSION`）、`package.json`、`extracted/package.json`、`index.html` 与瘦身版 `app.asar.ready` 统一升级至 **`2.38.0`**；经纯 LF 归一化与 `--unpack-dir "**/chrome-devtools-mcp/**"` 打包，`app.asar.ready` 体积为 **`8,918,310` 字节（`8.51 MiB`）**，主进程全部 201 个 JS 模块 0 语法错误、补丁 0 跳过。
+
+### 2. Web UI v2.38.0 全量增量补齐（+338 条零重复静态词典、+81 组 `$`-安全线性动态规则、+19 组 React 多 TextNode 原位合句与 +7 组 `aria-label` 专属动作规则）
+- **Chrome Cookie 导入与统一站点访问权限**：完整覆盖 `Import from Chrome`、`Sites in Chrome`、`Select Chrome profile`、`Signed in in Chrome`、`Browser File Downloads`、`Allowed Domains`、`Chrome blocked cookie access while running`（含内联 `<code>chrome://inspect/#remote-debugging</code>` 锚点合句）、`Site Access` / `Approved Sites`、`Back to Browser / Cookies by Site / General`、共享权限列表页脚与嵌套 `<span><a>Google Chrome</a></span>` 提示，以及支持真实域名（如 `github.com`）与带点 Profile 名的全套导入/删除汇总、失败、重试动态规则和 3-TextNode 原位合句。
+- **Gemini API 密钥（BYOK）与 Banked Resets（备用配额重置）**：补齐 `API Keys`、`Gemini API Key`、`Manage API Key`、`API key saved.` / `API key reset.`、`Saved Gemini API key ending in <tail>`、`Using your Gemini API key` 与嵌套 `<span><a>your Google AI Studio key</a></span>` 副标题；补齐 `Banked Resets`（备用配额重置）、`Gemini 5h + 7d`、`Gemini <windows> limits` 线性泛化、`1 banked reset available` / `<N> available`、`Use 1 banked reset?`、确认弹窗多节点合句与横幅（含 3/4-TextNode 与 `<strong>` 插值）、`Use banked reset (<N> left)`、`Redeemed <label>! <limits> back to 100%.`、`· Expires <date> (<N>d left)`（含前缀组合版并修复历史 `· Expires` 规则潜在的 ReDoS 线性回溯隐患）、Google One 家庭方案管理员提示及配额结转警告。
+- **Computer Use 应用权限、身份校验与敏感操作确认**：完整覆盖 `Computer app access`、`Computer use: app permissions`、`Device Control and Data Access`、`Always allow <app> (still asks before deleting or sending)`、`Never allow <app>`、`Revoke all Always`、`Allow stays disabled until <host> verifies this app...`、`Couldn't verify this app with <host>...`（兼容带点应用名与主机名）、`Sensitive action confirmation`（含敏感操作回执键值行 2-TextNode 合句 `Action:/App:/Window:/Element:/Text to type:/Text to send:/To:/Site:`、5-TextNode `Open <app> to approve or take over.`、3/4-TextNode `Finish in <app>` 与 `Click again in <app>.`）、`Take control` / `Take over myself` / `You're in control`（统一敬称“由您接管中”）、`Deny & Stop`、`Stopped <N> agents · Always-allowed apps unchanged`、完整 `Waiting for approval to ...` 动作动词集、标签页暂停接管与两分钟自动交回提示。
+- **工作区信任（Restricted Mode）、远程技能上传、上下文窗口、语音通话反馈、隐私隐藏与节日彩蛋**：补齐 `This project is in Restricted Mode`、`Trust folders in <project>?`、`Trusted (inherited)` / `Trusted through <dirs>`、`Personal Agents` / `Team Agents`（同步将 `section-team-agents` 纳入侧边栏项目拖拽热修复排除集合，吸收 PR #123）、`Delete All <agents> Data?`（含 7-TextNode 弹窗正文与反误伤守卫）、`Upload all local (<N>)` / `<N> skills uploaded to Remote` / 重名替换（保护 `<strong>` 技能名不被误翻）与目录/文件校验报错、`Context window <N>% full`（含 2-TextNode 百分比与 5-TextNode Token 计数）、MCP App 视图加载报错合句、设置搜索空态 `No settings match`、语音通话好/差评标签（修正 `Clear answers -> 回答清晰`）与听写报错、`/feedback` 提示、`Hide name and email` 隐私选项与 `Seasonal touches`（节日氛围特效 / 隐藏飘雪）；所有动态规则配合 `padCjk` 中英文/全角标点边界排版、词典回退防回归与反误伤负向守卫。
+- **前置排雷、发布脚本修复与社区协同整合**：包含先前合入的 PR #115（macOS 官方签名直连 CDP 模式 `--launch-signed`）、Issue #116 术语与省略号全库收口（`Worktree -> 工作树`、`Turn -> 轮次`、`Monokai（暗黑高彩）`、全库省略号 100% 一致）、全仓 P0/P1/P2 深度排雷与 18 条 `O(N^2)` 前缀回溯正则线性化优化、三平台 GitHub Actions CI 全绿守护，并修复 `release-assets/generate-release-assets.js` 提取发布说明尾部残留 `<a id=...>` 锚点及 `default.zip` 中 `LICENSE` 换行符归一化。
+
+### 3. 全链路验证
+- 词典扩充至 **`5,806` 键 `0` 重复、`0` 大小写值冲突**，纯数据语料库升级至 **`5,806` 静态词条 + `58` 条 ICU 模板**；新增专项回归套件 `tests/ticket-70-v2380-features.test.js`（287 项断言，涵盖 semver 校验、真实域名、内联 `<code>` / 多 TextNode / 嵌套链接模拟 DOM、`aria-label`、反误伤与 ReDoS 计时门禁），全工程 **79/79 组 TDD 自动化测试套件 100% ALL GREEN**。
+
+---
+
 <a id="v2370-2026-12-01"></a>
 ## v2.37.0 (2026-12-01) — 全面适配官方 2.37.0 版本：MCP App 视图与自定义窗口按钮同步、模型套餐提示（Issue #110）、远程自动化对话卡片与会话互动汉化
 

@@ -17,10 +17,14 @@ exports.overlayColorIndex = overlayColorIndex;
 exports.overlayColorHex = overlayColorHex;
 exports.overlayLabel = overlayLabel;
 exports.overlayDisplayName = overlayDisplayName;
-/** Agent colors (0xRRGGBB). */
+/**
+ * Agent colors (0xRRGGBB), matching AUIT AntigravityGradientLogo / identity.ts
+ * in deterministic brand order: Light Blue, Green, Yellow, Red, Purple, Cyan,
+ * Orange, Pink.
+ */
 exports.OVERLAY_PALETTE = [
-    0x0a84ff, 0xff375f, 0x30d158, 0xff9f0a, 0xbf5af2, 0x40c8e0, 0xffd60a,
-    0xac8e68,
+    0x4fa0ff, 0x00b95c, 0xfbbc04, 0xfc413d, 0xa142f4, 0x24c1e0, 0xfa7b17,
+    0xf439a0,
 ];
 /** Mirrors kOverlayMaxLabel in desktop-helper/Common.swift. */
 exports.OVERLAY_MAX_LABEL = 32;

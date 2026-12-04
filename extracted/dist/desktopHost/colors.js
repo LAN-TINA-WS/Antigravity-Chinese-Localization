@@ -1,15 +1,14 @@
 "use strict";
 /**
- * Agent colors, assigned by the host (#1275): each agent gets a palette slot
- * on first appearance and keeps it while it is in the lease. The slot is the
- * least-used one among the agents present, ties broken by the agent id's
- * FNV-1a hash (the old fixed color), so colors stay distinct while there are
- * at most as many agents as palette entries, and deterministic. A slot is
- * released when its agent leaves.
+ * Agent colors, assigned by the host (#1275): each agent gets the lowest
+ * unused (least-used) palette slot on first appearance and keeps it while it
+ * is in the lease, so active agents always claim the AGY brand palette in
+ * deterministic order (0: Light Blue, 1: Green, 2: Yellow, 3: Red, ...). A
+ * slot is released when its agent leaves and reused by the next newcomer.
  *
  * Every surface takes the color from here: the viewer's agents / activity /
- * streams / frame_meta (colorIndex). Surfaces fall back to the hash only
- * when no index is sent.
+ * streams / frame_meta (colorIndex), the app lock border/pill, and the agent
+ * cursor. Surfaces fall back to the hash only when no index is sent.
  *
  * Node-only, no Electron.
  */
@@ -37,7 +36,7 @@ class AgentColors {
             this.of(id);
         }
     }
-    /** An agent's slot, assigning one if it has none yet. */
+    /** An agent's slot, assigning the lowest least-used slot if it has none yet. */
     of(actorId) {
         const have = this.byActor.get(actorId);
         if (have !== undefined) {
@@ -48,15 +47,7 @@ class AgentColors {
             used[c]++;
         }
         const least = Math.min(...used);
-        const start = (0, overlay_1.overlayHash)(actorId) % this.size;
-        let pick = start;
-        for (let k = 0; k < this.size; k++) {
-            const i = (start + k) % this.size;
-            if (used[i] === least) {
-                pick = i;
-                break;
-            }
-        }
+        const pick = used.indexOf(least);
         this.byActor.set(actorId, pick);
         return pick;
     }

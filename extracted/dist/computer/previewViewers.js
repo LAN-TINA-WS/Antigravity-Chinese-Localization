@@ -8,8 +8,12 @@ exports.configurePreviewWebRtc = configurePreviewWebRtc;
 exports.previewAgentsActive = previewAgentsActive;
 exports.setPreviewAgentsActive = setPreviewAgentsActive;
 exports.activeAgentIds = activeAgentIds;
+exports.activeAgentScopes = activeAgentScopes;
 exports.previewActiveAgents = previewActiveAgents;
+exports.previewActiveAgentScopes = previewActiveAgentScopes;
 exports.setPreviewActiveAgents = setPreviewActiveAgents;
+exports.setPreviewActiveAgentScopes = setPreviewActiveAgentScopes;
+exports.notifyPreviewStopAll = notifyPreviewStopAll;
 exports.registerPreviewViewer = registerPreviewViewer;
 /**
  * Which WebContents may use loopback WebRTC (the computer pane's preview,
@@ -27,7 +31,10 @@ const electron_1 = require("electron");
 const constants_1 = require("../constants");
 const RESTRICTED = 'default_public_interface_only';
 const viewers = new Set();
+/** Whether Hub UI viewer tracking is on (Stop IPC on macOS and Windows). */
 let configured = false;
+/** Whether macOS loopback WebRTC setup and preview broadcasts are on. */
+let webrtcConfigured = false;
 /** The LS port the Hub UI is served on (0 while unknown). */
 let lsPort = () => 0;
 /**
@@ -73,14 +80,26 @@ function isPreviewViewer(wc) {
         isHubUiUrl(wc.getURL()));
 }
 /**
- * Turns loopback WebRTC on for the Hub UI only. Call before the app is
- * ready; darwin with the preview on.
+ * Registers the Hub UI origin (`currentLsPort`) so local Hub UI windows can
+ * pass {@link isPreviewViewer} (e.g. for Stop IPC). On macOS with `enabled`,
+ * also turns loopback WebRTC on for those windows only. On Windows, tracks
+ * Hub UI windows without enabling loopback WebRTC or WebRTC IP policy hooks.
+ * Call before the app is ready.
  */
 function configurePreviewWebRtc(enabled, currentLsPort) {
-    if (process.platform !== 'darwin' || !enabled || configured) {
+    if (configured) {
+        return;
+    }
+    if (process.platform === 'win32') {
+        configured = true;
+        lsPort = currentLsPort;
+        return;
+    }
+    if (process.platform !== 'darwin' || !enabled) {
         return;
     }
     configured = true;
+    webrtcConfigured = true;
     lsPort = currentLsPort;
     electron_1.app.commandLine.appendSwitch('allow-loopback-in-peer-connection');
     electron_1.app.on('web-contents-created', (_event, wc) => {
@@ -102,7 +121,7 @@ function setPreviewAgentsActive(active) {
         return;
     }
     agentsActive = active;
-    if (!configured) {
+    if (!webrtcConfigured) {
         return;
     }
     for (const wc of electron_1.webContents.getAllWebContents()) {
@@ -114,6 +133,7 @@ function setPreviewAgentsActive(active) {
 /** Most actor ids sent to the UI (the LS caps concurrent agents far lower). */
 exports.MAX_ACTIVE_AGENT_IDS = 32;
 const ACTOR_ID = /^[\x21-\x7e]{1,128}$/;
+const ROOT_CONVERSATION_ID = /^[\x21-\x7e]{0,256}$/;
 /** Well-formed actor ids, de-duplicated, sorted and capped. */
 function activeAgentIds(ids) {
     return [
@@ -122,10 +142,39 @@ function activeAgentIds(ids) {
         .sort()
         .slice(0, exports.MAX_ACTIVE_AGENT_IDS);
 }
+/** Well-formed active agent scopes, de-duplicated by actorId, sorted and capped. */
+function activeAgentScopes(scopes) {
+    const byActor = new Map();
+    for (const item of scopes) {
+        if (!item || typeof item !== 'object') {
+            continue;
+        }
+        const { actorId, rootConversationId } = item;
+        if (typeof actorId !== 'string' ||
+            !ACTOR_ID.test(actorId) ||
+            typeof rootConversationId !== 'string' ||
+            !ROOT_CONVERSATION_ID.test(rootConversationId)) {
+            continue;
+        }
+        const prev = byActor.get(actorId);
+        if (prev === undefined || (prev === '' && rootConversationId !== '')) {
+            byActor.set(actorId, rootConversationId);
+        }
+    }
+    return [...byActor.entries()]
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .slice(0, exports.MAX_ACTIVE_AGENT_IDS)
+        .map(([actorId, rootConversationId]) => ({ actorId, rootConversationId }));
+}
 let activeAgents = [];
+let activeAgentScopeList = [];
 /** The agents holding a computer lease that the user did not stop. */
 function previewActiveAgents() {
     return [...activeAgents];
+}
+/** Active (non-stopped) agents with their root conversation ids. */
+function previewActiveAgentScopes() {
+    return activeAgentScopeList.map((s) => ({ ...s }));
 }
 /**
  * Tells the Hub UI windows which agents hold a computer lease and were not
@@ -139,12 +188,54 @@ function setPreviewActiveAgents(ids) {
         return;
     }
     activeAgents = next;
-    if (!configured) {
+    if (!webrtcConfigured) {
         return;
     }
     for (const wc of electron_1.webContents.getAllWebContents()) {
         if (isPreviewViewer(wc)) {
             wc.send('computer-preview:active-agents', [...next]);
+        }
+    }
+}
+/**
+ * Tells the Hub UI windows which agents hold a computer lease along with their
+ * root conversation ids (`computer-preview:active-agent-scopes`), so each
+ * conversation can scope pre-session auto-open to its own agents. Sent on
+ * change only, to registered windows showing the Hub UI.
+ */
+function setPreviewActiveAgentScopes(scopes) {
+    const next = activeAgentScopes(scopes);
+    const keyOf = (xs) => xs.map((s) => `${s.actorId}\t${s.rootConversationId}`).join('\n');
+    if (keyOf(next) === keyOf(activeAgentScopeList)) {
+        return;
+    }
+    activeAgentScopeList = next;
+    if (!webrtcConfigured) {
+        return;
+    }
+    for (const wc of electron_1.webContents.getAllWebContents()) {
+        if (isPreviewViewer(wc)) {
+            wc.send('computer-preview:active-agent-scopes', next.map((s) => ({ ...s })));
+        }
+    }
+}
+/**
+ * Tells the Hub UI windows that a whole Stop all happened
+ * (`computer-preview:stopped-all`): how many agents it stopped and where it
+ * came from, so the Agents pane can show its notice for a Stop all from the
+ * menu bar or the shortcut too. An event, not state: never replayed.
+ */
+function notifyPreviewStopAll(e) {
+    if (!webrtcConfigured) {
+        return;
+    }
+    const payload = {
+        stoppedAgents: Math.max(0, Math.min(1000, Math.floor(e.stoppedAgents))),
+        source: e.source,
+    };
+    for (const wc of electron_1.webContents.getAllWebContents()) {
+        if (isPreviewViewer(wc)) {
+            wc.send('computer-preview:stopped-all', payload);
         }
     }
 }
@@ -155,6 +246,10 @@ function registerPreviewViewer(wc) {
     }
     const id = wc.id;
     viewers.add(id);
+    wc.once('destroyed', () => viewers.delete(id));
+    if (!webrtcConfigured) {
+        return;
+    }
     const apply = (url) => {
         if (!wc.isDestroyed()) {
             wc.setWebRTCIPHandlingPolicy(previewPolicyFor(viewers.has(id), url));
@@ -168,6 +263,5 @@ function registerPreviewViewer(wc) {
         }
     });
     wc.on('did-navigate', (_e, url) => apply(url));
-    wc.once('destroyed', () => viewers.delete(id));
     apply(wc.getURL());
 }

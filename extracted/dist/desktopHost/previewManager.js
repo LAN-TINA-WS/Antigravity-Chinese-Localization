@@ -118,6 +118,8 @@ class PreviewManager {
         this.holdLeft = new Map();
         /** Stream key -> host time before which it is not started again. */
         this.retryAfter = new Map();
+        /** The last refusal logged per stream key (logged again only if it changes). */
+        this.lastRefusal = new Map();
         /** Streams already dropped from `streams` whose helper stop is queued. */
         this.pendingStops = [];
         this.running = Promise.resolve();
@@ -211,6 +213,28 @@ class PreviewManager {
             (this.viewers === 0 && this.remoteRoots.size === 0)) {
             return [];
         }
+        // Agents whose every allowed app for a display target already has an active
+        // window stream stay pinned to their window stream(s) during foreground ops
+        // (a display stream redacts every non-allowed app anyway, so opening it
+        // would only jump between 1 window tile and [display, window]). When any
+        // allowed app has no window target (or the allow list is empty/absent),
+        // genuine display streaming opens normally.
+        const windowAppsByActor = new Map();
+        for (const t of this.targets) {
+            if (t.mode !== 'window' || !t.actorId || !t.appId) {
+                continue;
+            }
+            const agent = this.agents.get(t.actorId);
+            if (!agent || (agent.stopped && !agent.userControl)) {
+                continue;
+            }
+            let apps = windowAppsByActor.get(t.actorId);
+            if (!apps) {
+                apps = new Set();
+                windowAppsByActor.set(t.actorId, apps);
+            }
+            apps.add(t.appId.toLowerCase());
+        }
         const out = [];
         const seen = new Set();
         for (const t of this.targets) {
@@ -221,8 +245,17 @@ class PreviewManager {
             if (!agent || (agent.stopped && !agent.userControl)) {
                 continue;
             }
-            if (t.mode === 'display' && agent.mode !== 'foreground') {
-                continue;
+            if (t.mode === 'display') {
+                const actorWindows = windowAppsByActor.get(t.actorId);
+                const allowed = Array.isArray(t.policyArgs['allowed_bundle_ids'])
+                    ? t.policyArgs['allowed_bundle_ids'].filter((x) => typeof x === 'string' && x.length > 0)
+                    : [];
+                const pinnedToWindow = !!actorWindows &&
+                    allowed.length > 0 &&
+                    allowed.every((b) => actorWindows.has(b.toLowerCase()));
+                if (agent.mode !== 'foreground' || pinnedToWindow) {
+                    continue;
+                }
             }
             // Without a local viewer, only remote roots' windows (never display).
             if (this.viewers === 0 &&
@@ -453,9 +486,16 @@ class PreviewManager {
         }
         if (!r.ok || typeof r['stream_id'] !== 'string' || !r['stream_id']) {
             this.retryAfter.set(d.key, this.now() + exports.PREVIEW_RETRY_MS);
-            this.log(`[DesktopHost] preview_start ${d.key} refused: ${r.error_code ?? ''} ${r.error ?? ''}`);
+            // Retried every PREVIEW_RETRY_MS: log a refusal once, until it changes
+            // or a start succeeds.
+            const why = `${r.error_code ?? ''} ${r.error ?? ''}`;
+            if (this.lastRefusal.get(d.key) !== why) {
+                this.lastRefusal.set(d.key, why);
+                this.log(`[DesktopHost] preview_start ${d.key} refused: ${why}`);
+            }
             return;
         }
+        this.lastRefusal.delete(d.key);
         const s = {
             key: d.key,
             streamId: r['stream_id'],

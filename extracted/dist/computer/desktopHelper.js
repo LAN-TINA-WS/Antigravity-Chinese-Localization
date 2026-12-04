@@ -40,7 +40,7 @@ const events_1 = require("events");
 const readline = __importStar(require("readline"));
 const frames_1 = require("../desktopHost/frames");
 const runFile = (file, args, o) => new Promise((resolve, reject) => {
-    (0, child_process_1.execFile)(file, args, { timeout: o.timeoutMs, ...(o.env ? { env: o.env } : {}) }, (err, stdout) => (err ? reject(err) : resolve(String(stdout))));
+    (0, child_process_1.execFile)(file, args, { timeout: o.timeoutMs, windowsHide: true, ...(o.env ? { env: o.env } : {}) }, (err, stdout) => (err ? reject(err) : resolve(String(stdout))));
 });
 const ONE_SHOT_PROBE_TIMEOUT_MS = 5000;
 /**
@@ -57,7 +57,13 @@ const ONE_SHOT_PROBE_TIMEOUT_MS = 5000;
  * (index.ts's idle probe; it never runs a plain one).
  */
 async function probeHelperOnce(binaryPath, env, run = runFile, opts = {}) {
-    const args = opts.noTcc ? ['probe', '--no-tcc'] : ['probe'];
+    const args = ['probe'];
+    if (opts.noTcc) {
+        args.push('--no-tcc');
+    }
+    if (opts.bgInput) {
+        args.push('--bg-input');
+    }
     const out = await run(binaryPath, args, {
         env,
         timeoutMs: ONE_SHOT_PROBE_TIMEOUT_MS,
@@ -159,6 +165,7 @@ class DesktopHelper extends events_1.EventEmitter {
         this.everStarted = true;
         const proc = (0, child_process_1.spawn)(this.binaryPath, ['serve', ...this.serveArgs], {
             ...(this.opts.env ? { env: this.opts.env } : {}),
+            windowsHide: true,
             stdio: this.opts.framePipe || this.opts.mediaOut
                 ? ['pipe', 'pipe', 'pipe', 'pipe']
                 : ['pipe', 'pipe', 'pipe'],
@@ -301,8 +308,8 @@ class DesktopHelper extends events_1.EventEmitter {
             proc.stdin.write(JSON.stringify({ ...args, id, op }) + '\n');
         });
     }
-    async probe() {
-        const r = await this.call('probe', {}, 10000);
+    async probe(opts) {
+        const r = await this.call('probe', opts?.bgInput ? { bg_input: true } : {}, 10000);
         if (!r.ok) {
             throw new Error(r.error ?? 'helper probe failed');
         }

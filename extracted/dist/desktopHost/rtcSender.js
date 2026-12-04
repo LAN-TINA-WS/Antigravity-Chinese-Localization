@@ -602,6 +602,12 @@ class RtcSender {
                 if (color !== undefined) {
                     info.colorIndex = color;
                 }
+                if (st.actorId) {
+                    info.actorId = st.actorId;
+                }
+                if (st.root) {
+                    info.rootConversationId = st.root;
+                }
                 if (st.state === 'redacted' && st.redactReason) {
                     info.redactReason = st.redactReason;
                 }

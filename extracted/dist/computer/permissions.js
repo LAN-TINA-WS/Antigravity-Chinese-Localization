@@ -8,8 +8,32 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.PermissionTracker = void 0;
+exports.accessibilityPaneName = accessibilityPaneName;
+exports.currentMacOSMajor = currentMacOSMajor;
 exports.permissionPaneUrl = permissionPaneUrl;
-/** System Settings > Privacy & Security, by pane (the only URLs opened). */
+exports.readGrantsSafely = readGrantsSafely;
+/**
+ * The name System Settings › Privacy & Security gives the Accessibility
+ * pane: macOS 27 renamed it "Device Control and Data Access" (the TCC
+ * service and the pane URL stay the same). `macOSMajor` 0 (unknown, not
+ * macOS) reads as before 27.
+ */
+function accessibilityPaneName(macOSMajor) {
+    return macOSMajor >= 27 ? 'Device Control and Data Access' : 'Accessibility';
+}
+/** The running macOS major version (Electron), 0 when unknown. */
+function currentMacOSMajor() {
+    const v = process.platform === 'darwin' &&
+        typeof process.getSystemVersion === 'function'
+        ? process.getSystemVersion()
+        : '';
+    return Number.parseInt(v.split('.')[0] ?? '', 10) || 0;
+}
+/**
+ * System Settings > Privacy & Security, by pane (the only URLs opened). The
+ * Accessibility URL is unchanged on macOS 27, where the pane is named
+ * "Device Control and Data Access" (Janus opens the same URL there).
+ */
 const PANE_URLS = Object.freeze({
     accessibility: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
     screenRecording: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
@@ -36,13 +60,10 @@ class PermissionTracker {
     }
     /** Reads the grants and remembers a missing Screen Recording grant. */
     sample() {
-        let g;
-        try {
-            g = this.read();
-        }
-        catch (_e) {
-            g = { accessibility: false, screenRecording: false };
-        }
+        return this.track(readGrantsSafely(this.read));
+    }
+    /** {@link sample} for grants read elsewhere. */
+    track(g) {
         const accessibility = g.accessibility === true;
         const screenRecording = g.screenRecording === true;
         if (!screenRecording) {
@@ -56,3 +77,16 @@ class PermissionTracker {
     }
 }
 exports.PermissionTracker = PermissionTracker;
+/** `read()`, with an unreadable grant as missing. */
+function readGrantsSafely(read) {
+    try {
+        const g = read();
+        return {
+            accessibility: g.accessibility === true,
+            screenRecording: g.screenRecording === true,
+        };
+    }
+    catch (_e) {
+        return { accessibility: false, screenRecording: false };
+    }
+}

@@ -1900,9 +1900,9 @@
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^·\s*(?:(.+?)\s*·\s*)?(foreground|background|paused|stopped)$/i.test(trimmed)) {
+    if (trimmed.startsWith('·') && /^·\s*(?:(.*?\S)\s*·\s*)?(foreground|background|paused|stopped)$/i.test(trimmed)) {
       const stateMap = { foreground: '前台', background: '后台', paused: '已暂停', stopped: '已停止' };
-      const fixed = trimmed.replace(/^·\s*(?:(.+?)\s*·\s*)?(foreground|background|paused|stopped)$/i, (_m, app, st) => {
+      const fixed = trimmed.replace(/^·\s*(?:(.*?\S)\s*·\s*)?(foreground|background|paused|stopped)$/i, (_m, app, st) => {
         const stCn = stateMap[st.toLowerCase()] || st;
         return app ? ('· ' + app + ' · ' + stCn) : ('· ' + stCn);
       });
@@ -3045,14 +3045,31 @@
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^Waiting for approval to (access|execute|run|read|write|edit|modify|delete|use|download)(?::\s*(.+))?$/i.test(trimmed)) {
+    if (/^Waiting for approval to (access|execute|run \(unsandboxed\)|run|read|write|edit|modify|delete|use|download from|download|grant administrator access for|grant administrator access|open|send|purchase|share|install|connect)(?::\s*(.+))?$/i.test(trimmed)) {
       const verbMap235 = {
-        access: '访问', execute: '执行', run: '运行', read: '读取',
-        write: '写入', edit: '编辑', modify: '修改', delete: '删除',
-        use: '使用', download: '下载',
+        access: '访问',
+        execute: '执行',
+        'run (unsandboxed)': '运行（非沙盒）',
+        run: '运行',
+        read: '读取',
+        write: '写入',
+        edit: '编辑',
+        modify: '修改',
+        delete: '删除',
+        use: '使用',
+        'download from': '下载来源',
+        download: '下载',
+        'grant administrator access for': '授予管理员权限',
+        'grant administrator access': '授予管理员权限',
+        open: '打开',
+        send: '发送',
+        purchase: '购买',
+        share: '共享',
+        install: '安装',
+        connect: '连接',
       };
       const fixed = trimmed.replace(
-        /^Waiting for approval to (access|execute|run|read|write|edit|modify|delete|use|download)(?::\s*(.+))?$/i,
+        /^Waiting for approval to (access|execute|run \(unsandboxed\)|run|read|write|edit|modify|delete|use|download from|download|grant administrator access for|grant administrator access|open|send|purchase|share|install|connect)(?::\s*(.+))?$/i,
         (_m, verb, target) => '正在等待批准' + (verbMap235[verb.toLowerCase()] || verb) + (target ? '：' + target : '')
       );
       cacheSet(trimmed, fixed);
@@ -4492,6 +4509,748 @@
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
+
+    // ===== Ticket-70: Antigravity v2.38.0 高频动态规则（Chrome Cookie 导入、Banked Resets、Computer Use 应用授权/敏感确认、工作区信任、上下文窗口、远程技能上传与环境配置） =====
+    const padCjk = (leftCn, val, rightCn) => {
+      const s = String(val || '');
+      const l = leftCn ? (leftCn + (/^[\u4e00-\u9fff（《“【）》”】：；，。！？、—]/.test(s) || /[（《“【）》”】：；，。！？、—]$/.test(leftCn) ? '' : ' ')) : '';
+      const r = rightCn ? ((/[\u4e00-\u9fff（《“【）》”】：；，。！？、—]$/.test(s) || /^[（《“【）》”】：；，。！？、—]/.test(rightCn) ? '' : ' ') + rightCn) : '';
+      return l + s + r;
+    };
+
+    if (/^(\d+) banked resets?( available)?$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^(\d+) banked resets?( available)?$/i, (_m, n, avail) => n + ' 次备用重置' + (avail ? '可用' : ''));
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Use banked reset \((\d+) left\)$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^Use banked reset \((\d+) left\)$/i, (_m, n) => '使用备用重置（剩余 ' + n + ' 次）');
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^You have (a banked reset|[^\r\n—]{1,80})\s*[—-]\s*use it now to restore 100%\.?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^You have (a banked reset|[^\r\n—]{1,80})\s*[—-]\s*use it now to restore 100%\.?$/,
+        (_m, item) => {
+          const itemTrim = item.trim();
+          const itemCn = itemTrim === 'a banked reset'
+            ? '1 次备用重置'
+            : (Object.prototype.hasOwnProperty.call(dictionary, itemTrim) ? dictionary[itemTrim] : (lowerDictionary.get(itemTrim.toLowerCase()) || itemTrim));
+          return padCjk('您拥有', itemCn, '') + '——立即使用以恢复至 100%。';
+        }
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (trimmed.startsWith('This will restore your ') && /^This will restore your ([^\r\n]{1,120}) back to 100% using your (soonest-expiring banked reset|banked reset) \(([^\r\n,)]{1,80})(?:,\s*expires ([^\r\n)]{1,40}))?\)\.\s*You will have (\d+ banked resets?|no banked resets) remaining afterwards\.?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^This will restore your ([^\r\n]{1,120}) back to 100% using your (soonest-expiring banked reset|banked reset) \(([^\r\n,)]{1,80})(?:,\s*expires ([^\r\n)]{1,40}))?\)\.\s*You will have (\d+ banked resets?|no banked resets) remaining afterwards\.?$/,
+        (_m, limits, kind, label, exp, rem) => {
+          const limCn = Object.prototype.hasOwnProperty.call(dictionary, limits) ? dictionary[limits] : (lowerDictionary.get(limits.toLowerCase()) || translateString(limits));
+          const kindCn = kind === 'soonest-expiring banked reset' ? '最早过期的备用重置' : '备用重置';
+          const lblCn = Object.prototype.hasOwnProperty.call(dictionary, label) ? dictionary[label] : (lowerDictionary.get(label.toLowerCase()) || label);
+          const remCn = rem === 'no banked resets' ? '无备用重置' : rem.replace(/^(\d+) banked resets?$/, '$1 次备用重置');
+          const expPart = exp ? '，' + exp.trim() + ' 过期' : '';
+          return padCjk('这会将您的', limCn, '恢复至 100%') + '（使用' + kindCn + '：' + lblCn + expPart + '）。使用后还将剩余' + (/^\d/.test(remCn) ? ' ' : '') + remCn + '。';
+        }
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Redeemed ([^\r\n!]{1,80})!\s*([^\r\n]{1,120}) (?:is|are) back to 100%\.?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Redeemed ([^\r\n!]{1,80})!\s*([^\r\n]{1,120}) (?:is|are) back to 100%\.?$/,
+        (_m, label, limits) => {
+          const labelCn = Object.prototype.hasOwnProperty.call(dictionary, label) ? dictionary[label] : (lowerDictionary.get(label.toLowerCase()) || label);
+          const limitsCn = Object.prototype.hasOwnProperty.call(dictionary, limits) ? dictionary[limits] : (lowerDictionary.get(limits.toLowerCase()) || limits);
+          return padCjk('已兑换', labelCn, '！') + padCjk('', limitsCn, '已恢复至 100%。');
+        }
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^·\s*Expires ([^\r\n(]{1,40}) \((\d+)d left\)$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^·\s*Expires ([^\r\n(]{1,40}) \((\d+)d left\)$/,
+        (_m, dt, days) => '· ' + dt.trim() + ' 过期（剩余 ' + days + ' 天）'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^,\s*expires ([^\r\n]{1,40})$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^,\s*expires ([^\r\n]{1,40})$/, (_m, dt) => '，' + dt.trim() + ' 过期');
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Chrome:\s*([^\r\n]{1,80})$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^Chrome:\s*([^\r\n]{1,80})$/, (_m, prof) => 'Chrome：' + prof);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Import cookies from Chrome \(([^\r\n)]{1,120})\)$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Import cookies from Chrome \(([^\r\n)]{1,120})\)$/,
+        (_m, site) => '从 Chrome 导入 Cookie（' + site + '）'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Imported (\d+) cookies? from (Chrome(?: [^\r\n]{1,80})?) and reloaded ([^\r\n]{1,120})\.$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Imported (\d+) cookies? from (Chrome(?: [^\r\n]{1,80})?) and reloaded ([^\r\n]{1,120})\.$/,
+        (_m, n, src, site) => '已从 ' + src + ' 导入 ' + n + ' 个 Cookie 并重新加载 ' + site + '。'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Imported (\d+) cookies? for ([^\r\n]{1,120}) from (Chrome(?: [^\r\n]{1,80})?)\.(?:\s*No cookies found for ([^\r\n]{1,200}) in Chrome\.)?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Imported (\d+) cookies? for ([^\r\n]{1,120}) from (Chrome(?: [^\r\n]{1,80})?)\.(?:\s*No cookies found for ([^\r\n]{1,200}) in Chrome\.)?$/,
+        (_m, n, target, src, missing) => {
+          const targetCn = target.replace(/^(\d+) sites?$/, '$1 个站点');
+          const base = '已从 ' + src + ' ' + padCjk('为', targetCn, '导入 ' + n + ' 个 Cookie。');
+          return missing ? base + '在 Chrome 中未找到 ' + missing + ' 的 Cookie。' : base;
+        }
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Imported (\d+) cookies? for (\d+) sites?; couldn['’]t import ([^\r\n]{1,200})\.$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Imported (\d+) cookies? for (\d+) sites?; couldn['’]t import ([^\r\n]{1,200})\.$/,
+        (_m, n, sites, failed) => '已为 ' + sites + ' 个站点导入 ' + n + ' 个 Cookie；无法导入 ' + failed + '。'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^No cookies found for ([^\r\n]{1,200}) in Chrome\.$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^No cookies found for ([^\r\n]{1,200}) in Chrome\.$/,
+        (_m, site) => '在 Chrome 中未找到 ' + site + ' 的 Cookie。'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Could(?:n['’]t| not) import cookies for ([^\r\n]{1,160}?)\.(?:\s*Try again\.)?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Could(?:n['’]t| not) import cookies for ([^\r\n]{1,160}?)\.(\s*Try again\.)?$/,
+        (_m, target, retry) => {
+          const targetCn = target.replace(/^(\d+) sites?$/, '$1 个站点');
+          return padCjk('无法导入', targetCn, '的 Cookie') + (retry ? '，请重试。' : '。');
+        }
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^No sites match [“"]([^\r\n”"]{1,120})[”"]\.?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^No sites match [“"]([^\r\n”"]{1,120})[”"]\.?$/,
+        (_m, q) => '没有匹配“' + q + '”的站点。'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Saved Gemini API key ending in ([^\r\n]{2,20})$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Saved Gemini API key ending in ([^\r\n]{2,20})$/,
+        (_m, tail) => '已保存尾号为 ' + tail + ' 的 Gemini API 密钥'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Changes take effect after restarting ([^\r\n]{1,80}[^.\r\n\s])\.?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Changes take effect after restarting ([^\r\n]{1,80}[^.\r\n\s])\.?$/,
+        (_m, app) => padCjk('重启', app, '后更改生效。')
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Always allow ([^\r\n(]{1,80}) \(still asks before deleting or sending\)$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Always allow ([^\r\n(]{1,80}) \(still asks before deleting or sending\)$/,
+        (_m, app) => padCjk('始终允许', app.trim(), '（删除或发送前仍会询问）')
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Never allow ([^\r\n]{1,80})$/.test(trimmed)) {
+      const targetApp = trimmed.slice('Never allow '.length);
+      if (!/\b(?:null|undefined|false|true|empty|zero)\b/i.test(targetApp)) {
+        const fixed = padCjk('永不允许', targetApp, '');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }
+
+    if (/^Allow stays disabled until ([^\r\n]{1,80}) verifies this app\. You can wait, retry, or deny\.?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Allow stays disabled until ([^\r\n]{1,80}) verifies this app\. You can wait, retry, or deny\.?$/,
+        (_m, host) => padCjk('在', host === 'the host' ? '主机' : host, '完成此应用身份校验前，“允许”将保持禁用。您可以等待、重试或拒绝。')
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Couldn['’]t verify this app with ([^\r\n]{1,80}?)\. Allow stays disabled\s*[—-]\s*(retry or deny|deny this request)\.?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Couldn['’]t verify this app with ([^\r\n]{1,80}?)\. Allow stays disabled\s*[—-]\s*(retry or deny|deny this request)\.?$/,
+        (_m, host, act) => padCjk('无法通过', host === 'the host' ? '主机' : host, '校验此应用。“允许”保持禁用——') + (act === 'retry or deny' ? '请重试或拒绝。' : '请拒绝此请求。')
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^·\s*verified by ([^\r\n]{1,80})$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^·\s*verified by ([^\r\n]{1,80})$/, (_m, who) => '· ' + padCjk('已由', who, '验证'));
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Verified by ([^\r\n]{1,80})$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^Verified by ([^\r\n]{1,80})$/, (_m, who) => padCjk('已由', who, '验证'));
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^(Purchase|Send|Sign in|Delete|Share|Sensitive action)\s*·\s*(click|type|press|scroll|key|submit)$/i.test(trimmed)) {
+      const actMap = { purchase: '购买', send: '发送', 'sign in': '登录', delete: '删除', share: '共享', 'sensitive action': '敏感操作' };
+      const opMap = { click: '点击', type: '输入', press: '按键', scroll: '滚动', key: '按键', submit: '提交' };
+      const fixed = trimmed.replace(
+        /^(Purchase|Send|Sign in|Delete|Share|Sensitive action)\s*·\s*(click|type|press|scroll|key|submit)$/i,
+        (_m, a, o) => (actMap[a.toLowerCase()] || a) + ' · ' + (opMap[o.toLowerCase()] || o)
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (trimmed.includes('save this change') && /^([^\r\n]*\S)\s+couldn['’]t save this change\. Try again\.?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^([^\r\n]*\S)\s+couldn['’]t save this change\. Try again\.?$/,
+        (_m, app) => padCjk('', app, '无法保存此更改，请重试。')
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (trimmed.includes('save this choice') && /^([^\r\n]*\S)\s+couldn['’]t save this choice\. Choose an option below instead\.?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^([^\r\n]*\S)\s+couldn['’]t save this choice\. Choose an option below instead\.?$/,
+        (_m, app) => padCjk('', app, '无法保存此选择，请改选下方选项。')
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Stopped (\d+) agents?\s*·\s*Always-allowed apps unchanged$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Stopped (\d+) agents?\s*·\s*Always-allowed apps unchanged$/,
+        (_m, n) => '已停止 ' + n + ' 个智能体 · 始终允许的应用设置不变'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (trimmed.includes('waits while you use its tab') && /^([^\r\n]*\S)\s+waits while you use its tab; other agents keep working\. Select Done to hand the tab back\.?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^([^\r\n]*\S)\s+waits while you use its tab; other agents keep working\. Select Done to hand the tab back\.?$/,
+        (_m, who) => padCjk('您使用该标签页期间', who, '将暂停等待，其他智能体继续工作。选择“完成”即可交回标签页。')
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (trimmed.includes('has stopped; other agents keep working') && /^([^\r\n]*\S)\s+has stopped; other agents keep working\. The tab is yours until you select Done\.?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^([^\r\n]*\S)\s+has stopped; other agents keep working\. The tab is yours until you select Done\.?$/,
+        (_m, who) => padCjk('', who, '已停止，其他智能体继续工作。选择“完成”前该标签页由您控制。')
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^(\d+) agents are busy$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^(\d+) agents are busy$/, (_m, n) => n + ' 个智能体正忙');
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Context window about (\d+)% full, compacted since the last response$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Context window about (\d+)% full, compacted since the last response$/,
+        (_m, pct) => '上下文窗口已使用约 ' + pct + '%（自上次回复后已压缩）'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Context window (\d+)% full$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^Context window (\d+)% full$/, (_m, pct) => '上下文窗口已使用 ' + pct + '%');
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^(\d+)% of the context window used$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^(\d+)% of the context window used$/, (_m, pct) => '已使用 ' + pct + '% 上下文窗口');
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Trust folders in ([^\r\n?]{1,120})\?$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^Trust folders in ([^\r\n?]{1,120})\?$/, (_m, proj) => padCjk('信任', proj, '中的文件夹？'));
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Trusted through ([^\r\n]{1,200})$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^Trusted through ([^\r\n]{1,200})$/, (_m, dirs) => padCjk('已通过', dirs, '继承信任'));
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^A personal skill named ([^\r\n]{1,120}) already exists\. Replace it with the selected folder\?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^A personal skill named ([^\r\n]{1,120}) already exists\. Replace it with the selected folder\?$/,
+        (_m, name) => padCjk('已存在名为', name, '的个人技能。是否用所选文件夹将其替换？')
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Upload all local \((\d+)\)$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^Upload all local \((\d+)\)$/, (_m, n) => '上传全部本地项（' + n + '）');
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^(\d+) skills uploaded to Remote$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^(\d+) skills uploaded to Remote$/, (_m, n) => '已将 ' + n + ' 项技能上传至远程');
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (trimmed.endsWith(' uploaded to Remote') && /^([^\r\n]*\S)\s+uploaded to Remote$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^([^\r\n]*\S)\s+uploaded to Remote$/, (_m, name) => padCjk('已将', name, '上传至远程'));
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Failed to upload ([^\r\n]{1,120}[^.\r\n\s])\.?$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^Failed to upload ([^\r\n]{1,120}[^.\r\n\s])\.?$/, (_m, item) => padCjk('上传', item, '失败。'));
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Folder "([^\r\n"]{1,160})" (exceeds the 100-file limit|exceeds the 2 MiB uncompressed size limit|exceeds the maximum depth of 16|is empty|must contain a SKILL\.md file at its root)\.?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Folder "([^\r\n"]{1,160})" (exceeds the 100-file limit|exceeds the 2 MiB uncompressed size limit|exceeds the maximum depth of 16|is empty|must contain a SKILL\.md file at its root)\.?$/,
+        (_m, name, reason) => {
+          const map = {
+            'exceeds the 100-file limit': '超过 100 个文件上限。',
+            'exceeds the 2 MiB uncompressed size limit': '超过 2 MiB 未压缩体积上限。',
+            'exceeds the maximum depth of 16': '超过最大目录深度 16 层。',
+            'is empty': '为空。',
+            'must contain a SKILL.md file at its root': '根目录必须包含 SKILL.md 文件。',
+          };
+          return '文件夹“' + name + '”' + (map[reason] || reason);
+        }
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^File "([^\r\n"]{1,160})" exceeds the 256 KiB per-file limit\.?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^File "([^\r\n"]{1,160})" exceeds the 256 KiB per-file limit\.?$/,
+        (_m, name) => '文件“' + name + '”超过单文件 256 KiB 上限。'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^File path "([^\r\n"]{1,200})" is too long for tar archive\.?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^File path "([^\r\n"]{1,200})" is too long for tar archive\.?$/,
+        (_m, p) => '文件路径“' + p + '”过长，无法写入 tar 归档。'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Invalid skill folder name "([^\r\n"]{1,160})"\.?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Invalid skill folder name "([^\r\n"]{1,160})"\.?$/,
+        (_m, name) => '无效的技能文件夹名称“' + name + '”。'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Invalid file path "([^\r\n"]{1,160})" in "([^\r\n"]{1,160})"\.?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Invalid file path "([^\r\n"]{1,160})" in "([^\r\n"]{1,160})"\.?$/,
+        (_m, p, f) => '“' + f + '”中存在无效文件路径“' + p + '”。'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Delete [Aa]ll (Remote Agents|Personal Agents|Team Agents|Cloud Agents|Local Agents|Antigravity) [Dd]ata(\?)?$/.test(trimmed)) {
+      const lowerExact = lowerDictionary.get(trimmed.toLowerCase());
+      if (lowerExact !== undefined) {
+        cacheSet(trimmed, lowerExact);
+        return replaceTrimmed(text, trimmed, lowerExact);
+      }
+      const scopeMap = {
+        'remote agents': '远程智能体',
+        'personal agents': '个人智能体',
+        'team agents': '团队智能体',
+        'cloud agents': '云端智能体',
+        'local agents': '本地智能体',
+        antigravity: 'Antigravity',
+      };
+      const fixed = trimmed.replace(
+        /^Delete [Aa]ll (Remote Agents|Personal Agents|Team Agents|Cloud Agents|Local Agents|Antigravity) [Dd]ata(\?)?$/,
+        (_m, scope, q) => padCjk('删除全部', scopeMap[scope.toLowerCase()] || scope, '数据') + (q ? '？' : '')
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Permanently delete your ([^\r\n]{1,60}) conversations, projects, scheduled tasks, connected plugins and settings\. Data in the desktop app and your Google account are not affected\.?$/.test(trimmed)) {
+      const surfaceMap = { remote: '远程', 'personal agents': '个人智能体', 'team agents': '团队智能体', cloud: '云端' };
+      const fixed = trimmed.replace(
+        /^Permanently delete your ([^\r\n]{1,60}) conversations, projects, scheduled tasks, connected plugins and settings\. Data in the desktop app and your Google account are not affected\.?$/,
+        (_m, scope) => padCjk('永久删除您的', surfaceMap[scope.toLowerCase()] || scope, '对话、项目、定时任务、已连接插件及设置。桌面应用和您的 Google 账户中的数据不会受到影响。')
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Configure global network secrets( and environment variables)? for your ([^\r\n.]{1,60}) environments\.?$/.test(trimmed)) {
+      const surfaceMap = { remote: '远程', 'personal agents': '个人智能体', 'team agents': '团队智能体', cloud: '云端' };
+      const fixed = trimmed.replace(
+        /^Configure global network secrets( and environment variables)? for your ([^\r\n.]{1,60}) environments\.?$/,
+        (_m, withEnv, scope) => padCjk('为您的', surfaceMap[scope.toLowerCase()] || scope, '环境配置全局网络密钥' + (withEnv ? '与环境变量' : '') + '。')
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Configure what the agent can do in local and ([^\r\n.]{1,60}) conversations\.?$/.test(trimmed)) {
+      const surfaceMap = { remote: '远程', 'personal agents': '个人智能体', 'team agents': '团队智能体', cloud: '云端' };
+      const fixed = trimmed.replace(
+        /^Configure what the agent can do in local and ([^\r\n.]{1,60}) conversations\.?$/,
+        (_m, scope) => padCjk('配置智能体在本地及', surfaceMap[scope.toLowerCase()] || scope, '对话中可执行的操作。')
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Controls permissions for ([^\r\n.]{1,60}) conversations\.?$/.test(trimmed)) {
+      const surfaceMap = { remote: '远程', 'personal agents': '个人智能体', 'team agents': '团队智能体', cloud: '云端' };
+      const fixed = trimmed.replace(
+        /^Controls permissions for ([^\r\n.]{1,60}) conversations\.?$/,
+        (_m, scope) => padCjk('控制', surfaceMap[scope.toLowerCase()] || scope, '对话的权限策略。')
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Connect an account for ([^\r\n]{1,120}) so the agent can run automations while you['’]re offline\.?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Connect an account for ([^\r\n]{1,120}) so the agent can run automations while you['’]re offline\.?$/,
+        (_m, target) => padCjk('连接', target, '账户，以便智能体在您离线时也能运行自动化任务。')
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^No server is listening on port (\d+) inside the ([^\r\n]{1,60}) workspace\. Start it, or ask the agent to, then retry\.?$/.test(trimmed)) {
+      const envMap = { remote: '远程', local: '本地', cloud: '云端', sandbox: '沙盒' };
+      const fixed = trimmed.replace(
+        /^No server is listening on port (\d+) inside the ([^\r\n]{1,60}) workspace\. Start it, or ask the agent to, then retry\.?$/,
+        (_m, port, env) => padCjk('', envMap[env.toLowerCase()] || env, '工作区内的端口 ' + port + ' 上没有正在监听的服务。请启动服务（或让智能体启动）后重试。')
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^The ([^\r\n]{1,60}) workspace is not running$/.test(trimmed)) {
+      const envMap = { remote: '远程', local: '本地', cloud: '云端', sandbox: '沙盒' };
+      const fixed = trimmed.replace(/^The ([^\r\n]{1,60}) workspace is not running$/, (_m, env) => padCjk('', envMap[env.toLowerCase()] || env, '工作区未运行'));
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Its (projects|workspaces|conversations) appear when it reconnects\.?$/.test(trimmed)) {
+      const nounMap = { projects: '项目', workspaces: '工作区', conversations: '对话记录' };
+      const fixed = trimmed.replace(
+        /^Its (projects|workspaces|conversations) appear when it reconnects\.?$/,
+        (_m, noun) => '重新连接后将显示其' + (nounMap[noun] || noun) + '。'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (trimmed.endsWith(' is offline') && trimmed.length <= 64 && /^([^\r\n]*\S)\s+is offline$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^([^\r\n]*\S)\s+is offline$/, (_m, host) => padCjk('', host, '已离线'));
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (trimmed.endsWith('This computer') && /^([^\r\n]*\S)\s*·\s*This computer$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^([^\r\n]*\S)\s*·\s*This computer$/, (_m, left) => left + ' · 本机');
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Show (\d+) more \((\d+) remaining\)$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Show (\d+) more \((\d+) remaining\)$/,
+        (_m, n, rem) => '显示其余 ' + n + ' 项（剩余 ' + rem + ' 项）'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Live tab of ([^\r\n]{1,80})$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^Live tab of ([^\r\n]{1,80})$/, (_m, who) => padCjk('', who, '的实时标签页'));
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Keyboard input for ([^\r\n]{1,80})$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^Keyboard input for ([^\r\n]{1,80})$/, (_m, who) => padCjk('', who, '的键盘输入'));
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Screenshot of ([^\r\n]{1,80}) in ([^\r\n]{1,80})$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^Screenshot of ([^\r\n]{1,80}) in ([^\r\n]{1,80})$/, (_m, who, app) => {
+        const whoCn = who === 'the target' ? '目标界面' : who;
+        const appCn = app === 'the app' ? '应用' : app;
+        return padCjk('', whoCn, '在') + padCjk('', appCn, '中的截图');
+      });
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Managed by ([^\r\n]{1,80}[^.\r\n\s])(\.)?$/.test(trimmed)) {
+      const lowerExact = lowerDictionary.get(trimmed.replace(/\.$/, '').toLowerCase());
+      if (lowerExact !== undefined) {
+        const out = trimmed.endsWith('.') && !/[。.!?！？]$/.test(lowerExact) ? lowerExact + '。' : lowerExact;
+        cacheSet(trimmed, out);
+        return replaceTrimmed(text, trimmed, out);
+      }
+      const m = trimmed.match(/^Managed by ([^\r\n]{1,80}[^.\r\n\s])(\.)?$/);
+      const who = m[1];
+      if (!/^(?:Terraform|Kubernetes|systemd|Docker|Helm|Ansible|Chef|Puppet|npm|yarn|pnpm|pip|cargo|brew)$/i.test(who)) {
+        const whoCn = who.toLowerCase() === 'your organization' ? '您的组织' : (who.toLowerCase() === 'plugin' ? '插件' : who);
+        const fixed = padCjk('由', whoCn, '管理') + (m[2] ? '。' : '');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }
+
+    if (/^Last used ([^\r\n]{1,60})$/.test(trimmed) && /\d/.test(trimmed)) {
+      const fixed = trimmed.replace(/^Last used ([^\r\n]{1,60})$/, (_m, when) => '上次使用：' + when);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Sign in to ([^\r\n(]{1,60}) \(([^\r\n)]{1,80})\)$/.test(trimmed)) {
+      const m = trimmed.match(/^Sign in to ([^\r\n(]{1,60}) \(([^\r\n)]{1,80})\)$/);
+      if (m[2].toLowerCase() !== 'optional') {
+        const fixed = padCjk('登录', m[1].trim(), '（' + m[2] + '）');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }
+
+    if (/^Enter your ([^\r\n]{1,60}[^.\r\n\s]) to (connect an account|continue to OAuth sign-in)\.?$/.test(trimmed)) {
+      const fieldMap = { 'server hostname': '服务器主机名', 'server url': '服务器 URL' };
+      const fixed = trimmed.replace(
+        /^Enter your ([^\r\n]{1,60}[^.\r\n\s]) to (connect an account|continue to OAuth sign-in)\.?$/,
+        (_m, field, act) => padCjk('请输入您的', fieldMap[field.toLowerCase()] || field, act === 'connect an account' ? '以连接账户。' : '以继续 OAuth 登录。')
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Your connection expired\. Enter your ([^\r\n]{1,60}[^.\r\n\s]) to reconnect\.?$/.test(trimmed)) {
+      const fieldMap = { 'server hostname': '服务器主机名', 'server url': '服务器 URL' };
+      const fixed = trimmed.replace(
+        /^Your connection expired\. Enter your ([^\r\n]{1,60}[^.\r\n\s]) to reconnect\.?$/,
+        (_m, field) => padCjk('您的连接已过期，请输入您的', fieldMap[field.toLowerCase()] || field, '以重新连接。')
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Enter a value for ([^\r\n]{1,60}[^.\r\n\s])\.?$/.test(trimmed)) {
+      const fieldMap = { 'server hostname': '服务器主机名', 'server url': '服务器 URL' };
+      const fixed = trimmed.replace(/^Enter a value for ([^\r\n]{1,60}[^.\r\n\s])\.?$/, (_m, field) => padCjk('请为', fieldMap[field.toLowerCase()] || field, '输入值。'));
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Already saved in ([^\r\n]{1,80})$/.test(trimmed) && !/^(?:cache|memory|disk|db|database|redis|localStorage)$/i.test(trimmed.slice('Already saved in '.length))) {
+      const fixed = trimmed.replace(/^Already saved in ([^\r\n]{1,80})$/, (_m, loc) => padCjk('已保存于', loc, ''));
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Messaging subagents isn['’]t supported in ([^\r\n]{1,60}) conversations yet\.?$/.test(trimmed)) {
+      const surfaceMap = { remote: '远程', 'personal agents': '个人智能体', 'team agents': '团队智能体', cloud: '云端' };
+      const fixed = trimmed.replace(
+        /^Messaging subagents isn['’]t supported in ([^\r\n]{1,60}) conversations yet\.?$/,
+        (_m, scope) => padCjk('', surfaceMap[scope.toLowerCase()] || scope, '对话暂不支持向子智能体发送消息。')
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Click again in ([^\r\n]{1,60}[^.\r\n\s])\.?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Click again in ([^\r\n]{1,60}[^.\r\n\s])\.?$/,
+        (_m, app) => (app === 'the app' ? '请在应用内再次点击。' : padCjk('请在', app, '中再次点击。'))
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Clone from ([^\r\n/]{1,80})$/.test(trimmed)) {
+      const lowerExact = lowerDictionary.get(trimmed.toLowerCase());
+      if (lowerExact !== undefined) {
+        cacheSet(trimmed, lowerExact);
+        return replaceTrimmed(text, trimmed, lowerExact);
+      }
+      const hostMap = { remote: '远程', 'this computer': '本机' };
+      const fixed = trimmed.replace(/^Clone from ([^\r\n/]{1,80})$/, (_m, host) => padCjk('从', hostMap[host.toLowerCase()] || host, '克隆'));
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^(Organization|Project ID|Location):\s*([^\r\n]{1,120})$/.test(trimmed)) {
+      const kMap = { Organization: '组织', 'Project ID': '项目 ID', Location: '位置' };
+      const fixed = trimmed.replace(/^(Organization|Project ID|Location):\s*([^\r\n]{1,120})$/, (_m, k, v) => kMap[k] + '：' + v);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^([<>~]?\d[\d.,]*[KkMm]?)\s+users$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^([<>~]?\d[\d.,]*[KkMm]?)\s+users$/, (_m, n) => n + ' 名用户');
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Answered:\s*[“"]([^\r\n]{1,120})[”"]$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^Answered:\s*[“"]([^\r\n]{1,120})[”"]$/, (_m, ans) => '已回答：“' + ans + '”');
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Live browser view unavailable:\s*(.+)$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^Live browser view unavailable:\s*(.+)$/, (_m, reason) => '实时浏览器视图不可用：' + reason);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Live browser (prepare|ui_state) failed with HTTP (\d+)$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Live browser (prepare|ui_state) failed with HTTP (\d+)$/,
+        (_m, kind, code) => '实时浏览器 ' + kind + ' 请求失败（HTTP ' + code + '）'
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Couldn['’]t delete cookies for ([^\r\n]{1,160}[^.\r\n\s])\. Try again\.?$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^Couldn['’]t delete cookies for ([^\r\n]{1,160}[^.\r\n\s])\. Try again\.?$/,
+        (_m, site) => padCjk('无法删除', site, '的 Cookie，请重试。')
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^No settings match [“"]?([^\r\n”"]{1,120})[”"]?$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^No settings match [“"]?([^\r\n”"]{1,120})[”"]?$/, (_m, q) => '没有匹配“' + q + '”的设置');
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Gemini ([0-9a-z,\s-]{1,80}) limits?$/i.test(trimmed)) {
+      const mWin = trimmed.match(/^Gemini ([0-9a-z,\s-]{1,80}) limits?$/i);
+      const rawParts = mWin[1].trim().split(/(?:,\s*|\s+and\s+)/i).filter(Boolean);
+      const unitMap = { second: '秒', minute: '分钟', hour: '小时', day: '天' };
+      let allValid = rawParts.length > 0;
+      const cnParts = [];
+      for (let wi = 0; wi < rawParts.length; wi++) {
+        const low = rawParts[wi].trim().toLowerCase();
+        if (low === 'daily') cnParts.push('每日');
+        else if (low === 'weekly') cnParts.push('每周');
+        else {
+          const um = low.match(/^(\d+)-(second|minute|hour|day)$/);
+          if (!um) { allValid = false; break; }
+          cnParts.push(um[1] + ' ' + unitMap[um[2]]);
+        }
+      }
+      if (allValid) {
+        const fixed = 'Gemini ' + cnParts.join('与') + '限额';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }
+
+    if (/^([^·\r\n]{1,80}) · Expires ([^\r\n(]{1,40}) \((\d+)d left\)$/.test(trimmed)) {
+      const fixed = trimmed.replace(
+        /^([^·\r\n]{1,80}) · Expires ([^\r\n(]{1,40}) \((\d+)d left\)$/,
+        (_m, cov, dt, days) => {
+          const covTrim = cov.trim();
+          const covCn = Object.prototype.hasOwnProperty.call(dictionary, covTrim)
+            ? dictionary[covTrim]
+            : (lowerDictionary.get(covTrim.toLowerCase()) || covTrim);
+          return covCn + ' · ' + dt.trim() + ' 过期（剩余 ' + days + ' 天）';
+        }
+      );
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^Could not load the app view:\s*([^\r\n]{1,240})$/.test(trimmed)) {
+      const fixed = trimmed.replace(/^Could not load the app view:\s*([^\r\n]{1,240})$/, (_m, msg) => '无法加载应用视图：' + msg);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+
+    if (/^([A-Za-z0-9._-]{1,100}) uploaded$/.test(trimmed)) {
+      const mUp = trimmed.match(/^([A-Za-z0-9._-]{1,100}) uploaded$/);
+      if (/[._-]/.test(mUp[1])) {
+        const fixed = '已上传 ' + mUp[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }
     // 5. 大小写不敏感词典查找与末尾标点剥离重拼（O(1)，命中写入 stringCache）
     const caseInsensitiveHit = lowerDictionary.get(trimmed.toLowerCase());
     if (caseInsensitiveHit !== undefined) {
@@ -5631,15 +6390,35 @@
         }
         slots.push({ type: 'text', node: child });
       } else if (child.nodeType === Node.ELEMENT_NODE) {
-        if (!child.childNodes || child.childNodes.length !== 1 || !child.firstChild || child.firstChild.nodeType !== Node.TEXT_NODE) {
+        let leafTextNode = null;
+        if (child.childNodes && child.childNodes.length === 1 && child.firstChild) {
+          if (child.firstChild.nodeType === Node.TEXT_NODE) {
+            leafTextNode = child.firstChild;
+          } else if (
+            child.firstChild.nodeType === Node.ELEMENT_NODE &&
+            child.firstChild.childNodes &&
+            child.firstChild.childNodes.length === 1 &&
+            child.firstChild.firstChild &&
+            child.firstChild.firstChild.nodeType === Node.TEXT_NODE
+          ) {
+            // 兼容一层嵌套包装元素（如 <span><a>your Google AI Studio key</a></span> / <span><a>Google Chrome</a></span>）
+            leafTextNode = child.firstChild.firstChild;
+          }
+        }
+        if (!leafTextNode) {
           return false;
         }
         const anchorTag = (child.tagName || '').toUpperCase();
-        const isProtectedAnchor = CODE_OR_LITERAL_TAGS.has(anchorTag) || shouldSkipNode(child);
+        const innerTag = leafTextNode.parentElement ? (leafTextNode.parentElement.tagName || '').toUpperCase() : anchorTag;
+        const isProtectedAnchor =
+          CODE_OR_LITERAL_TAGS.has(anchorTag) ||
+          CODE_OR_LITERAL_TAGS.has(innerTag) ||
+          shouldSkipNode(child);
         slots.push({
           type: 'anchor',
           node: child,
-          anchorText: child.firstChild.nodeValue.trim(),
+          leafTextNode,
+          anchorText: leafTextNode.nodeValue.trim(),
           isProtectedAnchor
         });
       } else {
@@ -5823,6 +6602,251 @@
           return true;
         }
       }
+      // 兼容 v2.38.0 多 TextNode React 组合句（不改节点结构、保护动态插值节点）：
+      // 1) 上下文窗口百分比 / 敏感操作确认回执键值行 / 备用重置可用计数 / MCP App 视图报错
+      if (children.length === 2 && children.every(c => c.nodeType === Node.TEXT_NODE)) {
+        const raw0 = children[0].nodeValue || '';
+        const c0 = raw0.trim();
+        const c1 = children[1].nodeValue || '';
+        if (/^\d+$/.test(c0) && (c1 === '% used' || c1 === '% 已使用')) {
+          translatedNodes.set(children[0], raw0);
+          setTextNodeValueIfChanged(children[1], '% 已使用');
+          return true;
+        }
+        if (/^\d+$/.test(c0) && (c1 === ' available' || c1 === ' 次可用')) {
+          translatedNodes.set(children[0], raw0);
+          setTextNodeValueIfChanged(children[1], ' 次可用');
+          return true;
+        }
+        if (c1 === ':' || c1 === '') {
+          const receiptLabelMap = {
+            Action: '操作：',
+            App: '应用：',
+            Window: '窗口：',
+            Element: '元素：',
+            'Text to type': '输入文本：',
+            'Text to send': '发送文本：',
+            To: '收件方：',
+            Site: '站点：',
+          };
+          if (c1 === ':' && Object.prototype.hasOwnProperty.call(receiptLabelMap, raw0)) {
+            setTextNodeValueIfChanged(children[0], receiptLabelMap[raw0]);
+            setTextNodeValueIfChanged(children[1], '');
+            return true;
+          }
+          if (c1 === '' && /^(操作|应用|窗口|元素|输入文本|发送文本|收件方|站点)：$/.test(raw0)) {
+            translatedNodes.set(children[0], raw0);
+            translatedNodes.set(children[1], '');
+            return true;
+          }
+        }
+        if (raw0 === 'Could not load the app view: ' || raw0 === '无法加载应用视图：') {
+          setTextNodeValueIfChanged(children[0], '无法加载应用视图：');
+          translatedNodes.set(children[1], c1);
+          return true;
+        }
+      }
+      // 2) v2.38.0 三段 TextNode：Import cookies from Chrome / Always isn't offered / Finish in / Already turned on / Error: Artifacts from
+      if (children.length === 3 && children.every(c => c.nodeType === Node.TEXT_NODE)) {
+        const t0 = children[0].nodeValue || '';
+        const t1 = children[1].nodeValue || '';
+        const t2 = children[2].nodeValue || '';
+        if ((t0 === 'Import cookies from Chrome (' || t0 === '从 Chrome 导入 Cookie（') && (t2 === ')' || t2 === '）')) {
+          setTextNodeValueIfChanged(children[0], '从 Chrome 导入 Cookie（');
+          translatedNodes.set(children[1], t1);
+          setTextNodeValueIfChanged(children[2], '）');
+          return true;
+        }
+        if (
+          (t0 === "Always isn't offered for " || t0 === '不支持设置“始终允许”：') &&
+          (t2 === ': it can reach your messages, files or the web.' || t2 === '——它可访问您的消息、文件或网络。')
+        ) {
+          setTextNodeValueIfChanged(children[0], '不支持设置“始终允许”：');
+          translatedNodes.set(children[1], t1);
+          setTextNodeValueIfChanged(children[2], '——它可访问您的消息、文件或网络。');
+          return true;
+        }
+        if (
+          (t0 === "You're in control — the agent has stopped. Finish in " || t0 === '由您接管中——智能体已停止。请在以下应用中完成操作：') &&
+          (t2 === ', then message the agent if you want it to continue.' || t2 === '，如需智能体继续执行请再发消息。')
+        ) {
+          setTextNodeValueIfChanged(children[0], '由您接管中——智能体已停止。请在以下应用中完成操作：');
+          if (t1.trim() === 'the app') {
+            setTextNodeValueIfChanged(children[1], '该应用');
+          } else {
+            translatedNodes.set(children[1], t1);
+          }
+          setTextNodeValueIfChanged(children[2], '，如需智能体继续执行请再发消息。');
+          return true;
+        }
+        if ((t0 === 'Already turned on ' || t0 === '已开启 ') && (t2 === '?' || t2 === '？')) {
+          setTextNodeValueIfChanged(children[0], '已开启 ');
+          const midCn = translateString(t1);
+          if (midCn && midCn !== t1) {
+            setTextNodeValueIfChanged(children[1], midCn);
+          } else {
+            translatedNodes.set(children[1], t1);
+          }
+          setTextNodeValueIfChanged(children[2], '？');
+          return true;
+        }
+        if (
+          (t0 === 'Error: Artifacts from ' || t0 === '错误：来自') &&
+          (t2 === ' conversations are not available here.' || t2 === '对话的产物在此处不可用。')
+        ) {
+          const sMap = { remote: '远程', 'personal agents': '个人智能体', 'team agents': '团队智能体', cloud: '云端' };
+          const midCn = sMap[t1.trim().toLowerCase()] || t1;
+          setTextNodeValueIfChanged(children[0], '错误：来自');
+          setTextNodeValueIfChanged(children[1], midCn);
+          setTextNodeValueIfChanged(children[2], '对话的产物在此处不可用。');
+          return true;
+        }
+        if (
+          (t0 === 'You have ' || t0 === '您拥有 ' || t0 === '您拥有') &&
+          (t2.trim() === '— use it now to restore 100%.' || t2 === '——立即使用以恢复至 100%。')
+        ) {
+          const itemTrim = t1.trim();
+          const itemCn = itemTrim === 'a banked reset' ? '1 次备用重置' : translateString(itemTrim);
+          setTextNodeValueIfChanged(children[0], /^[\u4e00-\u9fff]/.test(itemCn) ? '您拥有' : '您拥有 ');
+          setTextNodeValueIfChanged(children[1], itemCn);
+          setTextNodeValueIfChanged(children[2], '——立即使用以恢复至 100%。');
+          return true;
+        }
+        if (
+          t1.trim() &&
+          (t0 === "Couldn't delete cookies for " || t0 === 'Couldn’t delete cookies for ' || t0 === '无法删除 ') &&
+          (t2 === '. Try again.' || t2 === ' 的 Cookie，请重试。')
+        ) {
+          setTextNodeValueIfChanged(children[0], '无法删除 ');
+          translatedNodes.set(children[1], t1);
+          setTextNodeValueIfChanged(children[2], ' 的 Cookie，请重试。');
+          return true;
+        }
+        if (
+          (t0 === 'No sites match “' || t0 === 'No sites match "' || t0 === '没有匹配“') &&
+          (t2 === '”.' || t2 === '".' || t2 === '”的站点。')
+        ) {
+          setTextNodeValueIfChanged(children[0], '没有匹配“');
+          translatedNodes.set(children[1], t1);
+          setTextNodeValueIfChanged(children[2], '”的站点。');
+          return true;
+        }
+      }
+      // 2b) v2.38.0 四段 TextNode：Banked Reset 横幅 / Finish in {app} / Could not load {name}: {msg}
+      if (children.length === 4 && children.every(c => c.nodeType === Node.TEXT_NODE)) {
+        const b0 = children[0].nodeValue || '';
+        const b1 = children[1].nodeValue || '';
+        const b2 = children[2].nodeValue || '';
+        const b3 = children[3].nodeValue || '';
+        if (
+          (b0 === 'You have ' || b0 === '您拥有 ' || b0 === '您拥有') &&
+          (b3 === '— use it now to restore 100%.' || b3 === '——立即使用以恢复至 100%。')
+        ) {
+          const itemTrim = b1.trim();
+          const itemCn = itemTrim === 'a banked reset' ? '1 次备用重置' : translateString(itemTrim);
+          setTextNodeValueIfChanged(children[0], /^[\u4e00-\u9fff]/.test(itemCn) ? '您拥有' : '您拥有 ');
+          setTextNodeValueIfChanged(children[1], itemCn);
+          setTextNodeValueIfChanged(children[2], '');
+          setTextNodeValueIfChanged(children[3], '——立即使用以恢复至 100%。');
+          return true;
+        }
+        if (
+          (b0 === "You're in control — the agent has stopped. Finish in" || b0 === 'You’re in control — the agent has stopped. Finish in' || b0 === '由您接管中——智能体已停止。请在' || b0 === '由您接管中——智能体已停止。请在 ') &&
+          (b1 === ' ' || b1 === '') &&
+          b2.trim() &&
+          (b3 === ', then message the agent if you want it to continue.' || b3 === '中完成操作，如需智能体继续执行请再发消息。' || b3 === ' 中完成操作，如需智能体继续执行请再发消息。')
+        ) {
+          const appTrim = b2.trim();
+          const isGenericApp = appTrim === 'the app' || appTrim === '该应用';
+          setTextNodeValueIfChanged(children[0], isGenericApp ? '由您接管中——智能体已停止。请在' : '由您接管中——智能体已停止。请在 ');
+          setTextNodeValueIfChanged(children[1], '');
+          if (isGenericApp) {
+            setTextNodeValueIfChanged(children[2], '该应用');
+          } else {
+            translatedNodes.set(children[2], b2);
+          }
+          setTextNodeValueIfChanged(children[3], isGenericApp ? '中完成操作，如需智能体继续执行请再发消息。' : ' 中完成操作，如需智能体继续执行请再发消息。');
+          return true;
+        }
+        if (
+          (b0 === 'Could not load ' || b0 === '无法加载 ') &&
+          b1.trim() &&
+          (b2 === ': ' || b2 === '：')
+        ) {
+          setTextNodeValueIfChanged(children[0], '无法加载 ');
+          translatedNodes.set(children[1], b1);
+          setTextNodeValueIfChanged(children[2], '：');
+          translatedNodes.set(children[3], b3);
+          return true;
+        }
+      }
+      // 3) v2.38.0 五段 TextNode：上下文 Token 用量 & 敏感操作确认提示
+      if (children.length === 5 && children.every(c => c.nodeType === Node.TEXT_NODE)) {
+        const p0 = children[0].nodeValue || '';
+        const p1 = children[1].nodeValue || '';
+        const p2 = children[2].nodeValue || '';
+        const p3 = children[3].nodeValue || '';
+        const p4 = children[4].nodeValue || '';
+        if (
+          (p1 === ' of' || p1 === ' / ') &&
+          (p2 === ' ' || p2 === '') &&
+          (p4 === ' tokens' || p4 === ' Token')
+        ) {
+          translatedNodes.set(children[0], p0);
+          setTextNodeValueIfChanged(children[1], ' / ');
+          setTextNodeValueIfChanged(children[2], '');
+          translatedNodes.set(children[3], p3);
+          setTextNodeValueIfChanged(children[4], ' Token');
+          return true;
+        }
+        if (
+          (p2 === 'Open ' || p2 === '请打开 ' || p2 === '请打开') &&
+          (p4 === ' to approve or take over.' || p4 === ' 以批准或接管。' || p4 === '以批准或接管。')
+        ) {
+          const headCn = translateString(p0);
+          setTextNodeValueIfChanged(children[0], headCn);
+          setTextNodeValueIfChanged(children[1], '');
+          const isGenericApp = p3.trim() === 'the app' || p3.trim() === '应用';
+          if (isGenericApp) {
+            setTextNodeValueIfChanged(children[2], '请打开');
+            setTextNodeValueIfChanged(children[3], '应用');
+            setTextNodeValueIfChanged(children[4], '以批准或接管。');
+          } else {
+            setTextNodeValueIfChanged(children[2], '请打开 ');
+            translatedNodes.set(children[3], p3);
+            setTextNodeValueIfChanged(children[4], ' 以批准或接管。');
+          }
+          return true;
+        }
+      }
+      // 4) v2.38.0 七段 TextNode：Delete All {agents} Data? 确认弹窗正文
+      if (children.length === 7 && children.every(c => c.nodeType === Node.TEXT_NODE)) {
+        const d0 = children[0].nodeValue || '';
+        const d2 = children[2].nodeValue || '';
+        const d4 = children[4].nodeValue || '';
+        const d6 = children[6].nodeValue || '';
+        if (
+          (d0 === 'This permanently deletes all of your ' || d0 === '此操作将永久删除您的所有') &&
+          (d2.startsWith(' conversations, projects, scheduled tasks') || d2.startsWith('对话、项目、定时任务')) &&
+          (d4.includes('Data in the desktop app and your Google account') || d4.includes('桌面应用和您的 Google 账户中的数据'))
+        ) {
+          const aMap = {
+            'remote agents': '远程智能体',
+            'personal agents': '个人智能体',
+            'team agents': '团队智能体',
+            'cloud agents': '云端智能体',
+          };
+          const mapAgent = (raw) => aMap[raw.trim().toLowerCase()] || translateString(raw.trim());
+          setTextNodeValueIfChanged(children[0], '此操作将永久删除您的所有');
+          setTextNodeValueIfChanged(children[1], mapAgent(children[1].nodeValue || ''));
+          setTextNodeValueIfChanged(children[2], '对话、项目、定时任务、已连接插件和设置，并停止所有正在运行的');
+          setTextNodeValueIfChanged(children[3], mapAgent(children[3].nodeValue || ''));
+          setTextNodeValueIfChanged(children[4], '。此操作无法撤销。桌面应用和您的 Google 账户中的数据不受影响，之后您仍可继续使用');
+          setTextNodeValueIfChanged(children[5], mapAgent(children[5].nodeValue || ''));
+          setTextNodeValueIfChanged(children[6], d6.includes('afterwards') || d6 === '。' ? '。' : d6);
+          return true;
+        }
+      }
       return false;
     }
 
@@ -5898,11 +6922,12 @@
       }
       if (g < anchors.length) {
         const anc = anchors[g];
-        if (anc.newAnchorText) {
-          setTextNodeValueIfChanged(anc.node.firstChild, anc.newAnchorText);
-        } else if (anc.node.firstChild && anc.node.firstChild.nodeType === Node.TEXT_NODE) {
+        const targetLeaf = anc.leafTextNode || anc.node.firstChild;
+        if (anc.newAnchorText && targetLeaf && targetLeaf.nodeType === Node.TEXT_NODE) {
+          setTextNodeValueIfChanged(targetLeaf, anc.newAnchorText);
+        } else if (targetLeaf && targetLeaf.nodeType === Node.TEXT_NODE) {
           // 显式记录原样保留的英文锚点，防止后续 translateNode 递归误译其内部名称（如对话/项目名 "Settings" / "Plan"）
-          translatedNodes.set(anc.node.firstChild, anc.node.firstChild.nodeValue);
+          translatedNodes.set(targetLeaf, targetLeaf.nodeValue);
         }
       }
     }
@@ -6181,6 +7206,46 @@
     if (mInstall && !/\b(?:or|and|to|in|from|with|for|into|on|by)\b/i.test(mInstall[1])) {
       const targetCn = translateString(mInstall[1]);
       const fixed = '安装 ' + targetCn;
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+    const mPermFor = trimmed.match(/^Permission for ([^\r\n]{1,80})$/);
+    if (mPermFor) {
+      const app = mPermFor[1];
+      const fixed = app + (/[\u4e00-\u9fff]$/.test(app) ? '的权限' : ' 的权限');
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+    const mUploadRemote = trimmed.match(/^Upload ([^\r\n]{1,80}) to Remote$/);
+    if (mUploadRemote) {
+      const name = mUploadRemote[1];
+      const fixed = '将 ' + name + ' 上传至远程';
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+    const mRelaunch = trimmed.match(/^Relaunch ([^\r\n]{1,80}) for ([^\r\n]{1,80})$/);
+    if (mRelaunch) {
+      const fixed = '为 ' + mRelaunch[2] + ' 重新启动 ' + mRelaunch[1];
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+    const mCookiesFor = trimmed.match(/^(Import|Update) cookies for ([^\r\n]{1,120})$/);
+    if (mCookiesFor) {
+      const fixed = (mCookiesFor[1] === 'Import' ? '导入 ' : '更新 ') + mCookiesFor[2] + ' 的 Cookie';
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+    const mTrust = trimmed.match(/^Trust ([^\r\n]{1,160})$/);
+    if (mTrust) {
+      const fixed = '信任 ' + mTrust[1];
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+    const mMoreActions = trimmed.match(/^More actions for ([^\r\n]{1,120})$/);
+    if (mMoreActions) {
+      const target = mMoreActions[1];
+      const fixed = target + (/[\u4e00-\u9fff]$/.test(target) ? '的更多操作' : ' 的更多操作');
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+    const mFilterSkills = trimmed.match(/^Filter skills and rules:\s*([^\r\n]{1,60})$/);
+    if (mFilterSkills) {
+      const catRaw = mFilterSkills[1].trim();
+      const catMap = { All: '全部', Personal: '个人', Workspace: '工作区', Global: '全局', 'Built-in': '内置', Plugin: '插件', Remote: '远程', Local: '本地' };
+      const fixed = '筛选技能与规则：' + (catMap[catRaw] || translateString(catRaw));
       return replaceTrimmed(text, trimmed, fixed);
     }
     return text;
@@ -6623,7 +7688,7 @@
     if (typeof window === 'undefined' || typeof Element === 'undefined' || window.__agySidebarDragFixInstalled) return;
     window.__agySidebarDragFixInstalled = true;
 
-    const NON_PROJECT_DROP_IDS = new Set(['all', 'main-section-header', 'pinned', 'section-coordinator', 'standalone']);
+    const NON_PROJECT_DROP_IDS = new Set(['all', 'main-section-header', 'pinned', 'section-coordinator', 'section-team-agents', 'standalone']);
 
     function isProjectSectionWrapper(el) {
       if (!el || typeof el.hasAttribute !== 'function' || !el.hasAttribute('data-sidebar-section-drop-id') || !el.hasAttribute('data-index')) {

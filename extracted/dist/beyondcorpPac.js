@@ -44,6 +44,7 @@ const electron_1 = require("electron");
 const fs = __importStar(require("fs"));
 const os = __importStar(require("os"));
 const path = __importStar(require("path"));
+const chromePaths_1 = require("./chromePaths");
 const scriptJail_1 = require("./scriptJail");
 /**
  * Chrome Web Store / enterprise force-installed extension IDs for the BeyondCorp
@@ -97,45 +98,10 @@ function isNonEmptyRegularFile(filePath) {
  * channel priority order (Stable, Beta, Canary/Unstable).
  */
 function getChromeUserDataDirs(platform = process.platform, appDataPath, localAppDataPath = process.env.LOCALAPPDATA, homePath = os.homedir()) {
-    switch (platform) {
-        case 'darwin': {
-            const base = appDataPath ?? resolveDefaultAppDataPath();
-            if (!base) {
-                return [];
-            }
-            return [
-                path.join(base, 'Google', 'Chrome'),
-                path.join(base, 'Google', 'Chrome Beta'),
-                path.join(base, 'Google', 'Chrome Canary'),
-            ];
-        }
-        case 'linux': {
-            const base = appDataPath ?? resolveDefaultAppDataPath();
-            if (!base) {
-                return [];
-            }
-            return [
-                path.join(base, 'google-chrome'),
-                path.join(base, 'google-chrome-beta'),
-                path.join(base, 'google-chrome-unstable'),
-            ];
-        }
-        case 'win32': {
-            const base = localAppDataPath ||
-                appDataPath ||
-                (homePath ? path.join(homePath, 'AppData', 'Local') : '');
-            if (!base) {
-                return [];
-            }
-            return [
-                path.join(base, 'Google', 'Chrome', 'User Data'),
-                path.join(base, 'Google', 'Chrome Beta', 'User Data'),
-                path.join(base, 'Google', 'Chrome SxS', 'User Data'),
-            ];
-        }
-        default:
-            return [];
-    }
+    const effectiveAppData = platform === 'darwin' || platform === 'linux'
+        ? (appDataPath ?? resolveDefaultAppDataPath())
+        : appDataPath;
+    return (0, chromePaths_1.getChromeUserDataDirs)(platform, effectiveAppData, localAppDataPath, homePath);
 }
 /**
  * Scans candidate Chrome `User Data` directories for the unpacked BeyondCorp

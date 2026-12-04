@@ -235,7 +235,19 @@ function prefetchShellEnv() {
  */
 async function startLanguageServer(port, csrf, options = {}) {
     const { headless, hostBridgeUrl, hostBridgeToken, wsl } = options;
-    const loginShellEnv = await shellEnvReads.take();
+    const [loginShellEnv, wslEnvExports] = await Promise.all([
+        shellEnvReads.take(),
+        wsl
+            ? (0, wsl_1.resolveWslServerEnvironment)({
+                distro: wsl.distro,
+                hostEnv: process.env,
+                loadDistroLoginEnv: wsl_1.loadWslLoginShellEnv,
+                resolveSystemProxy: typeof electron_1.session?.defaultSession?.resolveProxy === 'function'
+                    ? (url) => electron_1.session.defaultSession.resolveProxy(url)
+                    : undefined,
+            })
+            : Promise.resolve(''),
+    ]);
     if (_intentionalTermination) {
         throw new Error('Language server startup aborted during shutdown');
     }
@@ -269,15 +281,23 @@ async function startLanguageServer(port, csrf, options = {}) {
             // --exit_on_stdin_close ties the LS lifetime to our stdin pipe
             args.push('--exit_on_stdin_close');
             spawnCmd = wsl_1.WSL_EXE;
-            spawnArgs = (0, wsl_1.wslShellArgs)(wsl.distro, `ANTIGRAVITY_VSCODE_HOST=1 exec "${wsl.binaryPath}" "$@"`, args);
+            const wslBootstrap = wslEnvExports
+                ? `eval "$${wsl_1.WSL_ENV_EXPORTS_VAR}"; unset ${wsl_1.WSL_ENV_EXPORTS_VAR}; ANTIGRAVITY_VSCODE_HOST=1 exec "${wsl.binaryPath}" "$@"`
+                : `ANTIGRAVITY_VSCODE_HOST=1 exec "${wsl.binaryPath}" "$@"`;
+            spawnArgs = (0, wsl_1.wslShellArgs)(wsl.distro, wslBootstrap, args);
         }
         // Electron apps don't inherit shell environment variables when they are not launched through the terminal.
         // We need to load the shell env explicitly so the language server can discover tools in the user's environment.
         const env = { ...process.env, ...loginShellEnv };
+        delete env[wsl_1.WSL_ENV_EXPORTS_VAR];
         env['ANTIGRAVITY_SERVER_CSRF_TOKEN'] = csrf;
         env['AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP'] = '1';
         if (wsl) {
             (0, authBootstrap_1.appendWslAuthEnvForwarding)(env);
+            if (wslEnvExports) {
+                env[wsl_1.WSL_ENV_EXPORTS_VAR] = wslEnvExports;
+                (0, authBootstrap_1.appendWslEnvForwarding)(env, `${wsl_1.WSL_ENV_EXPORTS_VAR}/u`);
+            }
         }
         if (electron_1.app.commandLine?.hasSwitch?.('remote-debugging-port')) {
             // Pass the path without reading it so LS discovers the opt-in debug port lazily.

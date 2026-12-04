@@ -25,6 +25,9 @@ function registerComputerActuator(o) {
         maxConfinementVersion: o.maxConfinementVersion,
         script: o.script,
         scriptTimeoutMs: o.scriptTimeoutMs,
+        ...(o.confirmation ? { confirmation: o.confirmation } : {}),
+        ...(o.appPolicy ? { appPolicy: o.appPolicy } : {}),
+        ...(o.axDiff ? { axDiff: o.axDiff } : {}),
         log: o.log,
     });
     handler.register(o.client);
@@ -39,14 +42,25 @@ function registerComputerActuator(o) {
         stopAgent: (actorId) => {
             handler.stopAgent(actorId);
         },
+        takeOverAgent: (actorId) => {
+            handler.takeOverAgent(actorId);
+        },
         pauseAgent: (actorId) => {
             handler.pauseAgent(actorId);
         },
         resumeAgent: (actorId) => handler.resumeAgent(actorId),
         reportHealth: (health) => handler.reportHealth(health),
         refreshHello: () => handler.refreshHello(),
+        onAppPoliciesChanged: () => handler.onAppPoliciesChanged(),
         setEnabled: (on) => handler.setEnabled(on),
         state: () => handler.state(),
+        confirmations: {
+            get: (displayId, viewer) => {
+                const op = handler.parked.noteShown(displayId, viewer);
+                return op ? parkedView(op) : undefined;
+            },
+            record: (displayId, choice, viewer) => handler.parked.record(displayId, choice, viewer),
+        },
         dispose: async () => {
             if (timer !== undefined) {
                 clearInterval(timer);
@@ -55,4 +69,16 @@ function registerComputerActuator(o) {
             await handler.dispose();
         },
     };
+}
+function parkedView(op) {
+    const v = {
+        displayId: op.displayId,
+        receipt: { ...op.receipt },
+        canApprove: op.canApprove,
+        expiresAtMs: op.expiresAtMs,
+    };
+    if (op.crop) {
+        v.crop = { ...op.crop, png: op.crop.png.slice() };
+    }
+    return v;
 }

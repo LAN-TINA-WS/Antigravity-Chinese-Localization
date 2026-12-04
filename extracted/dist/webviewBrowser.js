@@ -2301,6 +2301,7 @@ function configureWebviewBrowserContents(contents, options) {
     let lastPopupInitialUrl = '';
     let lastPopupOpenerOrigin;
     let lastPopupHostUrl;
+    let popupOpenedWhileVisible = false;
     let popupOpenedWhileUnmuted = false;
     let hasCommittedWebviewNavigation = false;
     let inFlightWebviewOrigin;
@@ -2315,6 +2316,17 @@ function configureWebviewBrowserContents(contents, options) {
         maybeOpenExternal,
         now,
     });
+    const readGuestVisible = () => {
+        if (!options?.isVisible) {
+            return undefined;
+        }
+        try {
+            return Boolean(options.isVisible());
+        }
+        catch {
+            return undefined;
+        }
+    };
     const stopPopupVisibilityTimer = () => {
         if (popupVisibilityTimer !== null) {
             clearInterval(popupVisibilityTimer);
@@ -2322,6 +2334,7 @@ function configureWebviewBrowserContents(contents, options) {
         }
         lastPopupOpenerOrigin = undefined;
         lastPopupHostUrl = undefined;
+        popupOpenedWhileVisible = false;
         popupOpenedWhileUnmuted = false;
     };
     const closeActivePopups = () => {
@@ -2348,8 +2361,13 @@ function configureWebviewBrowserContents(contents, options) {
                 stopPopupVisibilityTimer();
                 return;
             }
+            const hiddenByDirectVisibility = popupOpenedWhileVisible && readGuestVisible() === false;
+            const hiddenByLegacyAudioProxy = !options?.isVisible &&
+                popupOpenedWhileUnmuted &&
+                contents.isAudioMuted?.() === true;
             if (contents.isDestroyed?.() ||
-                (popupOpenedWhileUnmuted && contents.isAudioMuted?.() === true)) {
+                hiddenByDirectVisibility ||
+                hiddenByLegacyAudioProxy) {
                 closeActivePopups();
             }
         }, 200);
@@ -2830,7 +2848,15 @@ function configureWebviewBrowserContents(contents, options) {
     contents.on?.('did-create-window', (childWindow, details) => {
         (0, utils_1.markWebviewPopupWindow)(childWindow);
         activePopups.add(childWindow);
-        popupOpenedWhileUnmuted = contents.isAudioMuted?.() === false;
+        if (options?.isVisible) {
+            popupOpenedWhileVisible =
+                popupOpenedWhileVisible || readGuestVisible() === true;
+            popupOpenedWhileUnmuted = false;
+        }
+        else {
+            popupOpenedWhileVisible = false;
+            popupOpenedWhileUnmuted = contents.isAudioMuted?.() === false;
+        }
         lastPopupOpenerOrigin = lastPopupOpenerOrigin ?? getOpenerOrigin();
         lastPopupHostUrl = lastPopupHostUrl ?? host?.getURL?.();
         ensurePopupVisibilityTimer();

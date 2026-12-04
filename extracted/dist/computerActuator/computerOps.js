@@ -24,6 +24,7 @@ exports.healthKey = healthKey;
 exports.isPointerAction = isPointerAction;
 exports.geometryChanged = geometryChanged;
 exports.toDriverPolicy = toDriverPolicy;
+exports.isBackgroundWindowPointerAction = isBackgroundWindowPointerAction;
 exports.isForegroundAction = isForegroundAction;
 exports.isBackgroundAction = isBackgroundAction;
 exports.isForegroundBatch = isForegroundBatch;
@@ -98,6 +99,7 @@ exports.ERR_TEXT = {
     ABANDONED: 'ACTION_FAILED: the language server abandoned this request (cancelled, timed out, disconnected or superseded); remaining actions were not run.',
     TARGET_CHANGED_LOCKED: 'TARGET_CHANGED: that input would reach an app this batch does not hold (another agent may be working in it); call focus_app on the app you need first, then take a fresh screenshot.',
     AGENT_STOPPED: 'AGENT_STOPPED: the user stopped this agent in AGY. Stop now and return control to the parent agent; other agents may continue.',
+    AGENT_TAKEN_OVER: "AGENT_STOPPED: the user took over this agent's app. Stop now and return control to the parent agent; other agents may continue.",
     AGENT_PAUSED: "AGENT_PAUSED: the user took over this agent's app in the AGY Hub. Stop now and return control to the parent agent; you can be re-invoked after the user hands it back.",
     POINTER_BUSY: 'POINTER_BUSY: another computer subagent is using the mouse and keyboard. Do this step with background actions (bind_app, ax_snapshot, ax_*) if they can do it; otherwise stop and report back to the parent agent instead of retrying.',
 };
@@ -265,12 +267,19 @@ function isPointerAction(a) {
 }
 /** True if the live display no longer matches what the LS scaled against. */
 function geometryChanged(req, live) {
+    // Window-scoped pointer actions (window_id) fence themselves on their
+    // window's size (WINDOW_GEOMETRY_CHANGED), not on the display's.
+    const displayPointers = req.actions.some((a) => isPointerAction(a) && !(a.windowId > 0));
+    const windowPointers = req.actions.some((a) => isPointerAction(a) && a.windowId > 0);
     if (!req.expectedWidthPoints &&
         !req.expectedHeightPoints &&
         !req.expectedDisplayId) {
-        // No cached geometry is fine only for a batch without pointer actions
-        // (e.g. the first screenshot); pointer coordinates need a fence.
-        return req.actions.some(isPointerAction);
+        // No cached geometry is fine only for a batch without display-point
+        // pointer actions (e.g. the first screenshot); they need a fence.
+        return displayPointers;
+    }
+    if (windowPointers && !displayPointers) {
+        return false;
     }
     if (req.expectedDisplayId && req.expectedDisplayId !== live.displayId) {
         return true;
@@ -294,18 +303,41 @@ function toDriverPolicy(allowedAppIds, urlPolicy) {
     return policy;
 }
 /**
+ * Whether `a` is a window-scoped pointer action eligible for background-first
+ * routing when `ComputerHello.background_window_pointer` is active.
+ */
+function isBackgroundWindowPointerAction(a) {
+    if (!(a.windowId > 0)) {
+        return false;
+    }
+    switch (a.type) {
+        case computer_payload_pb_1.ComputerActionType.CLICK:
+        case computer_payload_pb_1.ComputerActionType.DOUBLE_CLICK:
+        case computer_payload_pb_1.ComputerActionType.RIGHT_CLICK:
+        case computer_payload_pb_1.ComputerActionType.DRAG:
+            return true;
+        case computer_payload_pb_1.ComputerActionType.SCROLL:
+            return a.hasPoint;
+        default:
+            return false;
+    }
+}
+/**
  * Foreground actions take over the screen, cursor or keyboard (and so need
  * control_desktop consent and arm takeover detection): FOCUS_APP, the pointer
- * actions, TYPE, KEY, SCROLL and SCREENSHOT. Background actions work through
- * an app's accessibility tree and window capture. WAIT is neutral. Any other
+ * actions, TYPE, KEY, SCROLL, SCREENSHOT and CLICK_REF. Background actions work through
+ * an app's accessibility tree and window capture. When `bgWindowPointer` is
+ * true (`ComputerHello.background_window_pointer`), window-scoped pointer ops
+ * (`window_id > 0`) are background-eligible too. WAIT is neutral. Any other
  * type (unspecified, or one this layer doesn't know) counts as foreground, so
  * it can only arm. The language server's computeriface uses the same table.
  */
-function isForegroundAction(a) {
-    return a.type !== computer_payload_pb_1.ComputerActionType.WAIT && !isBackgroundAction(a);
+function isForegroundAction(a, bgWindowPointer = false) {
+    return (a.type !== computer_payload_pb_1.ComputerActionType.WAIT &&
+        !isBackgroundAction(a, bgWindowPointer));
 }
 /** See {@link isForegroundAction}. */
-function isBackgroundAction(a) {
+function isBackgroundAction(a, bgWindowPointer = false) {
     switch (a.type) {
         case computer_payload_pb_1.ComputerActionType.BIND_APP:
         case computer_payload_pb_1.ComputerActionType.AX_SNAPSHOT:
@@ -313,10 +345,11 @@ function isBackgroundAction(a) {
         case computer_payload_pb_1.ComputerActionType.AX_SET_VALUE:
         case computer_payload_pb_1.ComputerActionType.AX_SELECT:
         case computer_payload_pb_1.ComputerActionType.AX_SCROLL:
+        case computer_payload_pb_1.ComputerActionType.AX_KEY:
         case computer_payload_pb_1.ComputerActionType.WINDOW_SCREENSHOT:
             return true;
         default:
-            return false;
+            return bgWindowPointer && isBackgroundWindowPointerAction(a);
     }
 }
 /**
@@ -324,16 +357,17 @@ function isBackgroundAction(a) {
  * `foreground` bit OR any foreground action here (a disagreement can only
  * arm, never disarm).
  */
-function isForegroundBatch(req) {
-    return req.foreground || req.actions.some(isForegroundAction);
+function isForegroundBatch(req, bgWindowPointer = false) {
+    return (req.foreground ||
+        req.actions.some((a) => isForegroundAction(a, bgWindowPointer)));
 }
 /** Whether the batch has any background action. */
-function hasBackgroundAction(req) {
-    return req.actions.some(isBackgroundAction);
+function hasBackgroundAction(req, bgWindowPointer = false) {
+    return req.actions.some((a) => isBackgroundAction(a, bgWindowPointer));
 }
 /** The confinement level the batch needs from the surface. */
-function requiredConfinement(req) {
-    return hasBackgroundAction(req)
+function requiredConfinement(req, bgWindowPointer = false) {
+    return hasBackgroundAction(req, bgWindowPointer)
         ? exports.BACKGROUND_CONFINEMENT_VERSION
         : exports.FOREGROUND_CONFINEMENT_VERSION;
 }
@@ -378,7 +412,19 @@ function toProtoWindowGeometry(appId, w) {
  * WAIT and unknown types.
  */
 function driverCallFor(a) {
-    const mods = { modifiers: [...a.modifiers] };
+    // Window-scoped coordinates (Hello window_coordinates): window_id on a
+    // pointer action makes its points window points of that window.
+    const win = a.windowId > 0
+        ? {
+            window: {
+                id: a.windowId,
+                appId: a.app,
+                expectedWidth: a.expectedWindowWidthPoints,
+                expectedHeight: a.expectedWindowHeightPoints,
+            },
+        }
+        : {};
+    const mods = { modifiers: [...a.modifiers], ...win };
     switch (a.type) {
         case computer_payload_pb_1.ComputerActionType.CLICK:
             return {
@@ -459,6 +505,8 @@ function driverCallFor(a) {
         }
         case computer_payload_pb_1.ComputerActionType.AX_PRESS:
             return { kind: 'axPress', ref: a.ref };
+        case computer_payload_pb_1.ComputerActionType.CLICK_REF:
+            return { kind: 'axPress', ref: a.ref, clickRef: true };
         case computer_payload_pb_1.ComputerActionType.AX_SET_VALUE:
             return { kind: 'axSetValue', ref: a.ref, text: a.text, confirm: a.confirm };
         case computer_payload_pb_1.ComputerActionType.AX_SELECT:
@@ -470,6 +518,8 @@ function driverCallFor(a) {
                 deltaXLines: clamp(a.scrollDx, -exports.MAX_SCROLL_LINES, exports.MAX_SCROLL_LINES),
                 deltaYLines: clamp(a.scrollDy, -exports.MAX_SCROLL_LINES, exports.MAX_SCROLL_LINES),
             };
+        case computer_payload_pb_1.ComputerActionType.AX_KEY:
+            return { kind: 'axKey', ref: a.ref, keys: a.keys };
         case computer_payload_pb_1.ComputerActionType.WINDOW_SCREENSHOT: {
             const call = {
                 kind: 'windowScreenshot',

@@ -33,13 +33,16 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.BUNDLED_HELPER_CONFINEMENT = exports.BUNDLED_HELPER_VERSION = exports.BUNDLED_HELPER_PROTOCOL = exports.persistedActuatorId = exports.makeActuatorId = exports.killSwitchEngaged = exports.KILL_SWITCH_FILE = exports.confinementCap = exports.clearSavedPause = void 0;
+exports.actuatorGrants = exports.BUNDLED_HELPER_CONFINEMENT = exports.BUNDLED_HELPER_VERSION = exports.BUNDLED_HELPER_PROTOCOL = exports.persistedActuatorId = exports.makeActuatorId = exports.killSwitchEngaged = exports.KILL_SWITCH_FILE = exports.confinementCap = exports.clearSavedPause = void 0;
 exports.computerUseEnabledAtStartup = computerUseEnabledAtStartup;
+exports.computerUseSupportedHere = computerUseSupportedHere;
 exports.previewSlotsAtStartup = previewSlotsAtStartup;
 exports.hubTccGrants = hubTccGrants;
 exports.electronHelperProbe = electronHelperProbe;
+exports.windowsIdleProbe = windowsIdleProbe;
 exports.idleHelperProbe = idleHelperProbe;
 exports.desktopHelperPath = desktopHelperPath;
+exports.windowsHubHelperArgs = windowsHubHelperArgs;
 exports.desktopScriptPath = desktopScriptPath;
 exports.desktopRtcPath = desktopRtcPath;
 exports.previewEnabled = previewEnabled;
@@ -48,8 +51,17 @@ exports.previewSidecarMissing = previewSidecarMissing;
 exports.configurePreviewWebRtc = configurePreviewWebRtc;
 exports.remoteViewEnabled = remoteViewEnabled;
 exports.computerPreview = computerPreview;
+exports.onComputerConfirmationAttention = onComputerConfirmationAttention;
+exports.getParkedConfirmation = getParkedConfirmation;
+exports.confirmParkedOp = confirmParkedOp;
+exports.appPolicies = appPolicies;
+exports.computerCodeIdentity = computerCodeIdentity;
+exports.appConsent = appConsent;
 exports.stopAllComputerAgents = stopAllComputerAgents;
 exports.stopComputerAgent = stopComputerAgent;
+exports.setComputerAgentAttention = setComputerAgentAttention;
+exports.syncComputerAgentAttention = syncComputerAgentAttention;
+exports.hubHelperArgs = hubHelperArgs;
 exports.registerComputerUse = registerComputerUse;
 exports.refreshComputerHello = refreshComputerHello;
 exports.onComputerUseTeardown = onComputerUseTeardown;
@@ -57,12 +69,18 @@ exports.unregisterComputerUse = unregisterComputerUse;
 const fs = __importStar(require("fs"));
 const path = __importStar(require("path"));
 const electron_1 = require("electron");
+const appPolicyStore_1 = require("./appPolicyStore");
+const appConsent_1 = require("./appConsent");
+const appPolicyHooks_1 = require("./appPolicyHooks");
+const macComputerDriver_1 = require("./macComputerDriver");
 const mainClient_1 = require("../actuator/mainClient");
 const config_1 = require("../desktopHost/config");
 const paths_1 = require("../paths");
 const storage_1 = require("../storage");
 const desktopHelper_1 = require("./desktopHelper");
+const actuatorGrants_1 = require("./actuatorGrants");
 const idleProbe_1 = require("./idleProbe");
+const computerTray_1 = require("./computerTray");
 const gate_1 = require("./gate");
 const host_1 = require("../desktopHost/host");
 const previewViewers_1 = require("./previewViewers");
@@ -80,17 +98,32 @@ function env() {
 }
 /**
  * Whether computer use starts in this run (src/computer/gate.ts): the
- * `enable-agy-hub-cua-macos` override in app storage, else the server flag
- * value mendelFlagSync cached there last run (AGY_ENABLE_CUA=1 in an
- * unpackaged build wins). Synchronous, so it can gate the pre-ready WebRTC
- * switch; read once per run.
+ * running OS's flag (`enable-agy-hub-cua-macos` / `enable-agy-hub-cua-windows`)
+ * as an override in app storage, else the server flag value mendelFlagSync
+ * cached there last run (AGY_ENABLE_CUA=1 in an unpackaged build wins).
+ * Synchronous, so it can gate the pre-ready WebRTC switch; read once per run.
  */
 function computerUseEnabledAtStartup() {
-    // The helper needs macOS 14 (ScreenCaptureKit APIs; the build target).
-    if (process.platform !== 'darwin' || macOSMajor() < 14) {
+    if (!computerUseSupportedHere()) {
         return false;
     }
-    return (0, gate_1.isComputerUseEnabled)(appItems(), process.env, electron_1.app.isPackaged);
+    return (0, gate_1.isComputerUseEnabled)(appItems(), process.env, electron_1.app.isPackaged, process.platform);
+}
+/**
+ * Whether this machine can run computer use at all, whatever the flag says:
+ * - macOS 14+ (the helper's ScreenCaptureKit APIs; the build target);
+ * - Windows 10+ with the helper .exe present. No Hub build ships that .exe
+ *   yet, so on Windows the flag alone turns nothing on.
+ */
+function computerUseSupportedHere(platform = process.platform, osMajor = systemMajor(), exists = fs.existsSync) {
+    switch (platform) {
+        case 'darwin':
+            return osMajor >= 14;
+        case 'win32':
+            return osMajor >= 10 && exists(desktopHelperPath(platform));
+        default:
+            return false;
+    }
 }
 /** The app storage items (the startup settings), {} if unreadable. */
 function appItems() {
@@ -109,8 +142,11 @@ function appItems() {
 function previewSlotsAtStartup() {
     return (0, gate_1.resolveMaxPreviewSlots)(appItems(), process.env, electron_1.app.isPackaged);
 }
-/** The running macOS major version (Electron), 0 when unknown. */
-function macOSMajor() {
+/**
+ * The running OS's major version (Electron): e.g. 15 on macOS 15.1, 10 on
+ * Windows 10 and 11 (both are 10.0.x); 0 when unknown.
+ */
+function systemMajor() {
     const v = typeof process.getSystemVersion === 'function'
         ? process.getSystemVersion()
         : '';
@@ -162,6 +198,23 @@ function electronHelperProbe() {
     };
 }
 /**
+ * The grants the actuator's Hello last carried (actuatorGrants.ts): the
+ * permission card shows these, not the Hub's own read.
+ */
+exports.actuatorGrants = new actuatorGrants_1.ActuatorGrants();
+/**
+ * What an idle Hello (the helper hasn't started) reports: the Hub's read,
+ * minus a grant the helper reported missing in this run (actuatorGrants.ts).
+ */
+function idleGrants(since) {
+    const hub = hubTccGrants();
+    const g = exports.actuatorGrants.idle({
+        accessibility: hub.accessibility,
+        screenRecording: hub.screen_recording,
+    }, since);
+    return { accessibility: g.accessibility, screen_recording: g.screenRecording };
+}
+/**
  * The actuator Hello's surface info while the helper hasn't started
  * (idleProbe.ts): a one-shot `agy-desktop-helper probe --no-tcc` (geometry,
  * versions, the frontmost app) with both grants from the Hub main process. It
@@ -170,13 +223,65 @@ function electronHelperProbe() {
  * Electron's per-process cached read: the LS sees a new grant after the Hub
  * relaunches, as the card's "Relaunch to finish" says.
  */
+let idleSince = 0;
 const idleProbe = new idleProbe_1.IdleHelperProbe({
-    probeOnce: () => (0, desktopHelper_1.probeHelperOnce)(desktopHelperPath(), (0, gate_1.helperEnv)(process.env, electron_1.app.isPackaged), undefined, { noTcc: true }),
-    hubGrants: () => hubTccGrants(),
-    fallback: () => electronHelperProbe(),
+    probeOnce: () => {
+        // The generation this probe started in: if the helper starts (and
+        // reports) while it runs, its grants are stale (actuatorGrants.ts).
+        idleSince = exports.actuatorGrants.generation();
+        return (0, desktopHelper_1.probeHelperOnce)(desktopHelperPath(), (0, gate_1.helperEnv)(process.env, electron_1.app.isPackaged), undefined, {
+            noTcc: true,
+            ...((0, gate_1.isCuaBgInputEnabled)(appItems(), process.env, electron_1.app.isPackaged)
+                ? { bgInput: true }
+                : {}),
+        });
+    },
+    hubGrants: () => idleGrants(idleSince),
+    fallback: () => ({ ...electronHelperProbe(), grants: idleGrants(idleSince) }),
 });
-/** See {@link idleProbe}. Concurrent calls share one probe. */
+/**
+ * The surface info on Windows while the helper hasn't started, from Electron
+ * alone. It runs no helper (the Windows helper has no one-shot `probe` mode)
+ * and reads no macOS TCC state (those Electron APIs don't exist on Windows).
+ *
+ * - Geometry is in physical pixels with scale 1, as the Windows helper
+ *   reports it.
+ * - Both grants are true: Windows has no per-app permission to grant for UI
+ *   Automation or window capture, so there is nothing to onboard. Whether UI
+ *   Automation actually works is known once the helper runs (its own probe).
+ * - No confinement_version: the Windows surface enforces none
+ *   (windowsComputerDriver.ts reports level 0 whatever a probe says).
+ */
+function windowsIdleProbe(d, systemVersion) {
+    const scale = d.scaleFactor || 1;
+    const width = Math.round(d.bounds.width * scale);
+    const height = Math.round(d.bounds.height * scale);
+    return {
+        ok: true,
+        protocol_version: exports.BUNDLED_HELPER_PROTOCOL,
+        helper_version: 'not-started',
+        os_version: systemVersion ? `Windows ${systemVersion}` : 'Windows',
+        geometry: {
+            display_id: d.id,
+            width_points: width,
+            height_points: height,
+            width_pixels: width,
+            height_pixels: height,
+            scale_factor: 1,
+        },
+        grants: { accessibility: true, screen_recording: true },
+    };
+}
+/**
+ * See {@link idleProbe} (macOS) and {@link windowsIdleProbe}. Concurrent
+ * calls share one probe.
+ */
 function idleHelperProbe() {
+    if (process.platform === 'win32') {
+        return Promise.resolve().then(() => windowsIdleProbe(electron_1.screen.getPrimaryDisplay(), typeof process.getSystemVersion === 'function'
+            ? process.getSystemVersion()
+            : ''));
+    }
     return idleProbe.probe();
 }
 /**
@@ -186,16 +291,33 @@ function idleHelperProbe() {
  * what needs Electron: the screen-lock watcher and the userData paths
  * (main.ts tears it down on a confirmed quit). There is no floating HUD and
  * no desktop cursor overlay: Stop lives in the Agents pane and the agent UI,
- * and the pane draws the agents' cursors on its preview. macOS only; a no-op
- * elsewhere.
+ * and the pane draws the agents' cursors on its preview. macOS, and Windows
+ * with the reduced surface of windowsComputerDriver.ts (see
+ * registerWindowsComputerUse); a no-op elsewhere.
  */
 let host;
 let unwatchScreenLock;
-/** Path of the Swift helper next to the language server binary. */
-function desktopHelperPath() {
+/** The menu bar status item's computer-use section (P0-2), when on. */
+let computerTray;
+/**
+ * Path of the desktop helper next to the language server binary: the Swift
+ * helper on macOS, `agy-desktop-helper.exe` on Windows.
+ */
+function desktopHelperPath(platform = process.platform) {
+    const name = platform === 'win32' ? 'agy-desktop-helper.exe' : 'agy-desktop-helper';
     return electron_1.app.isPackaged
-        ? path.join(process.resourcesPath, 'bin', 'agy-desktop-helper')
-        : path.join(__dirname, '..', '..', 'bin', 'agy-desktop-helper');
+        ? path.join(process.resourcesPath, 'bin', name)
+        : path.join(__dirname, '..', '..', 'bin', name);
+}
+/**
+ * {@link hubHelperArgs} for Windows, which has no app bundle: the Hub's pid
+ * and its executable.
+ *
+ * The Windows prototype helper does not read these yet: it has no deny list
+ * at all, which is one reason its surface reports confinement level 0.
+ */
+function windowsHubHelperArgs(pid, execPath) {
+    return ['--hub-pid', String(pid), '--hub-path', execPath];
 }
 /**
  * Path of agy-desktop-script (script mode's sandboxed child), next to the
@@ -246,8 +368,9 @@ function previewSidecarMissing() {
     return rtcMissing;
 }
 /**
- * Lets the Hub UI (only) reach the desktop host over loopback WebRTC; see
- * previewViewers.ts. Call before the app is ready.
+ * Tracks local Hub UI windows (for Stop IPC on macOS and Windows) and, on
+ * macOS with the preview on, lets them reach the desktop host over loopback
+ * WebRTC; see previewViewers.ts. Call before the app is ready.
  */
 function configurePreviewWebRtc(lsPort, e = env()) {
     (0, previewViewers_1.configurePreviewWebRtc)(previewEnabled(e), lsPort);
@@ -263,13 +386,83 @@ function remoteViewEnabled(e = env()) {
 function computerPreview() {
     return host?.preview;
 }
+const confirmationAttention = new Set();
+/**
+ * P0-1B: an agent starts or stops waiting on the confirmation card (e.g.
+ * for the menu bar status item's needs_confirmation). Returns an unsubscribe.
+ */
+function onComputerConfirmationAttention(cb) {
+    confirmationAttention.add(cb);
+    return () => confirmationAttention.delete(cb);
+}
+/**
+ * P0-1B: the parked op with this display id, as the Hub UI's card shows it
+ * (marks it shown to `viewer`); undefined when unknown, expired or gone, or
+ * while computer use isn't running.
+ */
+function getParkedConfirmation(displayId, viewer) {
+    return host?.registration.confirmations.get(displayId, viewer);
+}
+/** P0-1B: records the user's choice on the card (see ParkedOpStore.record). */
+function confirmParkedOp(displayId, choice, viewer) {
+    const c = host?.registration.confirmations;
+    return c
+        ? c.record(displayId, choice, viewer)
+        : { ok: false, reason: 'unavailable' };
+}
+let appPolicyStore;
+let unwatchAppPolicies;
+/**
+ * P0-1A: the persistent app permissions (Hub main is the only writer). Made
+ * on first use; safeStorage (the Keychain) is touched only when the policy
+ * file exists and is read, or on the first write.
+ */
+function appPolicies() {
+    if (!appPolicyStore) {
+        const userData = electron_1.app.getPath('userData');
+        appPolicyStore = new appPolicyStore_1.AppPolicyStore({
+            file: path.join(userData, 'computer_app_policies.json'),
+            keyFile: path.join(userData, 'computer_app_policies.key'),
+            keyWrap: () => ({
+                available: () => electron_1.safeStorage.isEncryptionAvailable(),
+                encrypt: (b) => electron_1.safeStorage.encryptString(b.toString('base64')),
+                decrypt: (b) => Buffer.from(electron_1.safeStorage.decryptString(b), 'base64'),
+            }),
+            log: (m) => console.log(m),
+        });
+    }
+    return appPolicyStore;
+}
+/**
+ * P0-1A H2: an app's signing identity through the helper's code_identity
+ * (read-only; may start the helper). Undefined while computer use is off or
+ * when no app matches.
+ */
+async function computerCodeIdentity(appKey, o = {}) {
+    // The Windows helper has no code_identity: no identity, so no consent
+    // card or app policy can name an app there.
+    const d = host?.driver;
+    return d instanceof macComputerDriver_1.MacComputerSurfaceDriver
+        ? d.codeIdentity(appKey, o)
+        : undefined;
+}
+let appConsentInstance;
+/** P0-1A H2: the consent card's tokens (see appConsent.ts). */
+function appConsent() {
+    appConsentInstance ?? (appConsentInstance = new appConsent_1.AppConsent({
+        identity: computerCodeIdentity,
+        store: appPolicies,
+        log: (m) => console.log(m),
+    }));
+    return appConsentInstance;
+}
 /**
  * The user's Stop all from the Hub UI: the same host path as the live
  * preview's `stopAll` viewer message, so it works without a preview session.
  * A no-op while computer use isn't running.
  */
 async function stopAllComputerAgents(detail) {
-    await host?.stopAll(detail);
+    await host?.stopAll(detail, 'pane');
 }
 /**
  * The user stopped one agent from the Hub UI: the same host path as the live
@@ -280,37 +473,133 @@ function stopComputerAgent(actorId) {
     host?.stopAgent(actorId);
 }
 /**
- * Registers computer use with the main-process ActuatorClient (by default
- * `getMainActuatorClient()`), which owns the LS connection (port changes,
- * reconnects). Safe to call repeatedly.
+ * An agent starts or stops waiting on the user (a permission or confirmation
+ * card), for the menu bar status item (P0-2): it sorts first, the title
+ * shows `⚠ N`, and a native notification fires if no Hub window is focused.
+ * A no-op while the status item is off. The actuator's parked
+ * confirmations (P0-1B) set needs_confirmation here; the renderer's cards
+ * sync theirs through syncComputerAgentAttention.
  */
-function registerComputerUse(opts = {}) {
-    if (process.platform !== 'darwin' || host) {
+function setComputerAgentAttention(actorId, kind) {
+    computerTray?.controller.setAttention(actorId, kind);
+}
+/**
+ * A Hub UI renderer's whole attention snapshot (preload
+ * `agyComputerPreview.syncAgentAttention`, validated by permissionsIpc.ts):
+ * the actors (subagent cascade ids) whose permission or confirmation card is
+ * up. `source` names the renderer; null drops it (reload, destroyed). Actors
+ * the actuator hasn't seen yet are listed pending. A no-op while the status
+ * item is off.
+ */
+function syncComputerAgentAttention(source, snapshot) {
+    computerTray?.controller.syncAttention(source, snapshot);
+}
+/**
+ * Computer use on Windows: the helper and Layer 2 only, with the reduced
+ * surface of windowsComputerDriver.ts. Only with the helper .exe present.
+ *
+ * None of the macOS features is passed to the host: no live preview (so no
+ * RTC sidecar), remote view, script mode, status item, sensitive-action
+ * confirmation, app policies, background input, AX diffs or screen-lock
+ * watch. The Windows helper has none of them, and the host refuses to start
+ * on Windows if given one.
+ */
+function registerWindowsComputerUse(opts) {
+    if (!computerUseSupportedHere('win32')) {
         return;
     }
     try {
         const userData = electron_1.app.getPath('userData');
         // No Stop outlives its turn: drop one an older Hub saved.
         (0, config_1.clearSavedPause)(path.join(userData, 'desktop_pause.json'));
-        // The helper denies the Hub itself by pid and bundle path.
-        const bundlePath = path.resolve(process.execPath, '..', '..', '..');
+        const e = env();
+        host = (0, host_1.startDesktopHost)({
+            platform: 'win32',
+            client: opts.client ?? (0, mainClient_1.getMainActuatorClient)(),
+            clientName: opts.client ? 'custom' : 'hub-main',
+            helperPath: desktopHelperPath('win32'),
+            // The helper is told which process and install path are the Hub's.
+            helperArgs: windowsHubHelperArgs(process.pid, process.execPath),
+            // Packaged: the Windows allowlist only (gate.ts; no AGY_*).
+            helperEnv: (0, gate_1.helperEnv)(process.env, electron_1.app.isPackaged, 'win32'),
+            // The helper starts with the first desktop request, not here.
+            idleProbe: idleHelperProbe,
+            killSwitch: () => (0, config_1.killSwitchEngaged)(e),
+            maxConfinementVersion: () => (0, config_1.confinementCap)(e),
+            actuatorId: (0, config_1.persistedActuatorId)(path.join(userData, 'desktop_endpoint_id')),
+            // Live preview and `computer-preview:get-active*` IPC stay off on
+            // Windows, so do not push preview active-agent broadcasts here.
+            log: (m) => console.log(m),
+        });
+    }
+    catch (err) {
+        // Never let computer use break Hub startup.
+        console.error('[ComputerUse] failed to register:', err);
+    }
+}
+/**
+ * Registers computer use with the main-process ActuatorClient (by default
+ * `getMainActuatorClient()`), which owns the LS connection (port changes,
+ * reconnects). Safe to call repeatedly.
+ */
+/**
+ * The helper args that name this Hub: its pid and its app bundle (packaged:
+ * Antigravity.app; dev: node_modules/electron/dist/Electron.app). The helper
+ * refuses every input and read on them (isHub), the only barrier between an
+ * agent and the Hub's own consent / confirmation cards.
+ */
+function hubHelperArgs(pid = process.pid, execPath = process.execPath) {
+    const args = ['--hub-pid', String(pid)];
+    const m = /^(.*?\.app)\/Contents\//.exec(execPath);
+    if (m) {
+        args.push('--hub-path', m[1]);
+    }
+    return args;
+}
+function registerComputerUse(opts = {}) {
+    if (host) {
+        return;
+    }
+    if (process.platform === 'win32') {
+        registerWindowsComputerUse(opts);
+        return;
+    }
+    if (process.platform !== 'darwin') {
+        return;
+    }
+    try {
+        const userData = electron_1.app.getPath('userData');
+        // No Stop outlives its turn: drop one an older Hub saved.
+        (0, config_1.clearSavedPause)(path.join(userData, 'desktop_pause.json'));
         const e = env();
         const rtcPath = desktopRtcPath(e);
         // previewEnabled() alone still gates the viewer allowlist and the pane's
         // agents-active pushes, so the pane auto-opens and can say why.
         const preview = previewEnabled(e) && previewSidecarInstalled(rtcPath);
         rtcMissing = previewEnabled(e) && !preview;
+        // The status item (P0-2; default off): created before the host so the
+        // first state (the lease starting) already reaches it.
+        const items = appItems();
+        if ((0, gate_1.isCuaTrayEnabled)(items, process.env, electron_1.app.isPackaged)) {
+            computerTray = (0, computerTray_1.startComputerTray)({
+                host: () => host,
+                stopAllShortcut: (0, gate_1.stopAllShortcut)(items),
+                mainOwnsConfirmations: true,
+                log: (m) => console.log(m),
+            });
+        }
         const started = (0, host_1.startDesktopHost)({
             client: opts.client ?? (0, mainClient_1.getMainActuatorClient)(),
             clientName: opts.client ? 'custom' : 'hub-main',
             helperPath: desktopHelperPath(),
-            helperArgs: ['--hub-pid', String(process.pid), '--hub-path', bundlePath],
+            helperArgs: hubHelperArgs(),
             // Packaged: PATH, HOME, TMPDIR and LANG only (no AGY_*, DYLD_*).
             helperEnv: (0, gate_1.helperEnv)(process.env, electron_1.app.isPackaged),
             // Script mode when the sandboxed child ships next to the helper.
             scriptPath: desktopScriptPath(),
             // The helper starts with the first desktop request, not here.
             idleProbe: idleHelperProbe,
+            onHelperGrants: (g) => exports.actuatorGrants.noteLive(g),
             killSwitch: () => (0, config_1.killSwitchEngaged)(e),
             maxConfinementVersion: () => (0, config_1.confinementCap)(e),
             actuatorId: (0, config_1.persistedActuatorId)(path.join(userData, 'desktop_endpoint_id')),
@@ -324,13 +613,63 @@ function registerComputerUse(opts = {}) {
                     pairingFile: path.join(userData, 'desktop_view_pairings.json'),
                 }
                 : undefined,
+            // P0-1B: sensitive-action confirmation, on with computer use (the CUA
+            // flag); the Hub UI's card reads and answers it over the preload bridge.
+            confirmation: {
+                onAttention: (actorId, waiting) => {
+                    // The menu bar status item (P0-2): the agent sorts first under
+                    // needs_confirmation while its card is up.
+                    setComputerAgentAttention(actorId, waiting ? 'needs_confirmation' : null);
+                    for (const l of confirmationAttention) {
+                        try {
+                            l(actorId, waiting);
+                        }
+                        catch (_e) {
+                            // A listener's failure never affects the actuator.
+                        }
+                    }
+                },
+            },
+            onStopAll: (ev) => (0, previewViewers_1.notifyPreviewStopAll)(ev),
+            // Background input (SkyLightBridge), a default-off canary read at
+            // startup; transparent to the LS.
+            bgInput: {
+                enabled: (() => {
+                    const on = (0, gate_1.isCuaBgInputEnabled)(appItems(), process.env, electron_1.app.isPackaged);
+                    return () => on;
+                })(),
+            },
+            // P0-3B: AX snapshot diffs, a default-off canary read at startup.
+            axDiff: {
+                enabled: (() => {
+                    const on = (0, gate_1.isCuaAxDiffEnabled)(appItems(), process.env, electron_1.app.isPackaged);
+                    return () => on;
+                })(),
+            },
+            // P0-1A: the user's persistent app policies. Read at the Hello only
+            // while confirmation is on; a user with no policy file never touches
+            // the Keychain.
+            appPolicy: (0, appPolicyHooks_1.appPolicyHooks)({
+                store: appPolicies,
+                codeIdentity: computerCodeIdentity,
+                onRevoked: () => host?.registration.onAppPoliciesChanged(),
+                log: (m) => console.log(m),
+            }),
             onState: (s) => {
+                const active = s.agents.filter((a) => !a.stopped);
                 (0, previewViewers_1.setPreviewAgentsActive)(s.agentActive && !s.paused);
-                (0, previewViewers_1.setPreviewActiveAgents)(s.agents.filter((a) => !a.stopped).map((a) => a.actor.id));
+                (0, previewViewers_1.setPreviewActiveAgents)(active.map((a) => a.actor.id));
+                (0, previewViewers_1.setPreviewActiveAgentScopes)(active.map((a) => ({
+                    actorId: a.actor.id,
+                    rootConversationId: a.rootConversationId,
+                })));
+                computerTray?.controller.update(s);
             },
             log: (m) => console.log(m),
         });
         host = started;
+        // P0-1A live revocation: any policy change re-sends the Hello at once.
+        unwatchAppPolicies = appPolicies().onChange(() => started.registration.onAppPoliciesChanged());
         // The Agents pane says agents wait for an unlock instead of "idle".
         unwatchScreenLock = (0, screenLock_1.watchScreenLock)(electron_1.powerMonitor, (l) => started.setScreenLocked(l));
         // main.ts's confirmed-quit path calls unregisterComputerUse() (rt P3-21):
@@ -338,6 +677,10 @@ function registerComputerUse(opts = {}) {
         // Cancel would leave computer use torn down.
     }
     catch (err) {
+        if (!host) {
+            computerTray?.dispose();
+            computerTray = undefined;
+        }
         // Never let computer use break Hub startup.
         console.error('[ComputerUse] failed to register:', err);
     }
@@ -382,5 +725,9 @@ async function unregisterComputerUse() {
     host = undefined;
     unwatchScreenLock?.();
     unwatchScreenLock = undefined;
+    computerTray?.dispose();
+    computerTray = undefined;
+    unwatchAppPolicies?.();
+    unwatchAppPolicies = undefined;
     await h?.stop();
 }

@@ -5,6 +5,7 @@ exports.computeGuestMemoryBytesByWebContentsId = computeGuestMemoryBytesByWebCon
 exports.normalizeWcvConsoleMessageEvent = normalizeWcvConsoleMessageEvent;
 exports.isWcvGuestAgentActive = isWcvGuestAgentActive;
 const electron_1 = require("electron");
+const constants_1 = require("./constants");
 const deviceChooser_1 = require("./deviceChooser");
 const beyondcorpPac_1 = require("./beyondcorpPac");
 const utils_1 = require("./utils");
@@ -80,7 +81,6 @@ exports.DEFAULT_HIDDEN_WCV_BOUNDS = {
 };
 exports.WCV_GUEST_EVENT_CHANNEL = 'wcv:guest-event';
 exports.NO_DRAG_USER_CSS = '*, *::before, *::after { -webkit-app-region: no-drag !important; app-region: no-drag !important; }';
-const VALID_PARTITION_RE = /^persist:hub-browser-[a-zA-Z0-9_-]+$/;
 /** Maximum UTF-16 length of a forwarded guest `console-message` string. */
 exports.MAX_WCV_CONSOLE_MESSAGE_LENGTH = 512;
 /** Maximum UTF-16 length of a forwarded guest `console-message` `sourceId`. */
@@ -304,7 +304,7 @@ class WcvBrowserRegistry {
         this.activeRequestedTabByWindow = new WeakMap();
         this.windowResetEpoch = new WeakMap();
         this.monitoredWindows = new WeakSet();
-        this.userMutedTabs = new Set();
+        this.userMuteOverrides = new Map();
         this.bootstrappedBlankEntries = new WeakSet();
         this.externallyNavigatedEntries = new WeakSet();
         this.htmlFullscreenListeners = new Set();
@@ -628,7 +628,7 @@ class WcvBrowserRegistry {
         return this.options.now ? this.options.now() : Date.now();
     }
     async acquire(parentWindow, hubSender, request) {
-        if (!request.tabKey || !VALID_PARTITION_RE.test(request.partition)) {
+        if (!request.tabKey || !constants_1.VALID_PARTITION_RE.test(request.partition)) {
             throw new Error(`Invalid WCV tabKey or partition: ${request.tabKey}`);
         }
         const existing = this.entries.get(request.tabKey);
@@ -711,6 +711,7 @@ class WcvBrowserRegistry {
         const preservedUrl = existing?.lastUrl || saved?.url || '';
         const lastTitle = existing?.lastTitle || saved?.title || request.title || '';
         const everAgentOwned = Boolean(existing?.everAgentOwned || saved?.everAgentOwned);
+        const defaultMuted = Boolean(existing?.defaultMuted || saved?.defaultMuted || request.defaultMuted);
         if (existing) {
             this.dispose(request.tabKey, false);
         }
@@ -740,8 +741,9 @@ class WcvBrowserRegistry {
             : request.initialUrl || '';
         const isExternalAuth = (0, webviewBrowser_1.isExternalOnlyAuthUrl)(rawTargetUrl);
         const lastUrl = isExternalAuth ? '' : rawTargetUrl;
+        const { defaultMuted: _reqDefaultMuted, ...requestFields } = request;
         const entry = {
-            ...request,
+            ...requestFields,
             view,
             webContentsId: wc.id,
             parentWindow,
@@ -751,7 +753,9 @@ class WcvBrowserRegistry {
             lastTitle,
             clipRevealReady: false,
             ...(everAgentOwned ? { everAgentOwned: true } : {}),
+            ...(defaultMuted ? { defaultMuted: true } : {}),
         };
+        entry.lastEmittedAudioMuted = this.isTabEffectivelyMuted(entry.tabKey, entry);
         this.entries.set(request.tabKey, entry);
         this.byWebContentsId.set(wc.id, entry);
         const openExternal = (url) => this.openExternalUrl(url);
@@ -768,6 +772,7 @@ class WcvBrowserRegistry {
             openExternal,
             now: this.options.now,
             isAgentControlled: () => Boolean(entry.isAgentStepActive),
+            isVisible: () => Boolean(entry.visible),
         });
         wc.setAudioMuted?.(true);
         wc.setZoomLevel?.(0);
@@ -879,7 +884,7 @@ class WcvBrowserRegistry {
         }
         entry.visible = true;
         entry.lastShownAt = this.now();
-        entry.view.webContents.setAudioMuted?.(this.userMutedTabs.has(tabKey));
+        this.syncAudioMuted(entry);
         const clipView = (0, utils_1.getHubClipView)(entry.parentWindow);
         if (clipView) {
             const wasInClip = Array.isArray(clipView.children) &&
@@ -1328,6 +1333,7 @@ class WcvBrowserRegistry {
                 entry.everAgentOwned = true;
                 (0, guestAgentControl_1.notifyGuestAgentControlArmed)(entry.webContentsId);
             }
+            this.syncAudioMuted(entry, true);
             if (active && entry.htmlFullscreen) {
                 this.clearHtmlFullscreen(entry, true);
             }
@@ -1383,20 +1389,52 @@ class WcvBrowserRegistry {
         const entry = this.byWebContentsId.get(webContentsId);
         return Boolean(entry && entry.isAgentStepActive && !entry.view.webContents.isDestroyed());
     }
+    isTabEffectivelyMuted(tabKey, entry) {
+        const userOverride = this.userMuteOverrides.get(tabKey);
+        if (userOverride !== undefined) {
+            return userOverride;
+        }
+        return Boolean(entry.defaultMuted || entry.isAgentStepActive);
+    }
+    resolveAudioMuted(tabKey, entry) {
+        if (!entry.visible) {
+            return true;
+        }
+        return this.isTabEffectivelyMuted(tabKey, entry);
+    }
+    isTabEffectivelyAudible(entry) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const wc = entry.view.webContents;
+        return Boolean(!wc.isDestroyed() &&
+            entry.visible &&
+            !this.isTabEffectivelyMuted(entry.tabKey, entry) &&
+            (entry.audible ?? wc.isCurrentlyAudible?.()));
+    }
+    syncAudioMuted(entry, emitEvent = false) {
+        const prevEffectiveMuted = entry.lastEmittedAudioMuted;
+        const prevEffectiveAudible = Boolean(entry.lastEmittedAudible);
+        const nextEffectiveMuted = this.isTabEffectivelyMuted(entry.tabKey, entry);
+        if (!entry.view.webContents.isDestroyed()) {
+            entry.view.webContents.setAudioMuted?.(this.resolveAudioMuted(entry.tabKey, entry));
+        }
+        const nextEffectiveAudible = this.isTabEffectivelyAudible(entry);
+        entry.lastEmittedAudioMuted = nextEffectiveMuted;
+        entry.lastEmittedAudible = nextEffectiveAudible;
+        if (emitEvent &&
+            (prevEffectiveMuted !== nextEffectiveMuted ||
+                prevEffectiveAudible !== nextEffectiveAudible)) {
+            this.emitGuestStateEvent(entry, 'audio-state-changed');
+        }
+    }
     setUserMuted(tabKey, muted) {
-        if (muted) {
-            this.userMutedTabs.add(tabKey);
-        }
-        else {
-            this.userMutedTabs.delete(tabKey);
-        }
+        this.userMuteOverrides.set(tabKey, muted);
         const entry = this.entries.get(tabKey);
-        if (entry && !entry.view.webContents.isDestroyed()) {
-            entry.view.webContents.setAudioMuted?.(muted || !entry.visible);
+        if (entry) {
+            this.syncAudioMuted(entry, true);
         }
     }
     isUserMuted(tabKey) {
-        return this.userMutedTabs.has(tabKey);
+        return this.userMuteOverrides.get(tabKey) === true;
     }
     openExternalUrl(url) {
         const fn = this.options.openExternal ??
@@ -1525,7 +1563,7 @@ class WcvBrowserRegistry {
                 this.activeRequestedTabByWindow.delete(ownerWindow);
             }
             this.evicted.delete(tabKey);
-            this.userMutedTabs.delete(tabKey);
+            this.userMuteOverrides.delete(tabKey);
         }
         const entry = existingEntry;
         if (!entry) {
@@ -1581,7 +1619,7 @@ class WcvBrowserRegistry {
         for (const [tabKey, saved] of this.evicted.entries()) {
             if (saved.parentWindow === win) {
                 this.evicted.delete(tabKey);
-                this.userMutedTabs.delete(tabKey);
+                this.userMuteOverrides.delete(tabKey);
             }
         }
     }
@@ -1856,6 +1894,7 @@ class WcvBrowserRegistry {
         }
     }
     detachView(entry) {
+        const wasEffectiveAudible = entry.lastEmittedAudible ?? this.isTabEffectivelyAudible(entry);
         if ((0, utils_1.getHubClipView)(entry.parentWindow)) {
             entry.visible = false;
         }
@@ -1871,6 +1910,11 @@ class WcvBrowserRegistry {
             entry.view.webContents.setAudioMuted?.(true);
         }
         this.parkHiddenView(entry);
+        const nextEffectiveAudible = this.isTabEffectivelyAudible(entry);
+        entry.lastEmittedAudible = nextEffectiveAudible;
+        if (wasEffectiveAudible !== nextEffectiveAudible) {
+            this.emitGuestStateEvent(entry, 'audio-state-changed');
+        }
     }
     evictHiddenIfNeeded() {
         const maxHidden = this.options.maxHiddenTabs ?? exports.MAX_HIDDEN_WCV_TABS;
@@ -1920,6 +1964,7 @@ class WcvBrowserRegistry {
                 parentWindow: victim.parentWindow,
                 history: captureHistory(victim.view.webContents),
                 ...(victim.everAgentOwned ? { everAgentOwned: true } : {}),
+                ...(victim.defaultMuted ? { defaultMuted: true } : {}),
             });
             this.dispose(victim.tabKey, false);
         }
@@ -2073,6 +2118,16 @@ class WcvBrowserRegistry {
             emit('page-title-updated', { title });
         });
         on('page-favicon-updated', (_event, favicons) => emit('page-favicon-updated', { favicons }));
+        on('audio-state-changed', (event) => {
+            const prevAudible = Boolean(entry.lastEmittedAudible);
+            entry.audible = Boolean(event?.audible);
+            const nextAudible = this.isTabEffectivelyAudible(entry);
+            if (prevAudible !== nextAudible) {
+                entry.lastEmittedAudible = nextAudible;
+                entry.lastEmittedAudioMuted = this.isTabEffectivelyMuted(entry.tabKey, entry);
+                emit('audio-state-changed');
+            }
+        });
         on('enter-html-full-screen', () => {
             if (!entry.visible ||
                 entry.isAgentStepActive ||
@@ -2152,6 +2207,8 @@ class WcvBrowserRegistry {
             const wasRemoteStreamActive = Boolean(entry.remoteStreamActive);
             entry.remoteStreamActive = false;
             entry.remoteControlActive = false;
+            entry.audible = false;
+            entry.lastEmittedAudible = false;
             entry.crashed = true;
             const win = entry.parentWindow;
             const clipView = (0, utils_1.getHubClipView)(win);
@@ -2224,6 +2281,8 @@ class WcvBrowserRegistry {
             visible: Boolean(entry.visible),
             pinned: Boolean(entry.pinned),
             crashed: Boolean(entry.crashed),
+            audioMuted: this.isTabEffectivelyMuted(entry.tabKey, entry),
+            audible: this.isTabEffectivelyAudible(entry),
             remoteStreamActive: Boolean(entry.remoteStreamActive),
             remoteControlActive: Boolean(entry.remoteControlActive),
             lastHttpResponseCode: entry.lastHttpResponseCode ?? null,

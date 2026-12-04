@@ -33,6 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.resolvePageCommandTarget = resolvePageCommandTarget;
 exports.setupApplicationMenu = setupApplicationMenu;
 exports.wslConnectMenuTemplate = wslConnectMenuTemplate;
 exports.wslReopenLocallyTemplate = wslReopenLocallyTemplate;
@@ -61,17 +62,135 @@ function createHubZoomMenuItem(options) {
         },
     });
 }
+/**
+ * Toggle Developer Tools for the Hub page itself. Electron's built-in role
+ * toggles the focused WebContents, which can be a <webview> guest (an MCP App
+ * view, a built-in browser tab) even when the user never clicked into it.
+ */
+function createHubToggleDevToolsMenuItem(item) {
+    return new electron_1.MenuItem({
+        id: 'hub-toggle-devtools',
+        label: item.label || 'Toggle Developer Tools',
+        accelerator: item.accelerator || ((0, utils_1.isMacOS)() ? 'Alt+Command+I' : 'Ctrl+Shift+I'),
+        enabled: item.enabled,
+        visible: item.visible,
+        click: (_menuItem, focusedWindow) => {
+            const contents = (0, utils_1.getHubWebContents)((0, hubZoom_1.resolveTargetHubWindow)(focusedWindow));
+            if (contents && !contents.isDestroyed?.()) {
+                contents.toggleDevTools();
+            }
+        },
+    });
+}
+/** Built-in (lower-cased) roles replaced by {@link createPageCommandMenuItem}. */
+const PAGE_COMMAND_ROLES = {
+    undo: 'undo',
+    redo: 'redo',
+    cut: 'cut',
+    copy: 'copy',
+    paste: 'paste',
+    pasteandmatchstyle: 'pasteAndMatchStyle',
+    delete: 'delete',
+    selectall: 'selectAll',
+    reload: 'reload',
+    forcereload: 'reloadIgnoringCache',
+};
+/**
+ * Resolves the WebContents a page command should run on.
+ *
+ * Electron's built-in roles use `webContents.getFocusedWebContents()`, and a
+ * `<webview>` guest reports focus whenever its embedder is focused, so the
+ * roles hit an MCP App guest even while the user types in the Hub page. A
+ * guest is therefore mapped to its embedder: Chromium routes editing commands
+ * on the embedder to the frame that really has focus, which is still the guest
+ * when the user is working inside it. Other WebContents (DevTools, built-in
+ * browser tabs) keep receiving the command themselves.
+ */
+function resolvePageCommandTarget(focusedWindow) {
+    let contents = electron_1.webContents.getFocusedWebContents?.();
+    // Getters on a destroyed WebContents can throw, so check before each read.
+    while (contents &&
+        !contents.isDestroyed?.() &&
+        contents.getType?.() === 'webview') {
+        contents = contents.hostWebContents;
+    }
+    if (contents && !contents.isDestroyed?.()) {
+        return contents;
+    }
+    const hub = (0, utils_1.getHubWebContents)((0, hubZoom_1.resolveTargetHubWindow)(focusedWindow));
+    return hub && !hub.isDestroyed?.() ? hub : undefined;
+}
+function createPageCommandMenuItem(item, command) {
+    return new electron_1.MenuItem({
+        ...(item.id ? { id: item.id } : {}),
+        label: item.label,
+        ...(item.accelerator ? { accelerator: item.accelerator } : {}),
+        enabled: item.enabled,
+        visible: item.visible,
+        click: (_menuItem, focusedWindow) => {
+            resolvePageCommandTarget(focusedWindow)?.[command]();
+        },
+    });
+}
+/**
+ * Re-populates `submenu` with `nextItems`. `Menu.prototype.clear` clears the
+ * native C++ MenuModel without emptying the JS `items` / `commandsMap` mirrors,
+ * so both are reset before re-inserting.
+ */
+function replaceSubmenuItems(submenu, nextItems) {
+    const submenuWithInternals = submenu;
+    if (typeof submenuWithInternals.clear === 'function' &&
+        typeof submenu.insert === 'function') {
+        submenuWithInternals.clear();
+        submenu.items.length = 0;
+        if (submenuWithInternals.commandsMap) {
+            submenuWithInternals.commandsMap = {};
+        }
+        nextItems.forEach((nextItem, index) => {
+            submenu.insert(index, nextItem);
+        });
+    }
+    else {
+        submenu.items.splice(0, submenu.items.length, ...nextItems);
+    }
+}
+/** Replaces the Edit menu's page-targeting roles; see resolvePageCommandTarget. */
+function configureEditMenu(appMenu) {
+    const editSubmenu = appMenu.items?.find((item) => item.label === 'Edit' || item.label === '编辑')?.submenu;
+    if (!editSubmenu || !Array.isArray(editSubmenu.items)) {
+        return;
+    }
+    const commandFor = (item) => {
+        const role = item.role?.toLowerCase();
+        return role ? PAGE_COMMAND_ROLES[role] : undefined;
+    };
+    if (!editSubmenu.items.some(commandFor)) {
+        return;
+    }
+    replaceSubmenuItems(editSubmenu, editSubmenu.items.map((item) => {
+        const command = commandFor(item);
+        return command ? createPageCommandMenuItem(item, command) : item;
+    }));
+}
 function configureViewZoomMenu(appMenu) {
     const viewMenuItem = appMenu.items?.find((item) => item.label === 'View' || item.label === '视图');
     const viewSubmenu = viewMenuItem?.submenu;
     if (!viewSubmenu || !Array.isArray(viewSubmenu.items)) {
         return;
     }
-    const hasBuiltInZoomRole = viewSubmenu.items.some((item) => {
+    // In packaged builds configureDebugConsoleMenu hides the built-in DevTools
+    // item, so it is only replaced where DevTools is enabled.
+    const replaceDevTools = (0, debugConsole_1.isDebugConsoleEnabled)();
+    const hasBuiltInRole = viewSubmenu.items.some((item) => {
         const role = item.role?.toLowerCase();
-        return role === 'resetzoom' || role === 'zoomin' || role === 'zoomout';
+        return (role === 'resetzoom' ||
+            role === 'zoomin' ||
+            role === 'zoomout' ||
+            role === 'reload' ||
+            role === 'forcereload' ||
+            (replaceDevTools && role === 'toggledevtools'));
     });
-    if (!hasBuiltInZoomRole) {
+    if (!hasBuiltInRole) {
         return;
     }
     const nextItems = [];
@@ -119,27 +238,17 @@ function configureViewZoomMenu(appMenu) {
                 visible: item.visible,
             }));
         }
+        else if (role === 'reload' || role === 'forcereload') {
+            nextItems.push(createPageCommandMenuItem(item, PAGE_COMMAND_ROLES[role]));
+        }
+        else if (replaceDevTools && role === 'toggledevtools') {
+            nextItems.push(createHubToggleDevToolsMenuItem(item));
+        }
         else {
             nextItems.push(item);
         }
     }
-    const submenuWithInternals = viewSubmenu;
-    if (typeof submenuWithInternals.clear === 'function' &&
-        typeof viewSubmenu.insert === 'function') {
-        // `Menu.prototype.clear` clears the native C++ MenuModel without emptying
-        // the JS `items` / `commandsMap` mirrors; reset both before re-inserting.
-        submenuWithInternals.clear();
-        viewSubmenu.items.length = 0;
-        if (submenuWithInternals.commandsMap) {
-            submenuWithInternals.commandsMap = {};
-        }
-        nextItems.forEach((nextItem, index) => {
-            viewSubmenu.insert(index, nextItem);
-        });
-    }
-    else {
-        viewSubmenu.items.splice(0, viewSubmenu.items.length, ...nextItems);
-    }
+    replaceSubmenuItems(viewSubmenu, nextItems);
 }
 /**
  * Applies modifications to the default application menu.
@@ -187,6 +296,7 @@ function setupApplicationMenu(url) {
             await electron_1.shell.openExternal('https://antigravity.google/docs');
         },
     }));
+    configureEditMenu(menu);
     configureViewZoomMenu(menu);
     (0, debugConsole_1.configureDebugConsoleMenu)(menu);
     // Re-apply the menu so the change takes effect.
@@ -290,6 +400,9 @@ const menuTranslationMap = {
   'Cut': '剪切',
   'Copy': '复制',
   'Paste': '粘贴',
+  'Paste and Match Style': '粘贴并匹配样式',
+  'Paste And Match Style': '粘贴并匹配样式',
+  'Delete': '删除',
   'Select All': '全选',
   'Minimize': '最小化',
   'Close': '关闭',

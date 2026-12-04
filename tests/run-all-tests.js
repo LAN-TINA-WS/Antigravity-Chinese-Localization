@@ -77,6 +77,7 @@ const tests = [
   'ticket-67-v2370-features.test.js',
   'ticket-68-glossary-alignment.test.js',
   'ticket-69-comprehensive-bug-hunt-fixes.test.js',
+  'ticket-70-v2380-features.test.js',
   'check-injection-syntax.js',
   'verify-ready-asar.js',
   'lf-line-endings.test.js',

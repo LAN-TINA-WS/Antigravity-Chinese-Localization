@@ -157,10 +157,11 @@ electron_1.app.commandLine.appendSwitch('disable-features', 'FedCm');
 const disabledFeatures = electron_1.app.commandLine.getSwitchValue('disable-features');
 electron_1.app.commandLine.appendSwitch('disable-features', [disabledFeatures, 'CalculateNativeWinOcclusion'].filter(Boolean).join(','));
 electron_1.app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
-// Computer use (macOS 14+): the `enable-agy-hub-cua-macos` override, else that
-// Mendel flag as cached by mendelFlagSync last run, or AGY_ENABLE_CUA=1 in an
-// unpackaged build (src/computer/gate.ts). Off, the Hub sets no loopback WebRTC
-// switch, registers no actuator and starts no helper.
+// Computer use (macOS 14+; Windows 10+ once a helper .exe ships): the running
+// OS's flag (`enable-agy-hub-cua-macos` / `enable-agy-hub-cua-windows`) as an
+// override, else that Mendel flag as cached by mendelFlagSync last run, or
+// AGY_ENABLE_CUA=1 in an unpackaged build (src/computer/gate.ts). Off, the Hub
+// sets no loopback WebRTC switch, registers no actuator and starts no helper.
 const computerUseOn = (0, computer_1.computerUseEnabledAtStartup)();
 if (computerUseOn) {
     // The computer pane's loopback-only WebRTC preview (P3-1); before ready.
@@ -427,11 +428,16 @@ electron_1.app
         resolveStorage: (sender) => hostStores.forSender(sender),
         sidecarRoutesFor: (sender) => remoteManager?.sidecarRoutesFor(sender),
         openFromRemote: (sender, url) => remoteManager?.openUrlFrom(sender, url),
+        isChromeCookieImportEnabled: () => (mendelFlagSync?.isChromeCookieImportEnabled() ?? false) ||
+            (electron_1.app.isPackaged === false &&
+                process.env.AGY_ENABLE_CHROME_COOKIE_IMPORT === '1'),
     });
     // No menu the page popped up stays over a host question as it shows.
     remoteManager.hostQuestions.onBeforeAsk((win) => ipc.closeContextMenu(win));
-    if (computerUseOn) {
-        // The Agents pane's live preview signaling (P3-1), local Hub UI only.
+    if (computerUseOn && process.platform !== 'win32') {
+        // The Agents pane's live preview signaling (P3-1), local Hub UI only,
+        // and the macOS permission (TCC) onboarding card. Neither exists on
+        // Windows, and the card reads macOS-only Electron APIs.
         (0, previewIpc_1.registerComputerPreviewIpc)();
     }
     // The Agents pane's Stop all / Stop agent; no-ops with computer use off.
@@ -518,7 +524,7 @@ electron_1.app
         // provisioning actually has work to do (first launch per version).
         let splash;
         try {
-            const binaryPath = await (0, wsl_1.ensureServerInstalled)(WSL_DISTRO, electron_1.app.getVersion(), IS_INSIDERS, (status) => {
+            const binaryPath = await (0, wsl_1.ensureServerInstalled)(WSL_DISTRO, (0, wsl_1.resolveWslServerVersion)(electron_1.app.getVersion()), IS_INSIDERS, (status) => {
                 if (!HEADLESS) {
                     splash ?? (splash = (0, provisionSplash_1.createProvisionSplash)(WSL_DISTRO));
                     splash.setStatus(status);
@@ -714,16 +720,16 @@ electron_1.app
         (0, tray_1.createTray)([
             {
                 id: 'running-agents',
-                label: 'No agents running',
+                label: '没有智能体在运行',
                 enabled: false,
             },
             { type: 'separator' },
             {
-                label: `Open ${electron_1.app.getName()}`,
+                label: `打开 ${electron_1.app.getName()}`,
                 click: () => (0, utils_1.showOrCreateWindow)((0, languageServer_1.getLsPort)()),
             },
             {
-                label: 'Quit',
+                label: '退出',
                 click: () => {
                     // Triggers 'before-quit' to run graceful cleanup without confirmation.
                     electron_1.app.quit();

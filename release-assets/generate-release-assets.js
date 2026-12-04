@@ -74,6 +74,8 @@ def add_file(zf, full_path, arcname):
         or lower.endswith(".yaml")
         or lower == ".gitattributes"
         or lower.endswith("/.gitattributes")
+        or lower == "license"
+        or lower.endswith("/license")
     )
 
     if is_exec_shell:
@@ -239,6 +241,7 @@ function extractChangelogSection(changelogText, targetVersion) {
   const sections = matches.map((m, idx) => {
     const endIndex = idx + 1 < matches.length ? matches[idx + 1].startIndex : normalized.length;
     let body = normalized.slice(m.bodyStartIndex, endIndex);
+    body = body.replace(/(?:\n\s*<a\s+id="[^"]+"><\/a>\s*)+$/gi, '');
     body = body.replace(/\n---\s*$/g, '').trim();
     const subtitle = m.rawHeadingSuffix
       .replace(/^\([^)]*\)\s*/, '')

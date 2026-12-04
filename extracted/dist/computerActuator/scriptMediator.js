@@ -25,7 +25,19 @@ const computerOps_1 = require("./computerOps");
 /** Script mode bounds (review P0-3, P1-1, P1-4; rt SM-4). */
 exports.SCRIPT_LIMITS = {
     maxSourceBytes: 64 * 1024,
-    maxOps: 64,
+    /**
+     * Calls that may change something (P0-3A): presses, values, selections,
+     * scrolls, every foreground call but `screenshot`, the first `bindApp` of
+     * an app (it may launch it), and any call not classified as a read.
+     */
+    maxMutatingOps: 64,
+    /**
+     * Reads (P0-3A): `axSnapshot`, `windowScreenshot`, `screenshot`, `sleep`
+     * (so a wait loop is bounded too) and a repeated `bindApp` of an app.
+     */
+    maxReadOps: 128,
+    /** All `axSnapshot` text a script may read, in UTF-8 bytes (P0-3A). */
+    maxAxSnapshotBytes: 1024 * 1024,
     maxScreenshots: 16,
     maxConsecutiveErrors: 8,
     ledgerSize: 24,
@@ -46,6 +58,17 @@ exports.CATCHABLE_CODES = new Set([
     'WINDOW_MINIMIZED_OR_CLOSED',
     'WINDOW_OFF_DISPLAY',
     'INVALID_ARGUMENT',
+    // Window coordinates (app.click and co.).
+    'NO_WINDOW_SCREENSHOT',
+    'WINDOW_NOT_FOUND',
+    'WINDOW_GEOMETRY_CHANGED',
+]);
+const BG_WINDOW_POINTER_METHODS = new Set([
+    'click',
+    'doubleClick',
+    'rightClick',
+    'drag',
+    'scroll',
 ]);
 const FOREGROUND_METHODS = new Set([
     'clickRef',
@@ -79,8 +102,39 @@ const ALL_METHODS = new Set([
     'axSetValue',
     'axSelect',
     'axScroll',
+    'axKey',
     'windowScreenshot',
     'sleep',
+    'requestConfirmation',
+]);
+/**
+ * P0-1B: the calls desktop.requestConfirmation applies to (the surface's
+ * gated ops): the next one of them asks the user first.
+ */
+const GATED_METHODS = new Set([
+    'axPress',
+    'axSetValue',
+    'axSelect',
+    'axKey',
+    'clickRef',
+    'click',
+    'doubleClick',
+    'rightClick',
+    'typeText',
+    'keyCombo',
+]);
+/**
+ * Reads (P0-3A). Everything else counts as mutating, so a method added later
+ * is charged as a mutation until it is classified here. `bindApp` is a read
+ * only when the script already bound that app (see ScriptRpcMediator).
+ */
+const READ_METHODS = new Set([
+    'axSnapshot',
+    'windowScreenshot',
+    'screenshot',
+    'sleep',
+    // P0-1B: changes nothing; it only makes the next gated call ask first.
+    'requestConfirmation',
 ]);
 /** A ref as the LS bounds it: 1..64 of [A-Za-z0-9._:-]. */
 const REF_RE = /^[A-Za-z0-9._:-]{1,64}$/;
@@ -104,6 +158,9 @@ const ENDED = {
     kill: { code: exports.INTERRUPTED, message: 'INTERRUPTED: the script ended' },
 };
 class Invalid extends Error {
+}
+/** A window-coordinate call without a recorded window screenshot. */
+class NoWindowShot extends Error {
 }
 function str(v, what, re) {
     if (typeof v !== 'string' || (re && !re.test(v))) {
@@ -173,9 +230,16 @@ function scriptCode(method, code, message) {
             return 'URL_POLICY_BLOCKED';
         case 'PERMISSION_MISSING':
             return 'TCC_REVOKED';
+        case 'MENU_BAR_TITLE':
+            // A menu bar title isn't pressable (it would open the menu on the
+            // user's screen); the script can press the menu item instead.
+            return 'ACTION_NOT_SUPPORTED';
         case 'ACTION_FAILED': {
             if (/WINDOW_CONTROL:/.test(message)) {
                 return 'WINDOW_CONTROL';
+            }
+            if (/MENU_BAR_TITLE:/.test(message)) {
+                return 'ACTION_NOT_SUPPORTED';
             }
             if (/password field|secure text field/i.test(message)) {
                 return 'SECURE_FIELD_REFUSED';
@@ -186,7 +250,8 @@ function scriptCode(method, code, message) {
             if (method === 'axPress' ||
                 method === 'axSetValue' ||
                 method === 'axSelect' ||
-                method === 'axScroll') {
+                method === 'axScroll' ||
+                method === 'axKey') {
                 if (/ignored the selection|nothing changed/i.test(message)) {
                     return 'SELECTION_UNCHANGED';
                 }
@@ -203,8 +268,14 @@ class ScriptRpcMediator {
     constructor(opts) {
         this.opts = opts;
         this.ledger = [];
+        /** Per ledger entry: whether it was a read (evicted before mutations). */
+        this.ledgerReads = [];
         this.total = 0;
-        this.ops = 0;
+        this.mutatingOps = 0;
+        this.readOps = 0;
+        this.axSnapshotBytes = 0;
+        /** Apps a `bindApp` already named in this script (lowercased). */
+        this.boundApps = new Set();
         this.consecutiveErrors = 0;
         this.lastInputAt = -Infinity;
         /** Set when the script settled: no call runs after it (rt #1902, #1905). */
@@ -222,9 +293,37 @@ class ScriptRpcMediator {
     completedOps() {
         return [...this.ledger];
     }
+    /** Annotates deferred-batch drag ledger entries (`seq >= sinceSeq`) on flush. */
+    annotateBgBatchHints(sinceSeq, hints) {
+        if (!hints.bgAmbiguous && !hints.repeatSuppressed) {
+            return;
+        }
+        for (const op of this.ledger) {
+            if (op.seq >= sinceSeq && op.method === 'drag' && op.status === 'ok') {
+                if (hints.bgAmbiguous) {
+                    op.bgAmbiguous = true;
+                }
+                if (hints.repeatSuppressed) {
+                    op.repeatSuppressed = true;
+                }
+            }
+        }
+    }
     /** How many calls the script made. */
     totalOps() {
         return this.total;
+    }
+    /**
+     * Calls admitted within the mutating and read budgets so far (P0-3A). A
+     * call refused for exceeding its budget is charged internally but never
+     * dispatched, so it is not counted here: the counts never exceed the
+     * budgets, and the OP_BUDGET_EXCEEDED kill names the refused call.
+     */
+    opCounts() {
+        return {
+            mutating: Math.min(this.mutatingOps, exports.SCRIPT_LIMITS.maxMutatingOps),
+            read: Math.min(this.readOps, exports.SCRIPT_LIMITS.maxReadOps),
+        };
     }
     /**
      * The script settled: every later or queued call is refused, and a call
@@ -255,13 +354,13 @@ class ScriptRpcMediator {
         }
     }
     /** Writes `call`'s ledger entry once. */
-    end(call, app, status) {
+    end(call, app, status, hints) {
         if (!call.recorded) {
             call.recorded = true;
-            this.record(call.method, app, call.target, status);
+            this.record(call.method, app, call.target, status, call.read === true, hints);
         }
     }
-    record(method, app, target, status) {
+    record(method, app, target, status, read, hints) {
         this.total++;
         this.ledger.push((0, protobuf_1.create)(computer_payload_pb_1.ComputerCompletedOpSchema, {
             seq: this.total,
@@ -269,9 +368,18 @@ class ScriptRpcMediator {
             app: capUtf8(app, 255),
             target: capUtf8(target, exports.SCRIPT_LIMITS.maxTargetBytes),
             status,
+            ...(hints?.bgAmbiguous ? { bgAmbiguous: true } : {}),
+            ...(hints?.repeatSuppressed ? { repeatSuppressed: true } : {}),
         }));
+        this.ledgerReads.push(read);
         if (this.ledger.length > exports.SCRIPT_LIMITS.ledgerSize) {
-            this.ledger.shift();
+            // Mutations are pinned (P0-3A): the oldest read goes first, so a run
+            // of snapshots never hides a side effect; only a ledger of mutations
+            // alone drops its oldest one. The order (by seq) is kept.
+            const i = this.ledgerReads.indexOf(true);
+            const drop = i >= 0 ? i : 0;
+            this.ledger.splice(drop, 1);
+            this.ledgerReads.splice(drop, 1);
         }
     }
     /** `app`'s bundle id through resolveApp; `failed` if it couldn't tell. */
@@ -331,15 +439,60 @@ class ScriptRpcMediator {
         const p = params && typeof params === 'object' && !Array.isArray(params)
             ? params
             : {};
-        if (++this.ops > exports.SCRIPT_LIMITS.maxOps) {
+        // Check caps before charging counters so refused calls (OP_BUDGET_EXCEEDED)
+        // never inflate opCounts() (P0-3A).
+        if (method === 'axSnapshot' &&
+            this.axSnapshotBytes >= exports.SCRIPT_LIMITS.maxAxSnapshotBytes) {
             return {
                 kill: {
                     code: 'OP_BUDGET_EXCEEDED',
-                    message: `OP_BUDGET_EXCEEDED: a script may make at most ${exports.SCRIPT_LIMITS.maxOps} calls`,
+                    message: `OP_BUDGET_EXCEEDED: a script may read at most ${exports.SCRIPT_LIMITS.maxAxSnapshotBytes / 1024} KiB of axSnapshot text; narrow with windowId or end the script`,
                 },
             };
         }
-        if (FOREGROUND_METHODS.has(method) && !this.opts.foreground) {
+        const read = this.isRead(method, p);
+        call.read = read;
+        if (read) {
+            if (this.readOps >= exports.SCRIPT_LIMITS.maxReadOps) {
+                return {
+                    kill: {
+                        code: 'OP_BUDGET_EXCEEDED',
+                        message: `OP_BUDGET_EXCEEDED: a script may make at most ${exports.SCRIPT_LIMITS.maxReadOps} reads (axSnapshot, windowScreenshot, screenshot, sleep, a repeated bindApp)`,
+                    },
+                };
+            }
+            this.readOps++;
+        }
+        else {
+            if (this.mutatingOps >= exports.SCRIPT_LIMITS.maxMutatingOps) {
+                return {
+                    kill: {
+                        code: 'OP_BUDGET_EXCEEDED',
+                        message: `OP_BUDGET_EXCEEDED: a script may make at most ${exports.SCRIPT_LIMITS.maxMutatingOps} calls that act (press, set value, select, scroll, input, the first bindApp of an app)`,
+                    },
+                };
+            }
+            this.mutatingOps++;
+        }
+        if (method === 'axKey' &&
+            (typeof this.opts.backgroundKeys === 'function'
+                ? !this.opts.backgroundKeys()
+                : this.opts.backgroundKeys !== true)) {
+            this.end(call, '', 'ACTION_NOT_SUPPORTED');
+            return this.catchable('ACTION_NOT_SUPPORTED', 'ACTION_NOT_SUPPORTED: background keys are not available on this computer');
+        }
+        if (p['windowPoints'] === true && this.opts.windowCoordinates !== true) {
+            this.end(call, '', 'ACTION_NOT_SUPPORTED');
+            return this.catchable('ACTION_NOT_SUPPORTED', 'ACTION_NOT_SUPPORTED: window-scoped coordinates are not available on this computer');
+        }
+        const bgWinPointerAllowed = p['windowPoints'] === true &&
+            BG_WINDOW_POINTER_METHODS.has(method) &&
+            (typeof this.opts.backgroundWindowPointer === 'function'
+                ? this.opts.backgroundWindowPointer()
+                : this.opts.backgroundWindowPointer === true);
+        if (FOREGROUND_METHODS.has(method) &&
+            !this.opts.foreground &&
+            !bgWinPointerAllowed) {
             this.end(call, '', 'FOREGROUND_NOT_DECLARED');
             return {
                 kill: {
@@ -348,14 +501,74 @@ class ScriptRpcMediator {
                 },
             };
         }
+        if (method === 'requestConfirmation') {
+            // P0-1B Layer 2: the next gated call asks the user first (the model's
+            // summary is not read here: the LS shows it as unverified).
+            const c = p['category'];
+            this.pendingApproval = {
+                category: typeof c === 'string' ? c.slice(0, 16) : 'other',
+            };
+            this.end(call, '', 'ok');
+            return { result: {} };
+        }
+        // Window-scoped calls: validate method/point eligibility and resolve an
+        // app display name to its bundle id BEFORE looking up windowShot (which is
+        // keyed by resolved bundle id).
+        let buildParams = p;
+        if (p['windowPoints'] === true) {
+            const m = method;
+            if (m === 'move') {
+                this.end(call, '', 'INVALID_ARGUMENT');
+                return this.catchable('INVALID_ARGUMENT', `INVALID_ARGUMENT: ${method}: move takes display points`);
+            }
+            if (m === 'scroll' && p['x'] === undefined && p['y'] === undefined) {
+                this.end(call, '', 'INVALID_ARGUMENT');
+                return this.catchable('INVALID_ARGUMENT', `INVALID_ARGUMENT: ${method}: scroll with windowPoints requires x and y`);
+            }
+            if (m !== 'click' &&
+                m !== 'doubleClick' &&
+                m !== 'rightClick' &&
+                m !== 'drag' &&
+                m !== 'scroll') {
+                this.end(call, '', 'INVALID_ARGUMENT');
+                return this.catchable('INVALID_ARGUMENT', `INVALID_ARGUMENT: ${method}: ${method} does not accept windowPoints`);
+            }
+            const rawApp = typeof p['app'] === 'string' ? p['app'] : '';
+            if (rawApp &&
+                APP_RE.test(rawApp) &&
+                this.requireApp(rawApp) !== undefined) {
+                const r = await this.resolve(rawApp);
+                if (r.failed) {
+                    this.end(call, rawApp, 'APP_LOOKUP_FAILED');
+                    return this.catchable('APP_LOOKUP_FAILED', `APP_LOOKUP_FAILED: could not look up the app ${capUtf8(rawApp, 255)} right now; retry, or name it by bundle id`);
+                }
+                if (r.bundleId && this.requireApp(r.bundleId) === undefined) {
+                    buildParams = { ...p, app: r.bundleId };
+                }
+                else {
+                    const out = this.requireApp(rawApp);
+                    this.end(call, rawApp, 'APP_NEEDS_PERMISSION');
+                    return {
+                        kill: {
+                            code: 'APP_NEEDS_PERMISSION',
+                            message: `APP_NEEDS_PERMISSION: ${capUtf8(out ?? rawApp, 255)} is not one of this call's apps; pass it in apps on the next desktop call`,
+                        },
+                    };
+                }
+            }
+        }
         let built;
         try {
-            built = this.build(method, p);
+            built = this.build(method, buildParams);
         }
         catch (err) {
             if (err instanceof Invalid) {
                 this.end(call, '', 'INVALID_ARGUMENT');
                 return this.catchable('INVALID_ARGUMENT', `INVALID_ARGUMENT: ${method}: ${err.message}`);
+            }
+            if (err instanceof NoWindowShot) {
+                this.end(call, '', 'NO_WINDOW_SCREENSHOT');
+                return this.catchable('NO_WINDOW_SCREENSHOT', `NO_WINDOW_SCREENSHOT: ${method}: ${err.message}`);
             }
             throw err;
         }
@@ -415,7 +628,20 @@ class ScriptRpcMediator {
         }
         let out;
         try {
-            out = await this.opts.exec(built.action, method === 'clickRef' ? { clickRef: true } : undefined);
+            const approval = this.pendingApproval && GATED_METHODS.has(method)
+                ? this.pendingApproval
+                : undefined;
+            if (approval) {
+                this.pendingApproval = undefined;
+            }
+            const meta = {};
+            if (method === 'clickRef') {
+                meta.clickRef = true;
+            }
+            if (approval) {
+                meta.requireApproval = approval;
+            }
+            out = await this.opts.exec(built.action, meta.clickRef || meta.requireApproval ? meta : undefined);
         }
         catch (err) {
             this.end(call, built.app, 'ACTION_FAILED');
@@ -425,6 +651,21 @@ class ScriptRpcMediator {
                     message: `ACTION_FAILED: ${method} failed: ${String(err)}`,
                 },
             };
+        }
+        if (out.fatalBeforeAction) {
+            // Failure belongs to the preceding deferred batch, not this unexecuted RPC:
+            // do not push `call` to the ledger or leave its op count charged, and kill
+            // the script directly so catchable codes cannot mask the batch failure.
+            call.recorded = true;
+            if (call.read) {
+                this.readOps--;
+            }
+            else {
+                this.mutatingOps--;
+            }
+            const code = out.result.errorCode || 'ACTION_FAILED';
+            const message = out.result.error || code;
+            return this.closed ? ENDED : { kill: { code, message } };
         }
         const r = out.result;
         const a = r.results[0];
@@ -439,13 +680,29 @@ class ScriptRpcMediator {
                 this.end(call, app, code === 'USER_TAKEOVER' || code === exports.INTERRUPTED ? exports.INTERRUPTED : code);
                 return ENDED;
             }
-            this.end(call, app, code);
+            const hints = {
+                bgAmbiguous: a?.bgAmbiguous === true,
+                repeatSuppressed: a?.repeatSuppressed === true,
+            };
+            this.end(call, app, code, hints);
             if (exports.CATCHABLE_CODES.has(code)) {
                 return this.catchable(code, text);
             }
             return { kill: { code, message: text } };
         }
-        this.end(call, app, 'ok');
+        this.end(call, app, 'ok', {
+            bgAmbiguous: a?.bgAmbiguous === true,
+            repeatSuppressed: a?.repeatSuppressed === true,
+        });
+        if (method === 'bindApp') {
+            // Only a bind that worked makes the next bind of the app a read: one
+            // that failed may still launch it next time.
+            for (const name of [p['app'], app]) {
+                if (typeof name === 'string' && name) {
+                    this.boundApps.add(name.toLowerCase());
+                }
+            }
+        }
         if (this.closed) {
             // It ran (the ledger says so), but the script is gone: no reply, and a
             // late screenshot doesn't join the result.
@@ -455,8 +712,21 @@ class ScriptRpcMediator {
         // (e.g. a sleep) between misses doesn't.
         if (method === 'axSnapshot') {
             this.consecutiveErrors = 0;
+            this.axSnapshotBytes += Buffer.byteLength(r.axSnapshotText ?? '', 'utf8');
         }
         return { result: this.reply(method, p, out, app) };
+    }
+    /**
+     * Whether `method` is charged as a read (P0-3A): the read methods, and a
+     * `bindApp` of an app this script already bound (the first one may
+     * launch it). Unknown methods are mutations.
+     */
+    isRead(method, p) {
+        if (method === 'bindApp') {
+            const app = typeof p['app'] === 'string' ? p['app'].toLowerCase() : '';
+            return app !== '' && this.boundApps.has(app);
+        }
+        return READ_METHODS.has(method);
     }
     catchable(code, message) {
         if (++this.consecutiveErrors > exports.SCRIPT_LIMITS.maxConsecutiveErrors) {
@@ -473,6 +743,54 @@ class ScriptRpcMediator {
     build(method, p) {
         const T = computer_payload_pb_1.ComputerActionType;
         const mk = (init) => (0, protobuf_1.create)(computer_payload_pb_1.ComputerActionSchema, init);
+        // Window coordinates (an app handle's click/drag/scrollAt; Hello
+        // window_coordinates): x/y (and toX/toY) are 0..1000 over the agent's
+        // latest window screenshot of the window, converted here against that
+        // screenshot's size, which the surface checks the window still has.
+        let shot;
+        let winAppId = '';
+        if (p['windowPoints'] === true) {
+            if (method === 'move') {
+                throw new Invalid('move takes display points');
+            }
+            if (method === 'scroll' && p['x'] === undefined && p['y'] === undefined) {
+                throw new Invalid('scroll with windowPoints requires x and y');
+            }
+            if (method !== 'click' &&
+                method !== 'doubleClick' &&
+                method !== 'rightClick' &&
+                method !== 'drag' &&
+                method !== 'scroll') {
+                throw new Invalid(`${method} does not accept windowPoints`);
+            }
+            winAppId = str(p['app'], 'app', APP_RE);
+            const wid = p['windowId'] === undefined
+                ? undefined
+                : int(p['windowId'], 'windowId', 1, 0xffffffff);
+            shot = this.opts.windowShot?.(winAppId, wid);
+            if (!shot) {
+                throw new NoWindowShot(wid === undefined
+                    ? `no window screenshot of ${winAppId} yet; take app.screenshot() first`
+                    : `no window screenshot of window ${wid} of ${winAppId}; take app.screenshot({windowId: ${wid}}) first`);
+            }
+        }
+        /** A 0..1000 window coordinate in window points (inside the window). */
+        const wpt = (v, what, size) => Math.min((num(v, what, 0, 1000) / 1000) * size, Math.max(size - 0.5, 0));
+        const win = shot
+            ? {
+                windowId: shot.windowId,
+                app: winAppId,
+                expectedWindowWidthPoints: shot.widthPoints,
+                expectedWindowHeightPoints: shot.heightPoints,
+            }
+            : undefined;
+        const px = (key) => shot
+            ? wpt(p[key], key, key.toLowerCase().endsWith('x')
+                ? shot.widthPoints
+                : shot.heightPoints)
+            : num(p[key], key, -100000, 100000);
+        const winApp = win?.app ?? '';
+        const winTag = win ? `w${win.windowId}:` : '';
         switch (method) {
             case 'bindApp':
             case 'focusApp': {
@@ -564,8 +882,11 @@ class ScriptRpcMediator {
             case 'doubleClick':
             case 'rightClick':
             case 'move': {
-                const x = num(p['x'], 'x', -100000, 100000);
-                const y = num(p['y'], 'y', -100000, 100000);
+                if (shot && method === 'move') {
+                    throw new Invalid('move takes display points');
+                }
+                const x = px('x');
+                const y = px('y');
                 const type = {
                     click: T.CLICK,
                     doubleClick: T.DOUBLE_CLICK,
@@ -579,16 +900,17 @@ class ScriptRpcMediator {
                         xPoints: x,
                         yPoints: y,
                         modifiers: method === 'move' ? [] : mods(p['modifiers']),
+                        ...(method === 'move' ? {} : win),
                     }),
-                    app: '',
-                    target: `${Math.round(x)},${Math.round(y)}`,
+                    app: method === 'move' ? '' : winApp,
+                    target: `${method === 'move' ? '' : winTag}${Math.round(x)},${Math.round(y)}`,
                 };
             }
             case 'drag': {
-                const x = num(p['x'], 'x', -100000, 100000);
-                const y = num(p['y'], 'y', -100000, 100000);
-                const toX = num(p['toX'], 'toX', -100000, 100000);
-                const toY = num(p['toY'], 'toY', -100000, 100000);
+                const x = px('x');
+                const y = px('y');
+                const toX = px('toX');
+                const toY = px('toY');
                 return {
                     action: mk({
                         type: T.DRAG,
@@ -598,9 +920,10 @@ class ScriptRpcMediator {
                         toXPoints: toX,
                         toYPoints: toY,
                         modifiers: mods(p['modifiers']),
+                        ...win,
                     }),
-                    app: '',
-                    target: `${Math.round(x)},${Math.round(y)}->${Math.round(toX)},${Math.round(toY)}`,
+                    app: winApp,
+                    target: `${winTag}${Math.round(x)},${Math.round(y)}->${Math.round(toX)},${Math.round(toY)}`,
                 };
             }
             case 'scroll': {
@@ -609,14 +932,15 @@ class ScriptRpcMediator {
                     action: mk({
                         type: T.SCROLL,
                         hasPoint,
-                        xPoints: hasPoint ? num(p['x'], 'x', -100000, 100000) : 0,
-                        yPoints: hasPoint ? num(p['y'], 'y', -100000, 100000) : 0,
+                        xPoints: hasPoint ? px('x') : 0,
+                        yPoints: hasPoint ? px('y') : 0,
                         scrollDx: int(p['dx'] ?? 0, 'dx', -computerOps_1.MAX_SCROLL_LINES, computerOps_1.MAX_SCROLL_LINES),
                         scrollDy: int(p['dy'] ?? 0, 'dy', -computerOps_1.MAX_SCROLL_LINES, computerOps_1.MAX_SCROLL_LINES),
                         modifiers: mods(p['modifiers']),
+                        ...(hasPoint ? win : undefined),
                     }),
-                    app: '',
-                    target: 'scroll',
+                    app: hasPoint ? winApp : '',
+                    target: `${hasPoint ? winTag : ''}scroll`,
                 };
             }
             case 'typeText': {
@@ -630,6 +954,11 @@ class ScriptRpcMediator {
                     app: '',
                     target: `${[...text].length} chars`,
                 };
+            }
+            case 'axKey': {
+                const ref = str(p['ref'], 'ref', REF_RE);
+                const keys = str(p['keys'], 'keys', /^[A-Za-z0-9+_ ,.;'`\-=/\\[\]]{1,64}$/);
+                return { action: mk({ type: T.AX_KEY, ref, keys }), app: '', target: ref };
             }
             case 'keyCombo': {
                 const keys = str(p['keys'], 'keys', /^[A-Za-z0-9+_ ,.;'`\-=/\\[\]]{1,64}$/);
@@ -675,12 +1004,22 @@ class ScriptRpcMediator {
                     ? p['name']
                     : `script_screenshot_${n}`;
                 this.screenshots.push({ name, blob: out.blob, appId: app });
+                const g = method === 'windowScreenshot' ? r.windowGeometry : undefined;
                 return {
                     name,
                     index: n,
                     widthPx: out.blob.widthPx ?? r.screenshotWidthPx,
                     heightPx: out.blob.heightPx ?? r.screenshotHeightPx,
                     appId: app,
+                    // The window it showed (app.click and co. take 0..1000 over it).
+                    ...(g
+                        ? {
+                            windowId: g.windowId,
+                            widthPoints: g.widthPoints,
+                            heightPoints: g.heightPoints,
+                            scaleFactor: g.scaleFactor,
+                        }
+                        : {}),
                 };
             }
             case 'bindApp':
@@ -690,6 +1029,7 @@ class ScriptRpcMediator {
             case 'axSetValue':
             case 'axSelect':
             case 'axScroll':
+            case 'axKey':
             case 'clickRef':
                 return { appId: app, ...(bounds ? { bounds } : {}) };
             default:

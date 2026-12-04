@@ -33,6 +33,8 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.HEADLESS_HUB_BUNDLE_IDS = void 0;
+exports.headlessHubArgs = headlessHubArgs;
 exports.headlessConfig = headlessConfig;
 exports.runHeadless = runHeadless;
 /**
@@ -50,7 +52,9 @@ exports.runHeadless = runHeadless;
  *   default 6);
  * - AGY_DESKTOP_HOST_DIR: state (actuator id; default
  *   ~/.agy-desktop-host);
- * - AGY_DESKTOP_ENDPOINT=0 or the kill-switch file: unsubscribed.
+ * - AGY_DESKTOP_ENDPOINT=0 or the kill-switch file: unsubscribed;
+ * - AGY_HUB_BUNDLE_IDS: more Hub bundle ids (comma-separated) the helper
+ *   denies, besides the Antigravity apps (headlessHubArgs).
  *
  * The live preview needs a viewer to signal with: local signaling is the
  * Hub's IPC, remote signaling the `computer_viewer` actuator (P3-2). The
@@ -64,6 +68,33 @@ const actuatorClient_1 = require("./actuatorClient");
 const config_1 = require("./config");
 const host_1 = require("./host");
 const protocol_1 = require("./protocol");
+/** The Hub apps a headless host's helper denies by bundle id. */
+exports.HEADLESS_HUB_BUNDLE_IDS = [
+    'com.google.antigravity',
+    'com.google.antigravity.insiders',
+];
+const BUNDLE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$/;
+/**
+ * The helper args that name the Hub on a headless host's machine. The Hub
+ * passes its own pid and bundle path; this host has neither, and the helper
+ * no longer denies Antigravity apps by bundle id, so without these a Hub
+ * running here would be an ordinary app the agent could drive (its consent
+ * and confirmation cards included). Names the Antigravity apps by bundle id
+ * (plus AGY_HUB_BUNDLE_IDS), and the app bundle this host runs from, if any.
+ */
+function headlessHubArgs(env = process.env, dir = __dirname) {
+    const extra = (env.AGY_HUB_BUNDLE_IDS ?? '')
+        .split(',')
+        .map((b) => b.trim())
+        .filter((b) => BUNDLE_ID_RE.test(b));
+    const ids = [...new Set([...exports.HEADLESS_HUB_BUNDLE_IDS, ...extra])];
+    const args = ids.flatMap((b) => ['--hub-bundle-id', b]);
+    const m = /^(.*?\.app)\/Contents\//.exec(dir);
+    if (m) {
+        args.push('--hub-path', m[1]);
+    }
+    return args;
+}
 /** The config from the environment, or an error message. */
 function headlessConfig(env = process.env) {
     const port = Number(env.AGY_LS_PORT);
@@ -87,6 +118,7 @@ function headlessConfig(env = process.env) {
         preview: env.AGY_DESKTOP_PREVIEW === '1' || env.AGY_DESKTOP_REMOTE_VIEW === '1',
         remoteView: env.AGY_DESKTOP_REMOTE_VIEW === '1',
         previewSlots: (0, protocol_1.clampVideoSlots)(env.AGY_MAX_PREVIEW_SLOTS),
+        hubArgs: headlessHubArgs(env),
     };
 }
 async function runHeadless(cfg) {
@@ -103,6 +135,7 @@ async function runHeadless(cfg) {
         client,
         clientName: 'desktop-host',
         helperPath: cfg.helperPath,
+        helperArgs: cfg.hubArgs,
         scriptPath: fs.existsSync(cfg.scriptPath) ? cfg.scriptPath : undefined,
         actuatorId: (0, config_1.persistedActuatorId)(path.join(cfg.stateDir, 'desktop_endpoint_id')),
         preview: cfg.preview

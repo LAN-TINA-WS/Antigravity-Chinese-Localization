@@ -36,12 +36,18 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.createTray = createTray;
 exports.insertTrayMenuItem = insertTrayMenuItem;
 exports.updateTrayAgentCount = updateTrayAgentCount;
+exports.setTrayComputerSection = setTrayComputerSection;
+exports.setTrayTitle = setTrayTitle;
 const electron_1 = require("electron");
 const path = __importStar(require("path"));
 const utils_1 = require("./utils");
 // Keep tray as a global variable to prevent it from being garbage collected.
 let tray = null;
 let contextMenu = null;
+/** Items of the computer-use section at the top of the menu (P0-2). */
+let computerSection = [];
+/** The title set before the tray existed (applied by createTray). */
+let pendingTitle = '';
 /**
  * Creates a system tray icon with a context menu to focus a window or quit the app.
  *
@@ -66,7 +72,13 @@ function createTray(actions, onClick) {
         return action;
     });
     contextMenu = electron_1.Menu.buildFromTemplate(translatedActions);
+    if (computerSection.length > 0) {
+        contextMenu = withSection(contextMenu, computerSection, 0);
+    }
     tray.setContextMenu(contextMenu);
+    if (pendingTitle && (0, utils_1.isMacOS)()) {
+        tray.setTitle(pendingTitle);
+    }
     if (onClick && !(0, utils_1.isMacOS)()) {
         tray.on('click', onClick);
     }
@@ -97,5 +109,39 @@ function updateTrayAgentCount(count) {
             countItem.label = count > 0 ? `${count} 个智能体运行中` : '没有智能体在运行';
             tray.setContextMenu(contextMenu);
         }
+    }
+}
+/**
+ * `menu` with its first `oldCount` items (the previous computer-use section
+ * and its separator) replaced by `section` and a separator.
+ */
+function withSection(menu, section, oldCount) {
+    const rest = menu.items.slice(oldCount);
+    const head = section.length > 0 ? [...section, { type: 'separator' }] : [];
+    return electron_1.Menu.buildFromTemplate([...head, ...rest]);
+}
+/**
+ * Sets the computer-use section at the top of the tray menu (P0-2), or
+ * removes it with an empty list. Kept for a tray created later.
+ */
+function setTrayComputerSection(section) {
+    const oldCount = computerSection.length > 0 ? computerSection.length + 1 : 0;
+    if (!tray || !contextMenu) {
+        computerSection = section;
+        return;
+    }
+    const nextMenu = withSection(contextMenu, section, oldCount);
+    tray.setContextMenu(nextMenu);
+    contextMenu = nextMenu;
+    computerSection = section;
+}
+/**
+ * The status item's title next to its icon (macOS only; P0-2's agent
+ * count). '' removes it. Kept for a tray created later.
+ */
+function setTrayTitle(title) {
+    pendingTitle = title;
+    if (tray && (0, utils_1.isMacOS)()) {
+        tray.setTitle(title);
     }
 }

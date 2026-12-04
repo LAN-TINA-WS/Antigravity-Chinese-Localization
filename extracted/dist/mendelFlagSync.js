@@ -212,8 +212,8 @@ function fetchMendelFlags(port, csrfToken, requestImpl, setAbort) {
 /**
  * Polls the local Language Server's `GetMendelFlags` endpoint on startup, port
  * transitions, explicit refreshes, and a background interval, persisting changes
- * to `WCV_THREE_LAYER_STACK_FLAG`, `RC_BROWSER_STREAM_FLAG`, `CUA_MACOS_FLAG`
- * and `CUSTOM_WINDOW_CONTROLS_FLAG` in `storageManager`. The default-off flags (RC, CUA) are written `'true'`
+ * to `WCV_THREE_LAYER_STACK_FLAG`, `RC_BROWSER_STREAM_FLAG`, `CUA_MACOS_FLAG`,
+ * `CUA_WINDOWS_FLAG` and `CUSTOM_WINDOW_CONTROLS_FLAG` in `storageManager`. The default-off flags (RC, CUA) are written `'true'`
  * when on, and `'false'` only over an earlier value, so a user who never had
  * them on gets no new key.
  */
@@ -227,6 +227,7 @@ function startMendelFlagSync(options) {
     let inFlight;
     let trailingInFlight;
     let abortInFlight;
+    let chromeCookieImportEnabled = false;
     function clearRetryTimer() {
         clearTimeout(retryTimer);
         retryTimer = undefined;
@@ -234,6 +235,7 @@ function startMendelFlagSync(options) {
     function resetCycle(nextPort) {
         epoch += 1;
         activePort = nextPort;
+        chromeCookieImportEnabled = false;
         clearInterval(intervalHandle);
         intervalHandle = undefined;
         clearRetryTimer();
@@ -256,11 +258,15 @@ function startMendelFlagSync(options) {
         const rcEnabled = parseMendelBoolFlag(body, constants_1.RC_BROWSER_STREAM_FLAG);
         // Same snapshot, so undefined exactly when wcv / rc are.
         const cuaEnabled = parseMendelBoolFlag(body, constants_1.CUA_MACOS_FLAG);
+        const cuaWindowsEnabled = parseMendelBoolFlag(body, constants_1.CUA_WINDOWS_FLAG);
         const customControlsEnabled = parseMendelBoolFlag(body, constants_1.CUSTOM_WINDOW_CONTROLS_FLAG);
+        const cookieImportEnabled = parseMendelBoolFlag(body, constants_1.CHROME_COOKIE_IMPORT_FLAG);
         if (wcvEnabled === undefined ||
             rcEnabled === undefined ||
             cuaEnabled === undefined ||
-            customControlsEnabled === undefined) {
+            cuaWindowsEnabled === undefined ||
+            customControlsEnabled === undefined ||
+            cookieImportEnabled === undefined) {
             if (retryOnEmpty && retryTimer === undefined && activePort > 0) {
                 retryTimer = setTimeout(() => {
                     retryTimer = undefined;
@@ -271,6 +277,7 @@ function startMendelFlagSync(options) {
             return;
         }
         clearRetryTimer();
+        chromeCookieImportEnabled = cookieImportEnabled;
         const nextWcvVal = wcvEnabled ? 'true' : 'false';
         const nextRcVal = rcEnabled ? 'true' : 'false';
         try {
@@ -290,11 +297,16 @@ function startMendelFlagSync(options) {
             }
             // Read at the next launch by src/computer/gate.ts (computer use is
             // decided before app ready, so it cannot wait for this poll).
-            const savedCua = currentItems[constants_1.CUA_MACOS_FLAG];
-            if (cuaEnabled
-                ? savedCua !== 'true'
-                : savedCua !== undefined && savedCua !== 'false') {
-                updates[constants_1.CUA_MACOS_FLAG] = cuaEnabled ? 'true' : 'false';
+            // Each OS's flag is cached under its own key; the gate reads only the
+            // running OS's.
+            for (const [flag, enabled] of [
+                [constants_1.CUA_MACOS_FLAG, cuaEnabled],
+                [constants_1.CUA_WINDOWS_FLAG, cuaWindowsEnabled],
+            ]) {
+                const saved = currentItems[flag];
+                if (enabled ? saved !== 'true' : saved !== undefined && saved !== 'false') {
+                    updates[flag] = enabled ? 'true' : 'false';
+                }
             }
             // Written like WCV_THREE_LAYER_STACK_FLAG, so turning it off reaches
             // users who had it on (read when a window is created).
@@ -375,5 +387,6 @@ function startMendelFlagSync(options) {
         resetCycle(0);
     }
     onPortChanged(options.port);
-    return { refresh, onPortChanged, dispose };
+    const isChromeCookieImportEnabled = () => !disposed && chromeCookieImportEnabled;
+    return { refresh, onPortChanged, isChromeCookieImportEnabled, dispose };
 }

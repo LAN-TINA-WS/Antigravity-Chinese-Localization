@@ -425,14 +425,17 @@ function registerWcvIpcHandlers(registry = wcvBrowserRegistry_1.wcvBrowserRegist
     const latestAgentControllingCall = new Map();
     registerHandle('wcv:acquire', (event, req) => {
         const { win, sender } = assertAuthorizedWcvCaller(event, registry, req?.tabKey);
-        const { webmcpEnabled, ...rest } = req ?? {};
+        const { webmcpEnabled, defaultMuted, ...rest } = req ?? {};
         if (typeof webmcpEnabled === 'boolean') {
             if (!isAuthorizedHubMainFrameEvent(event)) {
                 throw new Error('Unauthorized wcv:acquire webmcpEnabled sender');
             }
             guestWebMcpController_1.guestWebMcpController.setEnabled(webmcpEnabled);
         }
-        return registry.acquire(win, sender, rest).then((snap) => {
+        // Per-tab option on the caller-owned tab (matching wcv:control mute/unmute),
+        // so assertAuthorizedWcvCaller above suffices unlike process-global webmcpEnabled.
+        const acquireReq = typeof defaultMuted === 'boolean' ? { ...rest, defaultMuted } : rest;
+        return registry.acquire(win, sender, acquireReq).then((snap) => {
             bridge.sweep();
             controller.reconcileWindow(win, 'tab-acquired');
             return snap;

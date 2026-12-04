@@ -575,6 +575,67 @@ const ICU_TEMPLATES = [
       zhCN: '智能体将在 dev-box 上继续运行（除非其服务端已停止）。',
     },
   },
+  // ----- v2.38.0 Banked Resets, Chrome Cookie Import, Context Window, Computer Use & Trust -----
+  {
+    id: 'quota.banked_reset.use_left',
+    category: 'quota',
+    en: 'Use banked reset ({count} left)',
+    zhCN: '使用备用重置（剩余 {count} 次）',
+    example: {
+      en: 'Use banked reset (2 left)',
+      zhCN: '使用备用重置（剩余 2 次）',
+    },
+  },
+  {
+    id: 'quota.banked_reset.redeemed',
+    category: 'quota',
+    en: 'Redeemed {label}! {limits} {isPlural, select, true {are} other {is}} back to 100%.',
+    zhCN: '已兑换 {label}！{limits} 已恢复至 100%。',
+    example: {
+      en: 'Redeemed Gemini quota reset! Gemini limits are back to 100%.',
+      zhCN: '已兑换 Gemini 配额重置！Gemini 限额已恢复至 100%。',
+    },
+  },
+  {
+    id: 'browser.cookies.imported_reloaded',
+    category: 'browser',
+    en: 'Imported {count, plural, one {# cookie} other {# cookies}} from {source} and reloaded {site}.',
+    zhCN: '已从 {source} 导入 {count} 个 Cookie 并重新加载 {site}。',
+    example: {
+      en: 'Imported 12 cookies from Chrome Default and reloaded github.com.',
+      zhCN: '已从 Chrome Default 导入 12 个 Cookie 并重新加载 github.com。',
+    },
+  },
+  {
+    id: 'computer.app.always_allow',
+    category: 'computer',
+    en: 'Always allow {app} (still asks before deleting or sending)',
+    zhCN: '始终允许 {app}（删除或发送前仍会询问）',
+    example: {
+      en: 'Always allow Notion (still asks before deleting or sending)',
+      zhCN: '始终允许 Notion（删除或发送前仍会询问）',
+    },
+  },
+  {
+    id: 'context.window.full_percent',
+    category: 'execution',
+    en: 'Context window {percent}% full',
+    zhCN: '上下文窗口已使用 {percent}%',
+    example: {
+      en: 'Context window 72% full',
+      zhCN: '上下文窗口已使用 72%',
+    },
+  },
+  {
+    id: 'workspace.trust.folders_in',
+    category: 'workspace',
+    en: 'Trust folders in {project}?',
+    zhCN: '信任 {project} 中的文件夹？',
+    example: {
+      en: 'Trust folders in my-repo?',
+      zhCN: '信任 my-repo 中的文件夹？',
+    },
+  },
 ];
 
 function codePointCompare(a, b) {

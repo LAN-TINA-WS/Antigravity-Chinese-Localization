@@ -37,7 +37,9 @@ class ActivityThrottle {
             this.actors.set(id, st);
         }
         const t = this.now();
-        if (!exports.THROTTLED_KINDS.has(a.kind) || a.kind !== st.lastKind) {
+        if (a.phase !== undefined ||
+            !exports.THROTTLED_KINDS.has(a.kind) ||
+            a.kind !== st.lastKind) {
             this.flush(id);
             this.send(st, a, t);
             return;

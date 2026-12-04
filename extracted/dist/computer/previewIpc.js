@@ -161,6 +161,10 @@ function registerComputerPreviewIpc() {
         checkSender(e);
         return (0, previewViewers_1.previewActiveAgents)();
     });
+    electron_1.ipcMain.handle('computer-preview:get-active-agent-scopes', (e) => {
+        checkSender(e);
+        return (0, previewViewers_1.previewActiveAgentScopes)();
+    });
     electron_1.ipcMain.handle('computer-preview:answer', async (e, sessionId, sdp) => {
         await preview().answer(owned(e, sessionId), sdp);
     });
