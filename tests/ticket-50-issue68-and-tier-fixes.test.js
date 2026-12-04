@@ -28,7 +28,7 @@ function check(desc, actual, expected) {
 console.log('--- 1. Orchestrator 模式名保留与 Extra High (杜绝"极高高") 修复 ---');
 check('Orchestrator 模式名保持英文原生', translateString('Orchestrator'), 'Orchestrator');
 check('Orchestrator Settings 使用原生模式名', translateString('Orchestrator Settings'), 'Orchestrator 设置');
-check('Orchestrator Model 使用原生模式名', translateString('Orchestrator Model'), 'Orchestrator 模型');
+check('Orchestrator Model 与执行器模型配对译为编排器模型 (Issue #126)', translateString('Orchestrator Model'), '编排器模型');
 check("The Orchestrator's own planner 使用原生模式名", translateString("The Orchestrator's own planner"), 'Orchestrator 自带规划器');
 check('Extra High 精确输出 极高（不拼出极高高）', translateString('Extra High'), '极高');
 check('Extra high 小写输出 极高（不拼出极高高）', translateString('Extra high'), '极高');

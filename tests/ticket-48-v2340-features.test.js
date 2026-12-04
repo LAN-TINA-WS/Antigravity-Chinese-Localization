@@ -142,7 +142,7 @@ const dictChecks = [
   ['Messages now send immediately. Configure in', '消息现在将立即发送。前往'],
   ['Sync JJ worktrees to head', '将 JJ 工作树同步到 Head'],
   ['Orchestrator Settings', 'Orchestrator 设置'],
-  ['Orchestrator Model', 'Orchestrator 模型'],
+  ['Orchestrator Model', '编排器模型'],
   ['Executor Model', '执行器模型'],
   ["The Orchestrator's own planner", 'Orchestrator 自带规划器'],
   ['Orchestrator', 'Orchestrator'],

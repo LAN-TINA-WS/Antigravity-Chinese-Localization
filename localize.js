@@ -110,7 +110,9 @@ const ASAR_PINNED_VERSION = ASAR_PACKAGE_SPEC.split('@').pop();
 
 function resolveCachedAsarCliJs() {
   try {
-    return require.resolve('@electron/asar/bin/asar.js');
+    if (require('@electron/asar/package.json').version === ASAR_PINNED_VERSION) {
+      return require.resolve('@electron/asar/bin/asar.js');
+    }
   } catch (_) {}
 
   const cacheRoots = [];
@@ -207,6 +209,10 @@ function runAsarCli(asarArgs) {
     stdio: 'pipe',
     timeout: 180000,
   });
+}
+
+function packAsar(extractDir, outputPath) {
+  runAsarCli(['pack', extractDir, outputPath, '--unpack-dir', '**/chrome-devtools-mcp/**']);
 }
 
 // Check if Antigravity processes are running (delegates to unified strict process checker)
@@ -391,9 +397,14 @@ function getAppDir(username, useDefault, customPath) {
 function getResourcesDir(appDir) {
   const upperPath = path.join(appDir, 'Resources');
   const lowerPath = path.join(appDir, 'resources');
-  if (fs.existsSync(upperPath)) return upperPath;
+  if (process.platform === 'darwin') {
+    if (fs.existsSync(upperPath)) return upperPath;
+    if (fs.existsSync(lowerPath)) return lowerPath;
+    return upperPath;
+  }
   if (fs.existsSync(lowerPath)) return lowerPath;
-  return process.platform === 'darwin' ? upperPath : lowerPath;
+  if (fs.existsSync(upperPath)) return upperPath;
+  return lowerPath;
 }
 
 // Helper to replace text in file cleanly (idempotent, CRLF/LF safe for single-to-multiline replacements)
@@ -2299,7 +2310,7 @@ async function runLocalizationWorkflow(appDir) {
 
       log('正在将修改后的文件重新打包为 app.asar...');
       try {
-        runAsarCli(['pack', tempExtractDir, tempAsar, '--unpack-dir', '**/chrome-devtools-mcp/**']);
+        packAsar(tempExtractDir, tempAsar);
         log('打包成功。');
       } catch (e) {
         throw new Error('打包新 asar 失败: ' + e.message);
@@ -2911,6 +2922,7 @@ module.exports = {
   getResourcesDir,
   cleanAppCache,
   applyTranslations,
+  packAsar,
   runLocalizationWorkflow,
   runRestoreWorkflow,
   server,

@@ -1477,6 +1477,37 @@ if (!isRemoteWindow) {
     "Available Plugins": "可用插件",
     "All Plugins": "全部插件",
     "Featured Plugins": "精选插件",
+    "Search and retrieve official Google Health API documentation on developers.google.com/health through the Google Health Developer MCP server.": "通过 Google Health Developer MCP 服务器，从 developers.google.com/health 搜索并获取 Google Health API 官方文档。",
+    "Search official Google Home, Matter, and OpenThread documentation and query Cloud-to-cloud user feedback integration diagnostics through the Google Home Developer MCP server.": "通过 Google Home Developer MCP 服务器，搜索 Google Home、Matter 和 OpenThread 的官方文档，并查询云到云集成的用户反馈诊断信息。",
+    "Connect Harvey's legal AI to Antigravity for general legal Q&A, Vault project document analysis, and specialized knowledge source research.": "将 Harvey 的法律 AI 接入 Antigravity，用于通用法律问答、Vault 项目文档分析和专业知识来源检索。",
+    "CodeRabbit is the governance and control layer for agentic software development helping developers trust AI written code.": "CodeRabbit 为智能体软件开发提供治理与控制，帮助开发者提高对 AI 编写代码的信任。",
+    "Search U.S. case law, federal dockets and filings, judges and oral arguments from CourtListener, and verify legal citations. Includes skills for legal research, citation checking, docket research and judge research.": "在 CourtListener 检索美国判例、联邦法院案件记录与提交文件、法官和口头辩论，并核验法律引文。包含法律研究、引文核查、案件记录与法官检索技能。",
+    "Civil legal guidance for people handling a U.S. court case without a lawyer: assess a case, find procedural deadlines, and get next steps.": "为自行处理美国法院案件的人提供民事法律指引，协助评估案件、查找程序期限和了解后续步骤。",
+    "Databricks skills for the CLI, Apps, Lakebase, Model Serving, Lakeflow Jobs, Spark Declarative Pipelines, Declarative Automation Bundles (DABs), and classic-to-serverless migration. On CLI v1.27.0+, the skills tag CLI requests with loaded skill names in the User-Agent, sent to your Databricks workspace or account and, for some auth types, the token provider. Opt out with DATABRICKS_CLI_DISABLE_TELEMETRY=1.": "Databricks 技能涵盖 CLI、Apps、Lakebase、模型服务、Lakeflow 作业、Spark 声明式管道、声明式自动化捆绑包（DAB）和从经典计算迁移到无服务器计算。在 CLI v1.27.0 及以上版本中，技能会将已加载的技能名称写入 CLI 请求的 User-Agent，并发送到您的 Databricks 工作区或账户。部分身份验证方式也会将其发送给令牌提供方。设置 DATABRICKS_CLI_DISABLE_TELEMETRY=1 可关闭此功能。",
+    "Use Datadog directly in Antigravity through a preconfigured Datadog MCP server. Query logs, metrics, traces, dashboards, and more through natural conversation.": "通过预配置的 Datadog MCP 服务器直接在 Antigravity 中使用 Datadog，以自然语言查询日志、指标、调用链、仪表板等。",
+    "Export Google Antigravity agent, model, tool, and sub-agent spans through the CoreWeave Forge SDK.": "通过 CoreWeave Forge SDK 导出 Google Antigravity 智能体、模型、工具及子智能体的追踪跨度。",
+    "Create and edit images with Kling Image 4.0, generate Kling 4.0 and Flash videos with supported HDR settings, reuse Elements, and track tasks.": "用 Kling Image 4.0 创建和编辑图像，用 Kling 4.0 和 Flash 生成视频并使用受支持的 HDR 设置，还可复用 Elements 并跟踪任务进度。",
+    "Use legal methods and guidance shared by practitioners directly in Antigravity. Discover legal agent skills and apply their authors' methodologies.": "在 Antigravity 中使用法律从业者分享的方法和指引，查找法律智能体技能并采用作者的方法。",
+    "Search and resolve primary legal sources across 230+ jurisdictions: legislation, case law, and citations, via the Legal Data Hunter MCP.": "通过 Legal Data Hunter MCP 查找 230 多个司法管辖区的一手法律资料，定位立法、判例及引文对应的原始来源。",
+    "Search what LegalQuants members know about legal AI: community discussions, curated notes and your member profile. Sign in with your LegalQuants account.": "登录 LegalQuants 账户，检索成员分享的法律 AI 知识，包括社区讨论、精选笔记和您的会员资料。",
+    "Generate 3D models from text or images with Meshy, then texture them and download game-ready GLB, FBX, OBJ and USDZ files, using your Meshy credits.": "使用 Meshy 点数从文本或图像生成 3D 模型、添加纹理，并下载可用于游戏的 GLB、FBX、OBJ 和 USDZ 文件。",
+    "Research US case law, statutes, and regulations, plus live dockets from federal and state courts. A Midpage account is required.": "检索美国判例、成文法、法规，以及联邦和州法院实时案件记录。需要 Midpage 账户。",
+    "Bring Claude, GPT, Muse, Kimi & more into Antigravity. Run a multi-model panel with cross-model reactions, or ask one model for a second opinion.": "将 Claude、GPT、Muse、Kimi 等模型接入 Antigravity，组织多模型讨论并让模型相互回应，也可向单个模型征求第二意见。",
+    "Investigate cloud risk from your IDE: query Orca alerts, assets, attack paths, CVEs and compliance posture, and triage findings with Orca's MCP server.": "在 IDE 中通过 Orca 的 MCP 服务器调查云风险，查询告警、资产、攻击路径、CVE 和合规状态，并对发现的问题分类处理。",
+    "U.S. immigration law research: published and unpublished BIA/AAO and federal cases, INA/CFR, USCIS policy, citator validity checks, and visa bulletins.": "研究美国移民法，包括移民上诉委员会（BIA）、行政上诉办公室（AAO）和联邦法院已公开或未公开的案件，以及 INA、CFR、USCIS 政策、引证有效性核查和签证公告。",
+    "Search legislation, regulation, hearings and transcripts, and read your PolicyMate feed, daily briefings and upcoming events.": "检索立法、法规、听证会和逐字记录，查看您的 PolicyMate 动态、每日简报和即将举行的活动。",
+    "Skills for integrating the Scandit Data Capture SDK: product selection, docs and implementation guides for barcode scanning, ID capture and smart label capture.": "为集成 Scandit Data Capture SDK 提供技能，涵盖产品选型，以及条码扫描、证件采集和智能标签采集的文档与实施指南。",
+    "Transcribe meetings, interviews, podcasts and videos in 119 languages, then write minutes, show notes and subtitles from the transcripts.": "以 119 种语言转录会议、采访、播客和视频，根据转录稿生成会议纪要、节目笔记和字幕。",
+    "Run, debug and triage tests on the TestMu AI cloud, plus Kane CLI for browser and mobile test automation and Rook CLI for testing AI agents.": "在 TestMu AI 云端运行、调试测试并分流故障，使用 Kane CLI 自动化浏览器和移动端测试，使用 Rook CLI 测试 AI 智能体。",
+    "Direct access to the US state trial court system, enabling legal research and insights on cases, verdicts, judges, attorneys, motions, litigation trends, and more - all grounded and sourced from trial court data and documents.": "直接检索美国州初审法院的案件、裁决、法官、律师、动议和诉讼趋势。研究结果均基于初审法院数据和文件。",
+    "See what GPTBot, ClaudeBot, PerplexityBot and other AI crawlers get from a website. Skills and a remote MCP server for robots.txt checks, AI visibility scans and agent directory listings.": "查看 GPTBot、ClaudeBot、PerplexityBot 等 AI 爬虫访问网站时获得的内容。提供技能和远程 MCP 服务器，用于检查 robots.txt、扫描 AI 可见性并查看智能体目录收录情况。",
+    "Automate workflows across 10,000+ apps. Run one-off actions or build automations for YouTube, Instagram, Gmail, Facebook Pages, LinkedIn, Slack, Pinterest.": "跨 10,000 多款应用实现工作流自动化。可运行一次性操作，也可为 YouTube、Instagram、Gmail、Facebook 主页、LinkedIn、Slack 和 Pinterest 构建自动化流程。",
+    "Add Notion": "添加 Notion",
+    "Add Context7": "添加 Context7",
+    "Add Linear": "添加 Linear",
+    "Add Dynatrace": "添加 Dynatrace",
+    "Add Stripe": "添加 Stripe",
+    "Access and clone GitHub repositories in remote projects": "在远程项目中访问和克隆 GitHub 仓库",
     "Featured": "精选",
     "Search plugins...": "搜索插件...",
     "Search plugins": "搜索插件",
@@ -3428,13 +3459,6 @@ if (!isRemoteWindow) {
     "Build applications with the Gemini Interactions API and Live API, including text, image, video, and speech generation, managed agents, and real-time multimodal streaming.": "借助 Gemini Interactions API 与 Live API 构建应用程序，涵盖文本、图像、视频与语音生成，托管智能体以及实时多模态流式交互。",
     "Build applications with the Gemini Interactions API and Live API": "借助 Gemini Interactions API 与 Live API 构建应用程序",
     "Download": "下载",
-    "Gemini 3.8 Flash High": "Gemini 3.8 Flash（高）",
-    "Gemini 3.7 Flash Medium": "Gemini 3.7 Flash（中）",
-    "Gemini 3.6 Flash Low": "Gemini 3.6 Flash（低）",
-    "Gemini 3.1 Pro Low": "Gemini 3.1 Pro（低）",
-    "Claude Sonnet 4.6 (Thinking)": "Claude Sonnet 4.6（深度思考）",
-    "Claude Opus 4.6 (Thinking)": "Claude Opus 4.6（深度思考）",
-    "GPT-OSS 120B (Medium)": "GPT-OSS 120B（中）",
     "Duplicate": "创建副本",
     "Share": "分享",
     "Export": "导出",
@@ -4314,6 +4338,7 @@ if (!isRemoteWindow) {
     "Recent Files": "最近的文件",
     "Refreshed credentials for all automations.": "已刷新所有自动化的凭据。",
     "Remote Agents Data": "远程智能体数据",
+    "Cloud Agents Data": "云端智能体数据",
     "Remove Shortcut": "移除快捷方式",
     "Renamed": "已重命名",
     "Render display math flush left.": "将行间公式顶格左对齐显示。",
@@ -5590,7 +5615,7 @@ if (!isRemoteWindow) {
     "Sync JJ worktrees to head": "将 JJ 工作树同步到 Head",
     "Orchestrator Settings": "Orchestrator 设置",
     "Choose the models Orchestrator uses. A larger, smarter orchestrator model with a faster, cheaper executor gives high quality for fewer tokens.": "选择 Orchestrator 使用的模型。以更强、更聪明的 Orchestrator 模型搭配更快、更实惠的执行器模型，可在消耗更少 Token 的同时获得高质量输出。",
-    "Orchestrator Model": "Orchestrator 模型",
+    "Orchestrator Model": "编排器模型",
     "Plans the work, makes design decisions, and reviews the result. Pick a top-tier model. You can also pick one per conversation from the Orchestrator row in the model menu.": "负责规划任务、做出设计决策并审查最终结果，建议选择顶尖模型。您也可以在模型菜单的 Orchestrator 行中为单次对话单独指定。",
     "Executor Model": "执行器模型",
     "Carries out the plan: searches, edits, builds, and tests. Pick a faster, cheaper model.": "负责执行计划：检索、编辑、构建与测试，建议选择速度更快、成本更低的模型。",
@@ -14421,12 +14446,66 @@ if (!isRemoteWindow) {
     return text;
   }
 
+  // 只翻译官方媒体控件的默认说明；图片描述、聊天正文和编辑区仍走原有保护逻辑。
+  const MEDIA_PREVIEW = '[class~="group/media"] > div > div';
+  const MEDIA_PREVIEW_TRIGGER = MEDIA_PREVIEW + '[role="button"][aria-label]';
+  const ARTIFACT_IMAGE = MEDIA_PREVIEW + ' > img.object-contain[alt]';
+  const GENERATED_IMAGE = 'button[class~="max-w-[250px]"] > img.object-contain[alt]';
+  const UPLOADED_IMAGE = '[data-testid="user-message-media-scroll"] button[data-no-scroll-jump][data-tooltip-id] > img[alt]';
+  const MEDIA_SELECTOR = [MEDIA_PREVIEW_TRIGGER, ARTIFACT_IMAGE, GENERATED_IMAGE, UPLOADED_IMAGE].join(', ');
+  const MEDIA_CONTENT = '[data-markdown-root], [data-testid="user-input-step"]';
+  const MEDIA_PROTECTED = 'pre, code, [role="code"], [data-language], [data-testid="user-message-content"], .chat-input, .input-area';
+
+  function translateMediaAccessibility(el, attrName, original) {
+    if (!el || !el.matches) return original;
+    let translated;
+    if (attrName === 'aria-label') {
+      if ((original === 'Open image preview' || original === 'Open video preview') && el.matches(MEDIA_PREVIEW_TRIGGER)) {
+        translated = original === 'Open image preview' ? '打开图片预览' : '打开视频预览';
+      }
+    }
+    if (attrName === 'alt') {
+      if (original === 'Artifact image' && el.matches(ARTIFACT_IMAGE)) {
+        translated = '产物图片';
+      } else if ((original === 'Generated media' || original === 'Generated image preview') && el.matches(GENERATED_IMAGE)) {
+        translated = original === 'Generated media' ? '生成的媒体' : '生成的图片预览';
+      } else {
+        const match = /^User uploaded media ([1-9]\d*)$/.exec(original);
+        if (match && el.matches(UPLOADED_IMAGE)) translated = '用户上传的媒体 ' + match[1];
+      }
+    }
+    return translated && !el.isContentEditable && !(el.closest && el.closest(MEDIA_PROTECTED)) ? translated : original;
+  }
+
+  function translateProtectedMediaAttr(el, attrName) {
+    const original = el && el.getAttribute ? el.getAttribute(attrName) : null;
+    if (!original) return;
+    const translated = translateMediaAccessibility(el, attrName, original);
+    if (translated !== original) el.setAttribute(attrName, translated);
+  }
+
+  // 媒体控件可出现在受保护的 Markdown 和用户消息外框内，只处理匹配的属性。
+  function translateProtectedMediaInSubtree(root) {
+    if (!root || !root.querySelectorAll || !root.matches || !root.closest || root.isContentEditable || !root.closest(MEDIA_CONTENT) || root.closest(MEDIA_PROTECTED)) return;
+    const translate = el => translateProtectedMediaAttr(el, el.tagName === 'IMG' ? 'alt' : 'aria-label');
+    if (root.matches(MEDIA_SELECTOR)) translate(root);
+    root.querySelectorAll(MEDIA_SELECTOR).forEach(translate);
+  }
+
   function translateElementAttr(el, attrName) {
     if (!el || !el.getAttribute) return;
     if (attrName === 'value') return;
     if (el.hasAttribute && !el.hasAttribute(attrName)) return;
     const original = el.getAttribute(attrName);
     if (!original) return;
+    if (attrName === 'alt' || attrName === 'aria-label') {
+      const media = translateMediaAccessibility(el, attrName, original);
+      if (media !== original) {
+        el.setAttribute(attrName, media);
+        return;
+      }
+      if (attrName === 'alt') return;
+    }
     // 官方权限规则内联编辑器 (main.js) 通过 onBlur relatedTarget.getAttribute("aria-label") === "Cancel" 区分取消与失焦保存
     // 兼容按钮直接位于行内或嵌套在紧凑按钮组容器内的两种 DOM 层级
     if (
@@ -14479,6 +14558,7 @@ if (!isRemoteWindow) {
         } else {
           translateComposerLabel(node);
         }
+        translateProtectedMediaInSubtree(node);
       }
       return;
     }
@@ -14488,6 +14568,7 @@ if (!isRemoteWindow) {
     } else if (node.nodeType === Node.ELEMENT_NODE) {
       // 普通元素通过 shouldSkipNode 后仅执行一次属性汉化（绝不翻译 value 属性，防止破坏 <option value="..."> 枚举值）
       ['placeholder', 'title', 'aria-label'].forEach(attr => translateElementAttr(node, attr));
+      if (node.tagName === 'IMG') translateElementAttr(node, 'alt');
 
       // 空状态提示收敛（纯叶子 TEXT_NODE 改写，严禁赋值 ELEMENT_NODE.textContent，保留 <svg> 与全部 React Fiber 子元素引用）
       if (node !== document.body && node !== document.documentElement && !(node.childElementCount > 12)) {
@@ -14546,7 +14627,7 @@ if (!isRemoteWindow) {
     subtree: true,
     characterData: true,
     attributes: true,
-    attributeFilter: ['placeholder', 'title', 'aria-label']
+    attributeFilter: ['placeholder', 'title', 'aria-label', 'alt']
   };
 
   const observedRoots = new WeakSet();
@@ -14591,7 +14672,11 @@ if (!isRemoteWindow) {
             ? (!target.parentElement || !shouldSkipNode(target.parentElement))
             : !shouldSkipNode(target);
           if (!canTranslateAttrs) {
-            if (attrs.has('aria-label')) translateComposerLabel(target);
+            if (attrs.has('aria-label')) {
+              translateComposerLabel(target);
+              translateProtectedMediaAttr(target, 'aria-label');
+            }
+            if (attrs.has('alt')) translateProtectedMediaAttr(target, 'alt');
             continue;
           }
 

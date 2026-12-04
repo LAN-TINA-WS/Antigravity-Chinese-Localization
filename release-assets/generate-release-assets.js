@@ -21,6 +21,9 @@ const ITEMS_TO_ZIP = [
   'release-assets/generate-release-assets.js',
   'release-assets/update-release-body.js',
   'tests',
+  'docs/architecture.md',
+  'docs/architecture.en.md',
+  '.github/workflows/ci.yml',
   '一键更新汉化.bat',
   '一键更新汉化.command',
   '双击运行汉化.bat',
@@ -34,6 +37,9 @@ const ITEMS_TO_ZIP = [
 
 const OPTIONAL_ITEMS = new Set([
   'tests',
+  'docs/architecture.md',
+  'docs/architecture.en.md',
+  '.github/workflows/ci.yml',
   'README.en.md',
   'CHANGELOG.en.md'
 ]);
