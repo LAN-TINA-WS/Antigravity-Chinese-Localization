@@ -137,6 +137,15 @@
 
 ## 六、打包瘦身与热升级机制 (Packaging & Upgrades)
 
+修改汉化源码后，在仓库根目录运行：
+
+```bash
+npm run build:ready
+npm test
+```
+
+构建命令从仓库的 `extracted/` 重新应用汉化，使用与控制中心相同的固定版本 ASAR 工具和外置目录规则，在版本校验通过后替换 `app.asar.ready`。提交时将变更的 `extracted/` 文件和 `app.asar.ready` 一并提交。此流程只操作仓库目录。
+
 ### 1. 官方基准瘦身原理（v2.12.0 基线 4.53 MB / v2.33.0 约 6.23 MB / v2.34.0 约 7.40 MiB / v2.35.0 约 7.56 MiB / v2.35.1 约 7.60 MiB / v2.35.2 约 7.61 MiB / v2.36.0 约 7.75 MiB / v2.37.0 约 7.89 MiB / v2.38.0 约 8.51 MiB）
 官方 Antigravity 在打包时将 `chrome-devtools-mcp` 等原生依赖模块存放在 `resources/app.asar.unpacked/` 中。若重新打包时不加过滤，打包工具会将外置文件冗余压缩进 `app.asar` 导致体积大幅膨胀至 21MB+。  
 本项目在重打包命令中严谨注入：
