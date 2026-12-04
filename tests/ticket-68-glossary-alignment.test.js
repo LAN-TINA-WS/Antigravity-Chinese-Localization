@@ -58,7 +58,7 @@ check(
 check('Author: Google 全角冒号', translateString('Author: Google'), '作者：Google');
 check('Main Agent (Default) 全角括号', translateString('Main Agent (Default)'), '主智能体（默认）');
 check('Enable Sandbox Mode (Preview) 全角括号', translateString('Enable Sandbox Mode (Preview)'), '启用沙盒模式（预览）');
-check('Claude Opus 4.6 (Thinking) 全角括号', translateString('Claude Opus 4.6 (Thinking)'), 'Claude Opus 4.6（深度思考）');
+check('Claude Opus 4.6 (Thinking) 保留模型原名', translateString('Claude Opus 4.6 (Thinking)'), 'Claude Opus 4.6 (Thinking)');
 check('Play / pause replay (space) 全角括号', translateString('Play / pause replay (space)'), '播放 / 暂停回放（空格）');
 
 // 4. 词典级防回退守卫断言

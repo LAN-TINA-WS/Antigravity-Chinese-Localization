@@ -391,9 +391,14 @@ function getAppDir(username, useDefault, customPath) {
 function getResourcesDir(appDir) {
   const upperPath = path.join(appDir, 'Resources');
   const lowerPath = path.join(appDir, 'resources');
-  if (fs.existsSync(upperPath)) return upperPath;
+  if (process.platform === 'darwin') {
+    if (fs.existsSync(upperPath)) return upperPath;
+    if (fs.existsSync(lowerPath)) return lowerPath;
+    return upperPath;
+  }
   if (fs.existsSync(lowerPath)) return lowerPath;
-  return process.platform === 'darwin' ? upperPath : lowerPath;
+  if (fs.existsSync(upperPath)) return upperPath;
+  return lowerPath;
 }
 
 // Helper to replace text in file cleanly (idempotent, CRLF/LF safe for single-to-multiline replacements)
