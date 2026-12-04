@@ -3074,6 +3074,7 @@ const dictionary = {
     "Recent Files": "最近的文件",
     "Refreshed credentials for all automations.": "已刷新所有自动化的凭据。",
     "Remote Agents Data": "远程智能体数据",
+    "Cloud Agents Data": "云端智能体数据",
     "Remove Shortcut": "移除快捷方式",
     "Renamed": "已重命名",
     "Render display math flush left.": "将行间公式顶格左对齐显示。",
