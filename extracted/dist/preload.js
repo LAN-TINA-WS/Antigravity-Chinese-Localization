@@ -4819,6 +4819,15 @@ if (!isRemoteWindow) {
     "Built to help, not hurt": "旨在帮助，而非伤害",
     "You are in control": "掌控权在你",
     "Stay up to date.": "保持最新状态。",
+    "Help us improve Antigravity.": "帮助我们改进 Antigravity。",
+    "Allow Google to collect and use your Interactions data, subject to the": "允许 Google 收集并使用你的互动数据，但须遵守",
+    ". You can control this from your settings at any point.": "。你随时可以在设置中更改此选项。",
+    "Customize your experience across the agent, plugins, and product from the settings and marketplace. We won’t show you ads or let advertisers influence what Antigravity says.": "在设置与市场中按你的偏好定制智能体、插件与产品的体验。我们不会向你展示广告，也不会让广告主影响 Antigravity 的表述。",
+    "Customize your experience across the agent, plugins, and product from the settings and marketplace. We won't show you ads or let advertisers influence what Antigravity says.": "在设置与市场中按你的偏好定制智能体、插件与产品的体验。我们不会向你展示广告，也不会让广告主影响 Antigravity 的表述。",
+    "Antigravity’s agents are powerful and will help you get a lot done better and faster than before, but still make sure to verify the actions taken by the agent.": "Antigravity 的智能体能力强大，能帮你比以往更快更好地完成大量工作，但仍请务必核实智能体执行的操作。",
+    "Antigravity's agents are powerful and will help you get a lot done better and faster than before, but still make sure to verify the actions taken by the agent.": "Antigravity 的智能体能力强大，能帮你比以往更快更好地完成大量工作，但仍请务必核实智能体执行的操作。",
+    "Sign up for newsletters, tips and tricks, and other notifications about Antigravity.": "订阅新闻通讯、使用技巧以及其他关于 Antigravity 的通知。",
+    "This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product.": "此账户因违反服务条款已被停用该服务。请提交申诉以继续使用本产品。",
     "Interrupt the agent and send immediately.": "中断智能体并立即发送。",
     "Queue until after the current turn.": "在当前轮次结束后排队。",
     "The agent never asks for confirmation before executing terminal commands (except those in the Deny list). This provides the agent with the maximum ability to operate over long periods without intervention, but also has the highest risk of the agent executing an unsafe terminal command.": "智能体在执行终端命令前不会请求确认（拒绝列表中的命令除外）。这让智能体能在长时间内以最大自主能力运行，但同时也是最高风险：智能体可能执行不安全的终端命令。",
@@ -13569,6 +13578,86 @@ if (!isRemoteWindow) {
     translatedNodes.set(node, val);
   }
 
+  // 首次启动引导页与「帮助改进 Antigravity」复选框：React 把整句切成多段文本与内联标签，
+  // 整句词典条目命中不到，此处按结构逐段改写固定文案；品牌名与链接节点原样保留。
+  // 仅在浅层（自身 + 直接子元素）取文本节点，避免在大 DOM 上做整树 textContent 拼接。
+  function collectOnboardingTextNodes(element) {
+    const nodes = [];
+    const children = element.childNodes || [];
+    for (let i = 0; i < children.length; i++) {
+      const c = children[i];
+      if (c.nodeType === Node.TEXT_NODE) {
+        nodes.push(c);
+      } else if (c.nodeType === Node.ELEMENT_NODE) {
+        const inner = c.childNodes || [];
+        for (let j = 0; j < inner.length; j++) {
+          if (inner[j].nodeType === Node.TEXT_NODE) nodes.push(inner[j]);
+        }
+      }
+    }
+    return nodes;
+  }
+
+  function tryOnboardingCopyTranslation(element) {
+    if (!element || element.nodeType !== Node.ELEMENT_NODE) return false;
+    const kids = element.childNodes || [];
+    if (kids.length < 2 || kids.length > 14) return false;
+    const texts = collectOnboardingTextNodes(element);
+    if (!texts.length) return false;
+    const joined = texts.map(n => n.nodeValue || '').join('');
+    if (!joined) return false;
+
+    // 1) 「帮助我们改进 Antigravity」复选框：只把独立成段的连接词 and 译为「和」
+    if (joined.indexOf('Interactions data') >= 0 && joined.indexOf('Help us improve Antigravity') >= 0) {
+      let changed = false;
+      for (let i = 0; i < texts.length; i++) {
+        if ((texts[i].nodeValue || '').trim() === 'and') {
+          setTextNodeValueIfChanged(texts[i], ' 和 ');
+          changed = true;
+        }
+      }
+      return changed;
+    }
+
+    // 2) 「为你优化」正文：… influence what {Antigravity} says.
+    if (kids.length === 3 &&
+        kids[0].nodeType === Node.TEXT_NODE && kids[1].nodeType === Node.TEXT_NODE && kids[2].nodeType === Node.TEXT_NODE &&
+        /^Customize your experience across the agent/.test(kids[0].nodeValue || '') &&
+        (kids[1].nodeValue || '').trim() === 'Antigravity') {
+      setTextNodeValueIfChanged(kids[0], '在设置与市场中按你的偏好定制智能体、插件与产品的体验。我们不会向你展示广告，也不会让广告主影响 ');
+      setTextNodeValueIfChanged(kids[2], ' 的表述。');
+      return true;
+    }
+
+    // 3) 「掌控权在你」正文：{Antigravity}’s agents are powerful…
+    if (kids.length === 2 && kids[0].nodeType === Node.TEXT_NODE && kids[1].nodeType === Node.TEXT_NODE &&
+        (kids[0].nodeValue || '').trim() === 'Antigravity' &&
+        /^[\u2019']s agents are powerful/.test((kids[1].nodeValue || '').trim())) {
+      setTextNodeValueIfChanged(kids[1], ' 的智能体能力强大，能帮你比以往更快更好地完成大量工作，但仍请务必核实智能体执行的操作。');
+      return true;
+    }
+
+    // 4) 「保持最新状态」订阅说明：… about {Antigravity}.
+    if (joined.indexOf('Sign up for newsletters, tips and tricks, and other notifications about') >= 0) {
+      for (let i = 0; i < texts.length; i++) {
+        if (/^Sign up for newsletters, tips and tricks, and other notifications about/.test((texts[i].nodeValue || '').trim())) {
+          setTextNodeValueIfChanged(texts[i], '订阅新闻通讯、使用技巧以及其他关于 ');
+          let j = i + 1;
+          while (j < texts.length && !(texts[j].nodeValue || '').trim()) j++;
+          if (j < texts.length && (texts[j].nodeValue || '').trim() === 'Antigravity') {
+            let k = j + 1;
+            while (k < texts.length && !(texts[k].nodeValue || '').trim()) k++;
+            if (k < texts.length && (texts[k].nodeValue || '').trim() === '.') {
+              setTextNodeValueIfChanged(texts[k], ' 的通知。');
+            }
+          }
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   // 组合句翻译兜底（支持原英文锚点与已翻译内联锚点双向定位，不增删任何 Element 节点）
   function tryCombinedSentenceTranslation(element) {
     if (!element || element.nodeType !== Node.ELEMENT_NODE) return false;
@@ -14610,8 +14699,10 @@ if (!isRemoteWindow) {
         }
       }
 
-      // 组合句翻译兜底：React 片段化导致整句词典条目被内联标签切碎时启用
-      tryCombinedSentenceTranslation(node);
+      // 引导页分段文案优先，命中后不再走组合句兜底
+      if (!tryOnboardingCopyTranslation(node)) {
+        tryCombinedSentenceTranslation(node);
+      }
 
       if (node.shadowRoot) {
         observeRoot(node.shadowRoot);
@@ -14716,7 +14807,7 @@ if (!isRemoteWindow) {
               parent.childNodes.length >= 2 &&
               parent.childNodes.length <= 16
             ) {
-              if (tryCombinedSentenceTranslation(parent)) {
+              if (tryOnboardingCopyTranslation(parent) || tryCombinedSentenceTranslation(parent)) {
                 handledParents.add(parent);
               }
             }

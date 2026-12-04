@@ -56,6 +56,7 @@ function loadTranslatorSandbox(extraSandbox = {}) {
     '  shouldSkipNode: typeof shouldSkipNode === "function" ? shouldSkipNode : undefined,',
     '  translateNode: typeof translateNode === "function" ? translateNode : undefined,',
     '  tryCombinedSentenceTranslation: typeof tryCombinedSentenceTranslation === "function" ? tryCombinedSentenceTranslation : undefined,',
+    '  tryOnboardingCopyTranslation: typeof tryOnboardingCopyTranslation === "function" ? tryOnboardingCopyTranslation : undefined,',
     '  translateElementAttributes: typeof translateElementAttributes === "function" ? translateElementAttributes : undefined,',
     '  setupSidebarProjectDragFix: typeof setupSidebarProjectDragFix === "function" ? setupSidebarProjectDragFix : undefined,',
     '};',
