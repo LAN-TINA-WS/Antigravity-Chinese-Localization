@@ -4314,6 +4314,7 @@ if (!isRemoteWindow) {
     "Recent Files": "最近的文件",
     "Refreshed credentials for all automations.": "已刷新所有自动化的凭据。",
     "Remote Agents Data": "远程智能体数据",
+    "Cloud Agents Data": "云端智能体数据",
     "Remove Shortcut": "移除快捷方式",
     "Renamed": "已重命名",
     "Render display math flush left.": "将行间公式顶格左对齐显示。",
@@ -14421,12 +14422,66 @@ if (!isRemoteWindow) {
     return text;
   }
 
+  // 只翻译官方媒体控件的默认说明；图片描述、聊天正文和编辑区仍走原有保护逻辑。
+  const MEDIA_PREVIEW = '[class~="group/media"] > div > div';
+  const MEDIA_PREVIEW_TRIGGER = MEDIA_PREVIEW + '[role="button"][aria-label]';
+  const ARTIFACT_IMAGE = MEDIA_PREVIEW + ' > img.object-contain[alt]';
+  const GENERATED_IMAGE = 'button[class~="max-w-[250px]"] > img.object-contain[alt]';
+  const UPLOADED_IMAGE = '[data-testid="user-message-media-scroll"] button[data-no-scroll-jump][data-tooltip-id] > img[alt]';
+  const MEDIA_SELECTOR = [MEDIA_PREVIEW_TRIGGER, ARTIFACT_IMAGE, GENERATED_IMAGE, UPLOADED_IMAGE].join(', ');
+  const MEDIA_CONTENT = '[data-markdown-root], [data-testid="user-input-step"]';
+  const MEDIA_PROTECTED = 'pre, code, [role="code"], [data-language], [data-testid="user-message-content"], .chat-input, .input-area';
+
+  function translateMediaAccessibility(el, attrName, original) {
+    if (!el.matches) return original;
+    let translated;
+    if (attrName === 'aria-label') {
+      if ((original === 'Open image preview' || original === 'Open video preview') && el.matches(MEDIA_PREVIEW_TRIGGER)) {
+        translated = original === 'Open image preview' ? '打开图片预览' : '打开视频预览';
+      }
+    }
+    if (attrName === 'alt') {
+      if (original === 'Artifact image' && el.matches(ARTIFACT_IMAGE)) {
+        translated = '产物图片';
+      } else if ((original === 'Generated media' || original === 'Generated image preview') && el.matches(GENERATED_IMAGE)) {
+        translated = original === 'Generated media' ? '生成的媒体' : '生成的图片预览';
+      } else {
+        const match = /^User uploaded media ([1-9]\d*)$/.exec(original);
+        if (match && el.matches(UPLOADED_IMAGE)) translated = '用户上传的媒体 ' + match[1];
+      }
+    }
+    return translated && !el.isContentEditable && !el.closest(MEDIA_PROTECTED) ? translated : original;
+  }
+
+  function translateProtectedMediaAttr(el, attrName) {
+    const original = el.getAttribute(attrName);
+    if (!original) return;
+    const translated = translateMediaAccessibility(el, attrName, original);
+    if (translated !== original) el.setAttribute(attrName, translated);
+  }
+
+  // 媒体控件可出现在受保护的 Markdown 和用户消息外框内，只处理匹配的属性。
+  function translateProtectedMediaInSubtree(root) {
+    if (!root.querySelectorAll || root.isContentEditable || !root.closest(MEDIA_CONTENT) || root.closest(MEDIA_PROTECTED)) return;
+    const translate = el => translateProtectedMediaAttr(el, el.tagName === 'IMG' ? 'alt' : 'aria-label');
+    if (root.matches(MEDIA_SELECTOR)) translate(root);
+    root.querySelectorAll(MEDIA_SELECTOR).forEach(translate);
+  }
+
   function translateElementAttr(el, attrName) {
     if (!el || !el.getAttribute) return;
     if (attrName === 'value') return;
     if (el.hasAttribute && !el.hasAttribute(attrName)) return;
     const original = el.getAttribute(attrName);
     if (!original) return;
+    if (attrName === 'alt' || attrName === 'aria-label') {
+      const media = translateMediaAccessibility(el, attrName, original);
+      if (media !== original) {
+        el.setAttribute(attrName, media);
+        return;
+      }
+      if (attrName === 'alt') return;
+    }
     // 官方权限规则内联编辑器 (main.js) 通过 onBlur relatedTarget.getAttribute("aria-label") === "Cancel" 区分取消与失焦保存
     // 兼容按钮直接位于行内或嵌套在紧凑按钮组容器内的两种 DOM 层级
     if (
@@ -14479,6 +14534,7 @@ if (!isRemoteWindow) {
         } else {
           translateComposerLabel(node);
         }
+        translateProtectedMediaInSubtree(node);
       }
       return;
     }
@@ -14488,6 +14544,7 @@ if (!isRemoteWindow) {
     } else if (node.nodeType === Node.ELEMENT_NODE) {
       // 普通元素通过 shouldSkipNode 后仅执行一次属性汉化（绝不翻译 value 属性，防止破坏 <option value="..."> 枚举值）
       ['placeholder', 'title', 'aria-label'].forEach(attr => translateElementAttr(node, attr));
+      if (node.tagName === 'IMG') translateElementAttr(node, 'alt');
 
       // 空状态提示收敛（纯叶子 TEXT_NODE 改写，严禁赋值 ELEMENT_NODE.textContent，保留 <svg> 与全部 React Fiber 子元素引用）
       if (node !== document.body && node !== document.documentElement && !(node.childElementCount > 12)) {
@@ -14546,7 +14603,7 @@ if (!isRemoteWindow) {
     subtree: true,
     characterData: true,
     attributes: true,
-    attributeFilter: ['placeholder', 'title', 'aria-label']
+    attributeFilter: ['placeholder', 'title', 'aria-label', 'alt']
   };
 
   const observedRoots = new WeakSet();
@@ -14591,7 +14648,11 @@ if (!isRemoteWindow) {
             ? (!target.parentElement || !shouldSkipNode(target.parentElement))
             : !shouldSkipNode(target);
           if (!canTranslateAttrs) {
-            if (attrs.has('aria-label')) translateComposerLabel(target);
+            if (attrs.has('aria-label')) {
+              translateComposerLabel(target);
+              translateProtectedMediaAttr(target, 'aria-label');
+            }
+            if (attrs.has('alt')) translateProtectedMediaAttr(target, 'alt');
             continue;
           }
 
