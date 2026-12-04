@@ -12966,6 +12966,13 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     return true;
   }
 
+  // 判定文本节点是否位于上下文窗口用量明细面板内（此时 "Free" 指剩余 Token，而非计费档位“免费”）
+  function isContextUsagePanelTextNode(node) {
+    const parent = node && node.parentElement;
+    if (!parent || typeof parent.closest !== 'function') return false;
+    return Boolean(parent.closest('[data-testid="context-usage-panel"]'));
+  }
+
   function translateTextNode(node) {
     const original = node.nodeValue;
     if (!original || !original.trim()) return;
@@ -12975,7 +12982,9 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
       ? replaceTrimmed(original, trimmed, '新消息')
       : (trimmed === 'New' && isNewBadgeTextNode(node))
         ? replaceTrimmed(original, trimmed, '新')
-        : translateString(original);
+        : (trimmed === 'Free' && isContextUsagePanelTextNode(node))
+          ? replaceTrimmed(original, trimmed, '剩余')
+          : translateString(original);
     if (original !== translated) {
       node.nodeValue = translated;
       translatedNodes.set(node, translated);

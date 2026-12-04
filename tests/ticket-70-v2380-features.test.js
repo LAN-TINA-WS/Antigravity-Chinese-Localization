@@ -52,7 +52,14 @@ function mockEl(tag, children = [], attrs = {}) {
     hasAttribute: (k) => Object.prototype.hasOwnProperty.call(attrMap, k),
     getAttribute: (k) => (Object.prototype.hasOwnProperty.call(attrMap, k) ? attrMap[k] : null),
     setAttribute: (k, v) => { attrMap[k] = String(v); },
-    closest: () => null,
+    closest(sel) {
+      const m = /^\[data-testid="([^"]+)"\]$/.exec(sel);
+      if (!m) return null;
+      for (let cur = this; cur; cur = cur.parentElement) {
+        if (cur.getAttribute && cur.getAttribute('data-testid') === m[1]) return cur;
+      }
+      return null;
+    },
     get firstChild() { return this.childNodes[0] || null; },
     get childElementCount() { return this.childNodes.filter((c) => c.nodeType === 1).length; },
     get textContent() { return this.childNodes.map((c) => (c.nodeType === 3 ? c.nodeValue : c.textContent)).join(''); },
@@ -454,6 +461,16 @@ check('2-TextNode 上下文窗口百分比', ctxPct.textContent, '72% 已使用'
 const ctxTok = mockEl('span', [mockText('128K'), mockText(' of'), mockText(' '), mockText('200K'), mockText(' tokens')]);
 translateNode(ctxTok);
 check('5-TextNode 上下文窗口 Token 计数', ctxTok.textContent, '128K / 200K Token');
+
+const ctxFreePanel = mockEl('div', [mockEl('dt', [mockText('Free')])], { 'data-testid': 'context-usage-panel' });
+translateNode(ctxFreePanel);
+check('上下文窗口面板内 Free 精准译为“剩余”', ctxFreePanel.textContent, '剩余');
+translateNode(ctxFreePanel);
+check('上下文窗口面板内 Free 幂等', ctxFreePanel.textContent, '剩余');
+
+const billingFreeBadge = mockEl('span', [mockText('Free')]);
+translateNode(billingFreeBadge);
+check('非上下文窗口面板 Free 保持“免费”不受影响', billingFreeBadge.textContent, '免费');
 
 const sharedFooter = mockEl('p', [
   mockText('Opened from '),
