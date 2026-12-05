@@ -6468,12 +6468,43 @@
     return false;
   }
 
+  // 添加 MCP 服务器的设置页和弹窗分别渲染为三个文本节点和一个文本节点。
+  function tryMcpSearchEmptyTranslation(element) {
+    if (element?.tagName !== 'DIV' || !element.classList?.contains('py-8') ||
+        !element.classList.contains('text-center')) return false;
+    const children = element.childNodes;
+    const englishPrefix = 'No MCP servers found for "';
+    const prefix = '未找到与“';
+    const suffix = '”匹配的 MCP 服务器。';
+    if (children.length === 1 && children[0].nodeType === Node.TEXT_NODE) {
+      const node = children[0];
+      const value = node.nodeValue;
+      if (!value.startsWith(englishPrefix) || !value.endsWith('"') ||
+          !element.closest?.('[data-testid="add-mcp-screen"]')) return false;
+      setTextNodeValueIfChanged(node, prefix + value.slice(englishPrefix.length, -1) + suffix);
+      return true;
+    }
+    if (children.length !== 3 || Array.prototype.some.call(children, child => child.nodeType !== Node.TEXT_NODE)) {
+      return false;
+    }
+    const [before, query, after] = children;
+    if ((before.nodeValue !== englishPrefix && before.nodeValue !== prefix) ||
+        (after.nodeValue !== '"' && after.nodeValue !== suffix) ||
+        !element.closest?.('[data-testid="add-mcp-screen"]')) return false;
+
+    setTextNodeValueIfChanged(before, prefix);
+    translatedNodes.set(query, query.nodeValue);
+    setTextNodeValueIfChanged(after, suffix);
+    return true;
+  }
+
   // 组合句翻译兜底（支持原英文锚点与已翻译内联锚点双向定位，不增删任何 Element 节点）
   function tryCombinedSentenceTranslation(element) {
     if (!element || element.nodeType !== Node.ELEMENT_NODE) return false;
     if (shouldSkipNode(element)) return false;
     const children = Array.prototype.slice.call(element.childNodes);
     if (children.length < 2) return false;
+    if (tryMcpSearchEmptyTranslation(element)) return true;
     if (element.tagName === 'P' && element.getAttribute?.('data-testid') === 'settings-search-empty' &&
         children.length === 3 && children.every(child => child.nodeType === Node.TEXT_NODE)) {
       const [prefix, query, suffix] = children;
@@ -7103,6 +7134,7 @@
     const original = node.nodeValue;
     if (!original || !original.trim()) return;
     if (translatedNodes.get(node) === original) return;
+    if (tryMcpSearchEmptyTranslation(node.parentElement)) return;
     const trimmed = original.trim();
     const translated = (trimmed === 'New' && isSwarmUnreadDividerTextNode(node))
       ? replaceTrimmed(original, trimmed, '新消息')
