@@ -79,6 +79,7 @@ const tests = [
   'ticket-69-comprehensive-bug-hunt-fixes.test.js',
   'ticket-70-v2380-features.test.js',
   'v238-account-media-accessibility.test.js',
+  'v238-conversation-navigation-accessibility.test.js',
   'ticket-71-onboarding-copy-i18n.test.js',
   'settings-search-and-preset.test.js',
   'v238-mcp-search-empty.test.js',

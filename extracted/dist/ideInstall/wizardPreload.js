@@ -13492,6 +13492,22 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     if (el.hasAttribute && !el.hasAttribute(attrName)) return;
     const original = el.getAttribute(attrName);
     if (!original) return;
+    if (attrName === 'aria-label') {
+      const testId = el.getAttribute('data-testid');
+      if (el.tagName === 'INPUT' && testId === 'agent-remote-session-search-input' &&
+          el.getAttribute('role') === 'searchbox') {
+        // 只翻译控件的默认名称，调用方传入的搜索名称保留原文。
+        if (original === 'Search messages in this chat') el.setAttribute(attrName, '搜索此对话中的消息');
+        return;
+      }
+      if (el.tagName === 'BUTTON' && testId === 'conversations-palette-filter-trigger') {
+        const active = /^Sort and filter conversations \(([1-9]\d*) active\)$/.exec(original);
+        if (active) {
+          el.setAttribute(attrName, '排序并筛选对话（已启用 ' + active[1] + ' 项）');
+          return;
+        }
+      }
+    }
     if (attrName === 'alt' || attrName === 'aria-label') {
       const media = translateMediaAccessibility(el, attrName, original);
       if (media !== original) {
