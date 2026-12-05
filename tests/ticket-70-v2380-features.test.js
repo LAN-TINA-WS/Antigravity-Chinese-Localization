@@ -158,7 +158,7 @@ check(
     desktopTrayJs.includes("needs_permission: '需要授权'") &&
     desktopTrayJs.includes("in_control: '由您接管'") &&
     desktopTrayJs.includes("working: '正在处理'") &&
-    desktopTrayJs.includes("label: '在中心查看'") &&
+    desktopTrayJs.includes("label: '在 Antigravity 中查看'") &&
     desktopTrayJs.includes("label: r.status === 'needs_confirmation' ? '拒绝并停止' : '停止'") &&
     desktopTrayJs.includes("label: '停止全部智能体'") &&
     desktopTrayJs.includes("|| '智能体'"),
@@ -332,7 +332,7 @@ const dynamicCases = [
   ['Organization: Acme Corp', '组织：Acme Corp'],
   ['12 users', '12 名用户'],
   ["Couldn't delete cookies for github.com. Try again.", '无法删除 github.com 的 Cookie，请重试。'],
-  ['No settings match “cookie”', '没有匹配“cookie”的设置'],
+  ['No settings match “cookie”', '未找到与“cookie”匹配的设置。'],
   ['Gemini daily limits', 'Gemini 每日限额'],
   ['Gemini 5h + 7d · Expires Dec 31 (5d left)', 'Gemini 5 小时 + 7 天 · Dec 31 过期（剩余 5 天）'],
   ['Could not load the app view: renderer crashed', '无法加载应用视图：renderer crashed'],

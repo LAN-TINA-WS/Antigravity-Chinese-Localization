@@ -157,6 +157,24 @@
     );
   }
 
+  const settingsKeywords = new Map(Object.entries({
+    '主题': 'theme', '外观': 'appearance', '深色': 'dark', '浅色': 'light',
+    '模型': 'models', '配额': 'quota', '用量': 'usage', '点数': 'credits', 'AI 点数': 'credits',
+    '权限': 'permissions', '网络': 'network', '终端': 'terminal', '快捷键': 'shortcuts',
+    '通知': 'notifications', '语音': 'voice', '麦克风': 'microphone', '听写': 'dictation',
+    '音量': 'volume', '更新': 'updates', '浏览器': 'browser', '下载': 'downloads',
+    '隐私': 'hide name', '隐藏姓名与邮箱': 'hide name', '隐藏姓名和邮箱': 'hide name',
+    '姓名': 'hide name', '邮箱': 'hide name', '头像': 'hide name',
+    '上下文': 'context', '上下文用量': 'context', 'API 密钥': 'api key',
+    '备用配额重置': 'banked', '受限模式': 'trust', 'Cookie': 'cookie'
+  }));
+
+  function settingsSearchHint(query) {
+    const keyword = settingsKeywords.get(query.trim());
+    if (keyword) return '可试试英文关键词 ' + keyword + '。';
+    return /[\u3400-\u9fff]/.test(query) ? '可试试英文关键词。' : '';
+  }
+
   function translateString(text) {
     if (!text || typeof text !== 'string') return text;
     const trimmed = text.trim();
@@ -200,6 +218,14 @@
     }
 
     // 4. 动态正则匹配管线（全部标准原生正则字面量，命中统一写入 stringCache）
+
+    if (trimmed.startsWith('No settings match ')) {
+      const raw = trimmed.slice('No settings match '.length);
+      const wrapped = (raw.startsWith('“') && raw.endsWith('”')) || (raw.length > 1 && raw.startsWith('"') && raw.endsWith('"'));
+      const query = wrapped ? raw.slice(1, -1) : raw;
+      const fixed = '未找到与“' + query + '”匹配的设置。' + settingsSearchHint(query);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
 
     const shortcutMatch = trimmed.match(/^(Add shortcut|Remove shortcut|Shortcut)(?:\s+(?!for(?:\s|$))(.{1,45}?))?\s+for\s+(.{1,140})$/);
     if (shortcutMatch) {
@@ -1837,9 +1863,12 @@
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^Agent permissions preset selector, current: (.+)$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^Agent permissions preset selector, current: (.+)$/i,
-        (_m, v) => '智能体权限预设选择器，当前：' + v.replace(/Turbo(?:\s+mode)?/gi, (m) => /mode/i.test(m) ? '无限制模式' : '无限制'));
+    const presetSelector = trimmed.match(/^Agent permissions preset selector,\s*current:\s*(.+)$/i);
+    if (presetSelector) {
+      const name = presetSelector[1].trim();
+      const builtin = /^(auto|auto \(preview\)|default|turbo(?: mode)?|request review|custom|strict)$/i.test(name);
+      const label = builtin ? (lowerDictionary.get(name.toLowerCase()) || name) : name;
+      const fixed = '智能体权限预设选择器，当前：' + label;
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -4330,15 +4359,6 @@
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^Agent permissions preset selector, current:\s*(.+)$/.test(trimmed)) {
-      const fixed = trimmed.replace(
-        /^Agent permissions preset selector, current:\s*(.+)$/,
-        (_m, p) => '智能体权限预设选择器，当前：' + (dictionary[p.trim()] || p.trim())
-      );
-      cacheSet(trimmed, fixed);
-      return replaceTrimmed(text, trimmed, fixed);
-    }
-
     if (/^Agent permissions preset:\s*([^,\r\n]+),\s*(.+)$/.test(trimmed)) {
       const fixed = trimmed.replace(
         /^Agent permissions preset:\s*([^,\r\n]+),\s*(.+)$/,
@@ -5189,12 +5209,6 @@
         /^Couldn['’]t delete cookies for ([^\r\n]{1,160}[^.\r\n\s])\. Try again\.?$/,
         (_m, site) => padCjk('无法删除', site, '的 Cookie，请重试。')
       );
-      cacheSet(trimmed, fixed);
-      return replaceTrimmed(text, trimmed, fixed);
-    }
-
-    if (/^No settings match [“"]?([^\r\n”"]{1,120})[”"]?$/.test(trimmed)) {
-      const fixed = trimmed.replace(/^No settings match [“"]?([^\r\n”"]{1,120})[”"]?$/, (_m, q) => '没有匹配“' + q + '”的设置');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -6374,12 +6388,103 @@
     translatedNodes.set(node, val);
   }
 
+  // 首次启动引导页与「帮助改进 Antigravity」复选框（PR #132）：React 把整句切成多段文本与内联标签，
+  // 整句词典条目命中不到，此处按结构逐段改写固定文案；品牌名与链接节点原样保留。
+  // 仅在浅层（自身 + 直接子元素）取文本节点，避免在大 DOM 上做整树 textContent 拼接。
+  function collectOnboardingTextNodes(element) {
+    const nodes = [];
+    const children = element.childNodes || [];
+    for (let i = 0; i < children.length; i++) {
+      const c = children[i];
+      if (c.nodeType === Node.TEXT_NODE) {
+        nodes.push(c);
+      } else if (c.nodeType === Node.ELEMENT_NODE) {
+        const inner = c.childNodes || [];
+        for (let j = 0; j < inner.length; j++) {
+          if (inner[j].nodeType === Node.TEXT_NODE) nodes.push(inner[j]);
+        }
+      }
+    }
+    return nodes;
+  }
+
+  function tryOnboardingCopyTranslation(element) {
+    if (!element || element.nodeType !== Node.ELEMENT_NODE) return false;
+    const kids = element.childNodes || [];
+    if (kids.length < 2 || kids.length > 14) return false;
+    const texts = collectOnboardingTextNodes(element);
+    if (!texts.length) return false;
+    const joined = texts.map(n => n.nodeValue || '').join('');
+    if (!joined) return false;
+
+    // 1) 「帮助我们改进 Antigravity」复选框：只把独立成段的连接词 and 译为「和」
+    if (joined.indexOf('Interactions data') >= 0 && joined.indexOf('Help us improve Antigravity') >= 0) {
+      let changed = false;
+      for (let i = 0; i < texts.length; i++) {
+        if ((texts[i].nodeValue || '').trim() === 'and') {
+          setTextNodeValueIfChanged(texts[i], ' 和 ');
+          changed = true;
+        }
+      }
+      return changed;
+    }
+
+    // 2) 「为你优化」正文：… influence what {Antigravity} says.
+    if (kids.length === 3 &&
+        kids[0].nodeType === Node.TEXT_NODE && kids[1].nodeType === Node.TEXT_NODE && kids[2].nodeType === Node.TEXT_NODE &&
+        /^Customize your experience across the agent/.test(kids[0].nodeValue || '') &&
+        (kids[1].nodeValue || '').trim() === 'Antigravity') {
+      setTextNodeValueIfChanged(kids[0], '在设置与市场中按你的偏好定制智能体、插件与产品的体验。我们不会向你展示广告，也不会让广告主影响 ');
+      setTextNodeValueIfChanged(kids[2], ' 的表述。');
+      return true;
+    }
+
+    // 3) 「掌控权在你」正文：{Antigravity}’s agents are powerful…
+    if (kids.length === 2 && kids[0].nodeType === Node.TEXT_NODE && kids[1].nodeType === Node.TEXT_NODE &&
+        (kids[0].nodeValue || '').trim() === 'Antigravity' &&
+        /^[\u2019']s agents are powerful/.test((kids[1].nodeValue || '').trim())) {
+      setTextNodeValueIfChanged(kids[1], ' 的智能体能力强大，能帮你比以往更快更好地完成大量工作，但仍请务必核实智能体执行的操作。');
+      return true;
+    }
+
+    // 4) 「保持最新状态」订阅说明：… about {Antigravity}.
+    if (joined.indexOf('Sign up for newsletters, tips and tricks, and other notifications about') >= 0) {
+      for (let i = 0; i < texts.length; i++) {
+        if (/^Sign up for newsletters, tips and tricks, and other notifications about/.test((texts[i].nodeValue || '').trim())) {
+          setTextNodeValueIfChanged(texts[i], '订阅新闻通讯、使用技巧以及其他关于 ');
+          let j = i + 1;
+          while (j < texts.length && !(texts[j].nodeValue || '').trim()) j++;
+          if (j < texts.length && (texts[j].nodeValue || '').trim() === 'Antigravity') {
+            let k = j + 1;
+            while (k < texts.length && !(texts[k].nodeValue || '').trim()) k++;
+            if (k < texts.length && (texts[k].nodeValue || '').trim() === '.') {
+              setTextNodeValueIfChanged(texts[k], ' 的通知。');
+            }
+          }
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   // 组合句翻译兜底（支持原英文锚点与已翻译内联锚点双向定位，不增删任何 Element 节点）
   function tryCombinedSentenceTranslation(element) {
     if (!element || element.nodeType !== Node.ELEMENT_NODE) return false;
     if (shouldSkipNode(element)) return false;
     const children = Array.prototype.slice.call(element.childNodes);
     if (children.length < 2) return false;
+    if (element.tagName === 'P' && element.getAttribute?.('data-testid') === 'settings-search-empty' &&
+        children.length === 3 && children.every(child => child.nodeType === Node.TEXT_NODE)) {
+      const [prefix, query, suffix] = children;
+      if ((prefix.nodeValue === 'No settings match “' || prefix.nodeValue === '未找到与“') && suffix.nodeValue.startsWith('”')) {
+        setTextNodeValueIfChanged(prefix, '未找到与“');
+        // 搜索词是用户输入，即使恰好命中 UI 词典也须保留原文。
+        translatedNodes.set(query, query.nodeValue);
+        setTextNodeValueIfChanged(suffix, '”匹配的设置。' + settingsSearchHint(query.nodeValue));
+        return true;
+      }
+    }
 
     const slots = [];
     for (const child of children) {
@@ -7415,8 +7520,10 @@
         }
       }
 
-      // 组合句翻译兜底：React 片段化导致整句词典条目被内联标签切碎时启用
-      tryCombinedSentenceTranslation(node);
+      // 引导页分段文案优先，命中后不再走组合句兜底
+      if (!tryOnboardingCopyTranslation(node)) {
+        tryCombinedSentenceTranslation(node);
+      }
 
       if (node.shadowRoot) {
         observeRoot(node.shadowRoot);
@@ -7521,7 +7628,7 @@
               parent.childNodes.length >= 2 &&
               parent.childNodes.length <= 16
             ) {
-              if (tryCombinedSentenceTranslation(parent)) {
+              if (tryOnboardingCopyTranslation(parent) || tryCombinedSentenceTranslation(parent)) {
                 handledParents.add(parent);
               }
             }

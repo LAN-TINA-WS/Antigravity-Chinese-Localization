@@ -2110,6 +2110,14 @@ function describeSshConfigProblem(file, { what, why, fix }) {
       `                rootConversationId: '',
                 label: '智能体',`
     );
+    const legacyReviewAction = `    items.push({ label: '在中心查看', click: () => a.review(r) });`;
+    if (fs.readFileSync(desktopTrayCtrlPath, 'utf-8').includes(legacyReviewAction)) {
+      replaceInFile(
+        desktopTrayCtrlPath,
+        legacyReviewAction,
+        `    items.push({ label: '在 Antigravity 中查看', click: () => a.review(r) });`
+      );
+    }
     replaceInFile(
       desktopTrayCtrlPath,
       `    items.push({ label: 'Review in Hub', click: () => a.review(r) });
@@ -2118,7 +2126,7 @@ function describeSshConfigProblem(file, { what, why, fix }) {
         label: r.status === 'needs_confirmation' ? 'Deny && Stop' : 'Stop',
         click: () => a.stop(r.actorId),
     });`,
-      `    items.push({ label: '在中心查看', click: () => a.review(r) });
+      `    items.push({ label: '在 Antigravity 中查看', click: () => a.review(r) });
     items.push({
         // Escape '&' as '&&' for Electron Menu.buildFromTemplate accelerator mnemonic.
         label: r.status === 'needs_confirmation' ? '拒绝并停止' : '停止',

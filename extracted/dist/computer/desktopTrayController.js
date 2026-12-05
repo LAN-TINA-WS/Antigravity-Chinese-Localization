@@ -147,7 +147,7 @@ function rowHeader(r) {
 }
 function rowItems(r, a) {
     const items = [];
-    items.push({ label: '在中心查看', click: () => a.review(r) });
+    items.push({ label: '在 Antigravity 中查看', click: () => a.review(r) });
     items.push({
         // Escape '&' as '&&' for Electron Menu.buildFromTemplate accelerator mnemonic.
         label: r.status === 'needs_confirmation' ? '拒绝并停止' : '停止',

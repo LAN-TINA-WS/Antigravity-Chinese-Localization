@@ -3603,6 +3603,15 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Built to help, not hurt": "旨在帮助，而非伤害",
     "You are in control": "掌控权在你",
     "Stay up to date.": "保持最新状态。",
+    "Help us improve Antigravity.": "帮助我们改进 Antigravity。",
+    "Allow Google to collect and use your Interactions data, subject to the": "允许 Google 收集并使用你的互动数据，但须遵守",
+    ". You can control this from your settings at any point.": "。你随时可以在设置中更改此选项。",
+    "Customize your experience across the agent, plugins, and product from the settings and marketplace. We won’t show you ads or let advertisers influence what Antigravity says.": "在设置与市场中按你的偏好定制智能体、插件与产品的体验。我们不会向你展示广告，也不会让广告主影响 Antigravity 的表述。",
+    "Customize your experience across the agent, plugins, and product from the settings and marketplace. We won't show you ads or let advertisers influence what Antigravity says.": "在设置与市场中按你的偏好定制智能体、插件与产品的体验。我们不会向你展示广告，也不会让广告主影响 Antigravity 的表述。",
+    "Antigravity’s agents are powerful and will help you get a lot done better and faster than before, but still make sure to verify the actions taken by the agent.": "Antigravity 的智能体能力强大，能帮你比以往更快更好地完成大量工作，但仍请务必核实智能体执行的操作。",
+    "Antigravity's agents are powerful and will help you get a lot done better and faster than before, but still make sure to verify the actions taken by the agent.": "Antigravity 的智能体能力强大，能帮你比以往更快更好地完成大量工作，但仍请务必核实智能体执行的操作。",
+    "Sign up for newsletters, tips and tricks, and other notifications about Antigravity.": "订阅新闻通讯、使用技巧以及其他关于 Antigravity 的通知。",
+    "This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product.": "此账户因违反服务条款已被停用该服务。请提交申诉以继续使用本产品。",
     "Interrupt the agent and send immediately.": "中断智能体并立即发送。",
     "Queue until after the current turn.": "在当前轮次结束后排队。",
     "The agent never asks for confirmation before executing terminal commands (except those in the Deny list). This provides the agent with the maximum ability to operate over long periods without intervention, but also has the highest risk of the agent executing an unsafe terminal command.": "智能体在执行终端命令前不会请求确认（拒绝列表中的命令除外）。这让智能体能在长时间内以最大自主能力运行，但同时也是最高风险：智能体可能执行不安全的终端命令。",
@@ -5860,7 +5869,62 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Could not load the app view:": "无法加载应用视图：",
     "Sign in to an app once and your agent can use it on any device. Newly connected apps are available in new conversations. Open an app to see the account it uses or to disconnect it.": "只需登录应用一次，您的智能体即可在任意设备上使用。新连接的应用将在新对话中生效。打开应用即可查看其关联账户或断开连接。",
     "Pick one of these themes under Preset in Settings > Appearance.": "可在“设置 > 外观”的“预设”下选择以上任意主题。",
-    "Not responding": "未响应"
+    "Not responding": "未响应",
+    "Choose whether to be notified when the agent needs your attention or completes a task.": "选择是否在智能体需要你处理事项或完成任务时接收通知。",
+    "Ready to review": "待审阅",
+    "Finalizing...": "正在收尾...",
+    "Failed to resolve permissions. Please try again.": "无法确定所需权限，请重试。",
+    "Approximate; may start a few minutes later": "这是预计开始时间，实际可能晚几分钟",
+    "No compatible devices found.": "未找到兼容设备。",
+    "Failed to save configuration.": "保存配置失败。",
+    "Your agent’s ability to execute commands is also controlled by enterprise security policies.": "智能体执行命令的权限还受企业安全策略控制。",
+    "Audio clip": "音频片段",
+    "Upload failed": "上传失败",
+    "Waiting on you": "等待你处理",
+    "No conversation": "无关联对话",
+    "No mic audio detected": "未检测到麦克风声音",
+    "Using system default microphone": "正在使用系统默认麦克风",
+    "Microphone didn't respond.": "麦克风无响应。",
+    "Switch to default text direction": "切换为默认文字方向",
+    "Switch to RTL text direction": "切换为从右到左文字方向",
+    "PDF attachment": "PDF 附件",
+    "CSV spreadsheet attachment": "CSV 表格附件",
+    "JSON attachment": "JSON 附件",
+    "Markdown attachment": "Markdown 附件",
+    "Request failed": "请求失败",
+    "Rate limited": "请求频率受限",
+    "Configuration saved successfully!": "配置已保存！",
+    "No folder selected": "未选择文件夹",
+    "Failed to add plugin. Please try again.": "添加插件失败，请重试。",
+    "Failed to delete plugin. Please try again.": "删除插件失败，请重试。",
+    "Failed to delete skill. Please try again.": "删除技能失败，请重试。",
+    "No shared path provided": "未提供共享路径",
+    "Cannot start best-of-N mode while the agent is running": "智能体运行期间无法启动 Best-of-N 模式",
+    "Cannot start best-of-N mode: some subagents are still running.": "部分子智能体仍在运行，暂时无法启动 Best-of-N 模式。",
+    "Cannot start best-of-N mode: background tasks are still running.": "后台任务仍在运行，暂时无法启动 Best-of-N 模式。",
+    "Loading connectors…": "正在加载连接器…",
+    "No connectors available in this project": "此项目暂无可用连接器",
+    "Electron (Gemini App, Browser Enabled)": "Electron（Gemini 应用，已启用浏览器）",
+    "Browser tools are not available in this session.": "当前会话无法使用浏览器工具。",
+    "No command.": "未设置命令。",
+    "The browser view is not available for this conversation": "此对话无法使用浏览器视图",
+    "The environment is not running": "环境未运行",
+    "The browser has not started yet": "浏览器尚未启动",
+    "Update required": "需要更新",
+    "Failed to start plugin panel.": "插件面板启动失败。",
+    "Falcon MCP server URL": "Falcon MCP 服务器地址（URL）",
+    "Your CrowdStrike Falcon MCP server URL": "填写你的 CrowdStrike Falcon MCP 服务器地址",
+    "Appearance › Chat Layout": "外观 › 对话布局",
+    "General › Input Box": "通用 › 输入框",
+    "General › Best of N": "通用 › Best of N 策略配置",
+    "Browser › Built-in Browser": "浏览器 › 内置浏览器",
+    "Browser › Browser Subagent": "浏览器 › 浏览器子智能体",
+    "Models › Model Credits": "模型 › AI 点数",
+    "Customizations › Default Customizations": "自定义 › 默认自定义项",
+    "Customizations › Customize Global Skills": "自定义 › 自定义全局技能",
+    "Customizations › Custom Agents": "自定义 › 自定义智能体",
+    "Customizations › MCP Servers": "自定义 › MCP 服务器",
+    "Models › API Keys": "模型 › API 密钥"
 };
 
   const coreWords = {
@@ -6136,6 +6200,24 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     );
   }
 
+  const settingsKeywords = new Map(Object.entries({
+    '主题': 'theme', '外观': 'appearance', '深色': 'dark', '浅色': 'light',
+    '模型': 'models', '配额': 'quota', '用量': 'usage', '点数': 'credits', 'AI 点数': 'credits',
+    '权限': 'permissions', '网络': 'network', '终端': 'terminal', '快捷键': 'shortcuts',
+    '通知': 'notifications', '语音': 'voice', '麦克风': 'microphone', '听写': 'dictation',
+    '音量': 'volume', '更新': 'updates', '浏览器': 'browser', '下载': 'downloads',
+    '隐私': 'hide name', '隐藏姓名与邮箱': 'hide name', '隐藏姓名和邮箱': 'hide name',
+    '姓名': 'hide name', '邮箱': 'hide name', '头像': 'hide name',
+    '上下文': 'context', '上下文用量': 'context', 'API 密钥': 'api key',
+    '备用配额重置': 'banked', '受限模式': 'trust', 'Cookie': 'cookie'
+  }));
+
+  function settingsSearchHint(query) {
+    const keyword = settingsKeywords.get(query.trim());
+    if (keyword) return '可试试英文关键词 ' + keyword + '。';
+    return /[\u3400-\u9fff]/.test(query) ? '可试试英文关键词。' : '';
+  }
+
   function translateString(text) {
     if (!text || typeof text !== 'string') return text;
     const trimmed = text.trim();
@@ -6179,6 +6261,14 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     }
 
     // 4. 动态正则匹配管线（全部标准原生正则字面量，命中统一写入 stringCache）
+
+    if (trimmed.startsWith('No settings match ')) {
+      const raw = trimmed.slice('No settings match '.length);
+      const wrapped = (raw.startsWith('“') && raw.endsWith('”')) || (raw.length > 1 && raw.startsWith('"') && raw.endsWith('"'));
+      const query = wrapped ? raw.slice(1, -1) : raw;
+      const fixed = '未找到与“' + query + '”匹配的设置。' + settingsSearchHint(query);
+      return replaceTrimmed(text, trimmed, fixed);
+    }
 
     const shortcutMatch = trimmed.match(/^(Add shortcut|Remove shortcut|Shortcut)(?:\s+(?!for(?:\s|$))(.{1,45}?))?\s+for\s+(.{1,140})$/);
     if (shortcutMatch) {
@@ -7816,9 +7906,12 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^Agent permissions preset selector, current: (.+)$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^Agent permissions preset selector, current: (.+)$/i,
-        (_m, v) => '智能体权限预设选择器，当前：' + v.replace(/Turbo(?:\s+mode)?/gi, (m) => /mode/i.test(m) ? '无限制模式' : '无限制'));
+    const presetSelector = trimmed.match(/^Agent permissions preset selector,\s*current:\s*(.+)$/i);
+    if (presetSelector) {
+      const name = presetSelector[1].trim();
+      const builtin = /^(auto|auto \(preview\)|default|turbo(?: mode)?|request review|custom|strict)$/i.test(name);
+      const label = builtin ? (lowerDictionary.get(name.toLowerCase()) || name) : name;
+      const fixed = '智能体权限预设选择器，当前：' + label;
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -10309,15 +10402,6 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
       return replaceTrimmed(text, trimmed, fixed);
     }
 
-    if (/^Agent permissions preset selector, current:\s*(.+)$/.test(trimmed)) {
-      const fixed = trimmed.replace(
-        /^Agent permissions preset selector, current:\s*(.+)$/,
-        (_m, p) => '智能体权限预设选择器，当前：' + (dictionary[p.trim()] || p.trim())
-      );
-      cacheSet(trimmed, fixed);
-      return replaceTrimmed(text, trimmed, fixed);
-    }
-
     if (/^Agent permissions preset:\s*([^,\r\n]+),\s*(.+)$/.test(trimmed)) {
       const fixed = trimmed.replace(
         /^Agent permissions preset:\s*([^,\r\n]+),\s*(.+)$/,
@@ -11168,12 +11252,6 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
         /^Couldn['’]t delete cookies for ([^\r\n]{1,160}[^.\r\n\s])\. Try again\.?$/,
         (_m, site) => padCjk('无法删除', site, '的 Cookie，请重试。')
       );
-      cacheSet(trimmed, fixed);
-      return replaceTrimmed(text, trimmed, fixed);
-    }
-
-    if (/^No settings match [“"]?([^\r\n”"]{1,120})[”"]?$/.test(trimmed)) {
-      const fixed = trimmed.replace(/^No settings match [“"]?([^\r\n”"]{1,120})[”"]?$/, (_m, q) => '没有匹配“' + q + '”的设置');
       cacheSet(trimmed, fixed);
       return replaceTrimmed(text, trimmed, fixed);
     }
@@ -12353,12 +12431,103 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     translatedNodes.set(node, val);
   }
 
+  // 首次启动引导页与「帮助改进 Antigravity」复选框（PR #132）：React 把整句切成多段文本与内联标签，
+  // 整句词典条目命中不到，此处按结构逐段改写固定文案；品牌名与链接节点原样保留。
+  // 仅在浅层（自身 + 直接子元素）取文本节点，避免在大 DOM 上做整树 textContent 拼接。
+  function collectOnboardingTextNodes(element) {
+    const nodes = [];
+    const children = element.childNodes || [];
+    for (let i = 0; i < children.length; i++) {
+      const c = children[i];
+      if (c.nodeType === Node.TEXT_NODE) {
+        nodes.push(c);
+      } else if (c.nodeType === Node.ELEMENT_NODE) {
+        const inner = c.childNodes || [];
+        for (let j = 0; j < inner.length; j++) {
+          if (inner[j].nodeType === Node.TEXT_NODE) nodes.push(inner[j]);
+        }
+      }
+    }
+    return nodes;
+  }
+
+  function tryOnboardingCopyTranslation(element) {
+    if (!element || element.nodeType !== Node.ELEMENT_NODE) return false;
+    const kids = element.childNodes || [];
+    if (kids.length < 2 || kids.length > 14) return false;
+    const texts = collectOnboardingTextNodes(element);
+    if (!texts.length) return false;
+    const joined = texts.map(n => n.nodeValue || '').join('');
+    if (!joined) return false;
+
+    // 1) 「帮助我们改进 Antigravity」复选框：只把独立成段的连接词 and 译为「和」
+    if (joined.indexOf('Interactions data') >= 0 && joined.indexOf('Help us improve Antigravity') >= 0) {
+      let changed = false;
+      for (let i = 0; i < texts.length; i++) {
+        if ((texts[i].nodeValue || '').trim() === 'and') {
+          setTextNodeValueIfChanged(texts[i], ' 和 ');
+          changed = true;
+        }
+      }
+      return changed;
+    }
+
+    // 2) 「为你优化」正文：… influence what {Antigravity} says.
+    if (kids.length === 3 &&
+        kids[0].nodeType === Node.TEXT_NODE && kids[1].nodeType === Node.TEXT_NODE && kids[2].nodeType === Node.TEXT_NODE &&
+        /^Customize your experience across the agent/.test(kids[0].nodeValue || '') &&
+        (kids[1].nodeValue || '').trim() === 'Antigravity') {
+      setTextNodeValueIfChanged(kids[0], '在设置与市场中按你的偏好定制智能体、插件与产品的体验。我们不会向你展示广告，也不会让广告主影响 ');
+      setTextNodeValueIfChanged(kids[2], ' 的表述。');
+      return true;
+    }
+
+    // 3) 「掌控权在你」正文：{Antigravity}’s agents are powerful…
+    if (kids.length === 2 && kids[0].nodeType === Node.TEXT_NODE && kids[1].nodeType === Node.TEXT_NODE &&
+        (kids[0].nodeValue || '').trim() === 'Antigravity' &&
+        /^[\u2019']s agents are powerful/.test((kids[1].nodeValue || '').trim())) {
+      setTextNodeValueIfChanged(kids[1], ' 的智能体能力强大，能帮你比以往更快更好地完成大量工作，但仍请务必核实智能体执行的操作。');
+      return true;
+    }
+
+    // 4) 「保持最新状态」订阅说明：… about {Antigravity}.
+    if (joined.indexOf('Sign up for newsletters, tips and tricks, and other notifications about') >= 0) {
+      for (let i = 0; i < texts.length; i++) {
+        if (/^Sign up for newsletters, tips and tricks, and other notifications about/.test((texts[i].nodeValue || '').trim())) {
+          setTextNodeValueIfChanged(texts[i], '订阅新闻通讯、使用技巧以及其他关于 ');
+          let j = i + 1;
+          while (j < texts.length && !(texts[j].nodeValue || '').trim()) j++;
+          if (j < texts.length && (texts[j].nodeValue || '').trim() === 'Antigravity') {
+            let k = j + 1;
+            while (k < texts.length && !(texts[k].nodeValue || '').trim()) k++;
+            if (k < texts.length && (texts[k].nodeValue || '').trim() === '.') {
+              setTextNodeValueIfChanged(texts[k], ' 的通知。');
+            }
+          }
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   // 组合句翻译兜底（支持原英文锚点与已翻译内联锚点双向定位，不增删任何 Element 节点）
   function tryCombinedSentenceTranslation(element) {
     if (!element || element.nodeType !== Node.ELEMENT_NODE) return false;
     if (shouldSkipNode(element)) return false;
     const children = Array.prototype.slice.call(element.childNodes);
     if (children.length < 2) return false;
+    if (element.tagName === 'P' && element.getAttribute?.('data-testid') === 'settings-search-empty' &&
+        children.length === 3 && children.every(child => child.nodeType === Node.TEXT_NODE)) {
+      const [prefix, query, suffix] = children;
+      if ((prefix.nodeValue === 'No settings match “' || prefix.nodeValue === '未找到与“') && suffix.nodeValue.startsWith('”')) {
+        setTextNodeValueIfChanged(prefix, '未找到与“');
+        // 搜索词是用户输入，即使恰好命中 UI 词典也须保留原文。
+        translatedNodes.set(query, query.nodeValue);
+        setTextNodeValueIfChanged(suffix, '”匹配的设置。' + settingsSearchHint(query.nodeValue));
+        return true;
+      }
+    }
 
     const slots = [];
     for (const child of children) {
@@ -13394,8 +13563,10 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
         }
       }
 
-      // 组合句翻译兜底：React 片段化导致整句词典条目被内联标签切碎时启用
-      tryCombinedSentenceTranslation(node);
+      // 引导页分段文案优先，命中后不再走组合句兜底
+      if (!tryOnboardingCopyTranslation(node)) {
+        tryCombinedSentenceTranslation(node);
+      }
 
       if (node.shadowRoot) {
         observeRoot(node.shadowRoot);
@@ -13500,7 +13671,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
               parent.childNodes.length >= 2 &&
               parent.childNodes.length <= 16
             ) {
-              if (tryCombinedSentenceTranslation(parent)) {
+              if (tryOnboardingCopyTranslation(parent) || tryCombinedSentenceTranslation(parent)) {
                 handledParents.add(parent);
               }
             }

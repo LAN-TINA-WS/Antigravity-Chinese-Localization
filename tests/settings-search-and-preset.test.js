@@ -1,0 +1,104 @@
+'use strict';
+
+/**
+ * 设置搜索英文关键词提示、用户输入保护与权限预设选择器守卫（精选吸收 PR #133）
+ */
+
+const assert = require('assert');
+const { loadTranslatorSandbox } = require('./helpers/translator-loader');
+
+let total = 0;
+let passed = 0;
+function check(desc, actual, expected) {
+  total++;
+  try {
+    assert.strictEqual(actual, expected, desc);
+    passed++;
+    console.log(`PASS [${total}]: ${desc}`);
+  } catch (err) {
+    console.error(`FAIL [${total}]: ${desc}\n  expected:`, expected, '\n  actual:  ', actual);
+    process.exitCode = 1;
+  }
+}
+
+const text = (nodeValue) => ({ nodeType: 3, nodeValue, parentElement: null });
+function search(tagName = 'P', testId = 'settings-search-empty') {
+  const prefix = text('No settings match “');
+  const query = text('待搜索');
+  const suffix = text('”');
+  const nodes = [prefix, query, suffix];
+  const attrs = { 'data-testid': testId };
+  const el = {
+    nodeType: 1, tagName, childNodes: nodes, parentElement: null,
+    classList: { contains: () => false }, className: '',
+    hasAttribute: (key) => Object.prototype.hasOwnProperty.call(attrs, key),
+    getAttribute: (key) => attrs[key] ?? null, closest: () => null,
+  };
+  for (const node of nodes) node.parentElement = el;
+  return { el, prefix, query, suffix, nodes };
+}
+
+const updated = search();
+const exact = search();
+const wrongId = search('P', 'other');
+const wrongTag = search('DIV');
+updated.prefix.nodeValue = '未找到与“';
+updated.query.nodeValue = '未知选项';
+const body = { nodeType: 1, tagName: 'BODY', childNodes: [updated.el, exact.el, wrongId.el, wrongTag.el], parentElement: null, getAttribute: () => null };
+let notifyObserver;
+const { translateString, translateNode } = loadTranslatorSandbox({
+  document: { body, documentElement: body, readyState: 'complete', addEventListener() {}, querySelectorAll: () => [] },
+  MutationObserver: class { constructor(callback) { notifyObserver = callback; } observe() {} disconnect() {} },
+});
+
+check('英文搜索无结果', translateString('No settings match “Chat Layout”'), '未找到与“Chat Layout”匹配的设置。');
+check('中文搜索无结果与关键词提示（外观）', translateString('No settings match “外观”'), '未找到与“外观”匹配的设置。可试试英文关键词 appearance。');
+check('中文搜索无结果与关键词提示（隐藏姓名与邮箱）', translateString('No settings match “隐藏姓名与邮箱”'), '未找到与“隐藏姓名与邮箱”匹配的设置。可试试英文关键词 hide name。');
+check('未知中文关键词仅有通用提示', translateString('No settings match “未知选项”'), '未找到与“未知选项”匹配的设置。可试试英文关键词。');
+check('引号与空白原样保留', translateString('No settings match "  Chat Layout  "'), '未找到与“  Chat Layout  ”匹配的设置。');
+check('查询中的字面 $& 不触发替换注入', translateString('No settings match “foo $& bar”'), '未找到与“foo $& bar”匹配的设置。');
+check('设置路径翻译', translateString('Appearance › Chat Layout'), '外观 › 对话布局');
+for (const [source, expected] of [
+  ['Browser › Built-in Browser', '浏览器 › 内置浏览器'],
+  ['General › Input Box', '通用 › 输入框'],
+  ['Models › Model Credits', '模型 › AI 点数'],
+  ['Customizations › MCP Servers', '自定义 › MCP 服务器'],
+  ['Browser tools are not available in this session.', '当前会话无法使用浏览器工具。'],
+  ['Failed to start plugin panel.', '插件面板启动失败。'],
+]) {
+  check(source, translateString(source), expected);
+}
+check('内置 Auto 权限预设', translateString('Agent permissions preset selector, current: Auto'), '智能体权限预设选择器，当前：自动');
+check('内置 Turbo 权限预设', translateString('Agent permissions preset selector, current: Turbo'), '智能体权限预设选择器，当前：无限制');
+check('自定义 Turbo 名称原样保留', translateString('Agent permissions preset selector, current: My Turbo preset'), '智能体权限预设选择器，当前：My Turbo preset');
+for (const model of ['Gemini 3 Pro', 'Claude Sonnet 4.5']) check(`模型名保留：${model}`, translateString(model), model);
+check('MutationObserver 已捕获', typeof notifyObserver, 'function');
+
+const initial = search();
+initial.query.nodeValue = 'Chat Layout';
+translateNode(initial.el);
+check('首次遍历保留命中词典的搜索词', initial.query.nodeValue, 'Chat Layout');
+translateNode(initial.el);
+check('再次遍历仍显示原始搜索词', initial.query.nodeValue, 'Chat Layout');
+check('重复遍历不增加英文关键词提示', initial.suffix.nodeValue, '”匹配的设置。');
+check('中文未知关键词通用提示', updated.suffix.nodeValue, '”匹配的设置。可试试英文关键词。');
+check('未知中文关键词更新后保留查询', updated.query === updated.nodes[1], true);
+
+for (const item of [updated, exact, wrongId, wrongTag]) item.query.nodeValue = item === updated ? '外观' : 'Chat Layout';
+notifyObserver([updated.query, exact.query, wrongId.query, wrongTag.query].map((target) => ({ type: 'characterData', target })));
+check('中文关键词更新为英文提示', updated.suffix.nodeValue, '”匹配的设置。可试试英文关键词 appearance。');
+updated.query.nodeValue = 'appearance';
+notifyObserver([{ type: 'characterData', target: updated.query }]);
+check('改用英文搜索后去掉旧关键词提示', updated.suffix.nodeValue, '”匹配的设置。');
+check('改用英文后保留实际输入', updated.query.nodeValue, 'appearance');
+check('已知中文关键词更新后保留查询', updated.query === updated.nodes[1], true);
+check('准确 P 结构保留原 TextNode', exact.el.childNodes.every((node, i) => node === exact.nodes[i]), true);
+check('准确 P 结构前缀已翻译', exact.prefix.nodeValue, '未找到与“');
+check('准确 P 结构保留原始 query', exact.query.nodeValue, 'Chat Layout');
+check('准确 P 结构后缀不含关键词提示', exact.suffix.nodeValue, '”匹配的设置。');
+check('错误 testid 保留原 TextNode', wrongId.el.childNodes.every((node, i) => node === wrongId.nodes[i]), true);
+check('错误 testid 不保留原始 query', wrongId.query.nodeValue, '对话布局');
+check('错误标签保留原 TextNode', wrongTag.el.childNodes.every((node, i) => node === wrongTag.nodes[i]), true);
+check('错误标签不保留原始 query', wrongTag.query.nodeValue, '对话布局');
+
+console.log(`RESULT: ${passed}/${total} settings search and preset assertions passed`);
