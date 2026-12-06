@@ -13,8 +13,6 @@ Deep Localization & High-Performance Chinese Patch for Google Antigravity
 [![Node Runtime](https://img.shields.io/badge/Node.js-%3E%3D%2018.18.0-informational)](https://nodejs.org/)
 [![license](https://img.shields.io/github/license/antigravity-cn-community/Antigravity-Chinese-Localization)](LICENSE)
 
-> Unofficial community open-source localization project. Not affiliated with, endorsed by, or sponsored by Google LLC.
-
 A high-performance, non-destructive deep Chinese localization patch for **Google Antigravity v2.38.0+** (patch `v2.38.0.1`), co-maintained by **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)**:
 
 - **Full-Stack Coverage**: `5,895` zero-duplicate UI entries + dynamic sentence rules + native main-process patches covering Chrome Cookie Import, Computer Use, MCP App, Swarm, Remote SSH, and Security Sandbox.

@@ -13,8 +13,6 @@ Antigravity 深度汉化与高性能本地化补丁程序
 [![Node Runtime](https://img.shields.io/badge/Node.js-%3E%3D%2018.18.0-informational)](https://nodejs.org/)
 [![license](https://img.shields.io/github/license/antigravity-cn-community/Antigravity-Chinese-Localization)](LICENSE)
 
-> 非官方社区开源本地化项目，与 Google LLC 无隶属、背书或赞助关系。
-
 专为 **Google Antigravity v2.38.0+**（当前补丁 `v2.38.0.1`）打造的高性能、非破坏性深度中文汉化补丁，由 **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)** 社区联合维护：
 
 - **全链路深度覆盖**：`5,895` 条零重复词典 + 动态合句引擎 + 原生主进程补丁，完整适配 Chrome Cookie 导入、Computer Use、MCP App、Swarm、Remote SSH 与安全沙盒。
