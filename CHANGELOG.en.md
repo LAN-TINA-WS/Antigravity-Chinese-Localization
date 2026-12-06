@@ -4,6 +4,24 @@ This document tracks all version releases, core architecture adaptations, and fe
 
 ---
 
+<a id="v23801-2026-12-06"></a>
+## v2.38.0.1 (2026-12-06) — Community PR Refinements, Context Window "Free → 剩余" Fix, MCP Empty Search, Onboarding & Conversation Accessibility
+
+### 1. Community PR Integrations (Merged PR #127/#128/#129/#134/#135 `@12cjn`, PR #130 `@yanhualengleng`, PR #132 `@angel12538`, Curated PR #133 `@renayorha`)
+- **Marketplace Cards, Account Data & Media Accessibility (PR #127 / PR #128 by `@12cjn`)**: Completed `v2.38.0` Marketplace card descriptions and curated category buttons; localized Cloud Agents account data copy and media preview `alt` / `aria-label` accessibility strings while preserving strict media-element isolation.
+- **One-Command Reproducible Packaging & Release Hygiene (PR #129 by `@12cjn`, PR #130 by `@yanhualengleng`)**: Added `scripts/build-ready.js` (`npm run build:ready`) for deterministic rebuilds of both preloads and `app.asar.ready`; preserved legacy model display names from accidental translation, included offline test docs inside `default.zip`, and fixed Windows `resources` path casing.
+- **Onboarding Dialog, Account Disabled Page & Settings Search Hints (PR #132 by `@angel12538`, Curated PR #133 by `@renayorha`)**: Completed first-run onboarding dialog and account-disabled copy (`tests/ticket-71-onboarding-copy-i18n.test.js`); curated 55 conflict-free entries covering settings search hints, preset selector dedup, and Windows tray `在 Antigravity 中查看` (`tests/settings-search-and-preset.test.js`) without disturbing existing translations or PR #128 media isolation.
+- **MCP Empty Search State & Conversation Navigation Accessibility (PR #134 / PR #135 by `@12cjn`)**: Localized both single-text-node and 3-text-node MCP search empty states (`未找到与“...”匹配的 MCP 服务器。`) while locking user search queries verbatim (even dictionary words like `Settings` or `Orchestrator`); localized active conversation filter counts (`排序并筛选对话（已启用 N 项）`) and the in-chat message searchbox default `aria-label` (`搜索此对话中的消息`) while preserving custom names and English mode names (`tests/v238-mcp-search-empty.test.js`, `tests/v238-conversation-navigation-accessibility.test.js`).
+
+### 2. Scoped Context Fixes & Terminology Alignment (Issue #126)
+- **Context Window Usage Panel `Free` Fix**: Scoped `Free` inside `[data-testid="context-usage-panel"]` to translate accurately as **「剩余」** (Remaining) instead of「免费」(Free of charge).
+- **`Orchestrator` Terminology Alignment (Issue #126)**: Scoped translation strictly to `Orchestrator Model → 编排器模型` while preserving native English `Orchestrator` everywhere else across the UI.
+
+### 3. End-to-End Verification & Slim Packaging
+- Dictionary expanded to **`5,895` keys (`+89` net new, `0` duplicates, `0` case-insensitive value conflicts)**; `CURRENT_VERSION` stays strictly **`2.38.0`** for official `v2.38.0` client compatibility while `RELEASE_VERSION` bumps to **`2.38.0.1`**; rebuilt slim `app.asar.ready` at **`8,971,096` bytes (`8.56 MiB`)** with **84/84 TDD test suites & 3-OS CI 100% ALL GREEN**.
+
+---
+
 <a id="v2380-2026-12-04"></a>
 ## v2.38.0 (2026-12-04) — Official v2.38.0 Sync: Chrome Cookie Import, Windows Computer Use Tray & App Consent, Gemini API Keys, Banked Resets & Workspace Trust
 

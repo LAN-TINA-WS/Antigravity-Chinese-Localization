@@ -4,6 +4,24 @@
 
 ---
 
+<a id="v23801-2026-12-06"></a>
+## v2.38.0.1 (2026-12-06) — 社区 PR 协同精修、上下文窗口「剩余」修正、MCP 搜索空态、引导页与会话无障碍标签全补齐
+
+### 1. 社区高密度 PR 协同整合（合并 PR #127/#128/#129/#134/#135 `@12cjn`、PR #130 `@yanhualengleng`、PR #132 `@angel12538` 及精选吸收 PR #133 `@renayorha`）
+- **扩展市场、账户数据与媒体无障碍标签补齐（PR #127 / PR #128 `@12cjn`）**：补齐 `v2.38.0` 扩展市场（Marketplace）插件卡片描述与精选分类按钮文案；补齐云端智能体账户数据页及媒体预览 `alt` / `aria-label` 无障碍标签，同时维持严格媒体元素隔离防护。
+- **一键可重复打包与离线分发链路加固（PR #129 `@12cjn` / PR #130 `@yanhualengleng`）**：新增 `scripts/build-ready.js`（绑定命令 `npm run build:ready`）支持贡献者一键复现重建两处 preload 与 `app.asar.ready`；保留历史模型原名不被词典误翻、补全 `default.zip` 离线上测试依赖文档，并修复 Windows 下 `resources` 目录路径大小写匹配问题。
+- **首次启动引导页、账户停用页与设置搜索引导补齐（PR #132 `@angel12538` / 精选吸收 PR #133 `@renayorha`）**：补全首次启动引导弹窗（Onboarding Dialog）与账户停用页漏译（新增 `tests/ticket-71-onboarding-copy-i18n.test.js`）；精选吸收设置搜索引导提示、权限预设选择器去重及 Windows 托盘 `在 Antigravity 中查看` 等 55 条零冲突词条（新增 `tests/settings-search-and-preset.test.js`，严格保留全部既有译文与媒体隔离防线）。
+- **MCP 搜索空状态与会话导航无障碍标签精准汉化（PR #134 / PR #135 `@12cjn`）**：精准翻译设置页与弹窗两处添加 MCP 服务器搜索空状态（`未找到与“...”匹配的 MCP 服务器。`），同步兼容单文本节点与三文本节点渲染并锁死原始搜索词不被词典误翻（即使输入 `Settings` 或 `Orchestrator`）；补译会话筛选激活计数（`排序并筛选对话（已启用 N 项）`）与对话内消息搜索框默认无障碍名（`搜索此对话中的消息`），严格保留自定义名称与英文模式名（新增 `tests/v238-mcp-search-empty.test.js` 与 `tests/v238-conversation-navigation-accessibility.test.js`）。
+
+### 2. 语境精准修正与术语口径定调（Issue #126）
+- **上下文窗口面板 `Free` 语境修正**：在 `[data-testid="context-usage-panel"]` 作用域内将 `Free` 精准译为 **「剩余」**（替代通用词典的「免费」），彻底消除上下文容量明细与付费套餐文案的语义歧义。
+- **`Orchestrator` 术语口径收敛（Issue #126）**：仅将设置项 `Orchestrator Model` 精准译为 **「编排器模型」**，全界面其余位置（含模式名、模型标签与状态条）继续保留原生英文 `Orchestrator`。
+
+### 3. 全链路验证与轻量打包规格
+- 词典扩充至 **`5,895` 键（`+89` 净增、`0` 重复、`0` 大小写值冲突）**；`CURRENT_VERSION` 严格保持 **`2.38.0`** 以无缝匹配官方 `v2.38.0` 客户端版本校验，`RELEASE_VERSION` 升级至 **`2.38.0.1`**；瘦身规格 `app.asar.ready` 体积为 **`8,971,096` 字节（`8.56 MiB`）**，全工程 **84/84 组 TDD 自动化测试套件与 Windows / Linux / macOS 三端 CI 100% ALL GREEN**。
+
+---
+
 <a id="v2380-2026-12-04"></a>
 ## v2.38.0 (2026-12-04) — 全面适配官方 2.38.0 版本：Chrome Cookie 导入、Windows 原生 Computer Use 托盘与权限确认、Gemini API 密钥、备用配额重置与工作区信任
 
