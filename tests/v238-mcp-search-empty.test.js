@@ -87,4 +87,10 @@ assert.equal(replacement.nodeValue, 'Planning');
 translateNode(screen);
 assert.equal(split.textContent, message('Planning'));
 
+const unclosedText = text(prefix);
+const unclosed = element('DIV', emptyClasses, [unclosedText]);
+unclosed.parentElement = screen;
+translateNode(unclosed);
+assert.equal(unclosedText.nodeValue, prefix);
+
 console.log('PASS: MCP 搜索空状态的两种 DOM 结构、动态查询与用户输入保护');

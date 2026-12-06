@@ -543,3 +543,320 @@ test('optional githubToken is sent only to api.github.com and never leaked to do
   assert.equal(seenAuth[2].host, 'release-assets.githubusercontent.com');
   assert.equal(seenAuth[2].auth, null);
 });
+
+test('Atom web fallback handles text/cdata/xhtml content without double decoding, multi-link entries and uppercase hex entities', async t => {
+  const bytes = Buffer.from('atom edge case payload');
+  const digest = sha256(bytes);
+  const atomXml = `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry xml:lang="en">
+    <updated>2026-12-06T03:00:00Z</updated>
+    <link rel="self" href="https://github.com/${REPO}/releases.atom"/>
+    <link rel="alternate" type="text/html" href='https://github.com/${REPO.toLowerCase()}/releases/tag/v2.39.0/'/>
+    <title>Fix &#X27;text&#x27; &amp; entities</title>
+    <content type="text">Fix a &lt; b &amp;amp; c &gt; d</content>
+  </entry>
+  <entry>
+    <updated>2026-12-06T02:00:00Z</updated>
+    <link rel="alternate" href="https://github.com/${REPO}/releases/tag/v2.39.1"/>
+    <title>CDATA release</title>
+    <content type="html"><![CDATA[<p>修复 &amp; 优化 &lt;tag&gt;</p>]]></content>
+  </entry>
+  <entry>
+    <updated>2026-12-06T01:00:00Z</updated>
+    <link rel="alternate" href="https://github.com/${REPO}/releases/tag/v2.39.2"/>
+    <title>XHTML release</title>
+    <content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>a &lt; b &amp;amp; c</p></div></content>
+  </entry>
+</feed>`;
+  const assetsFor = tag => `<ul>
+    <li>
+      <a href="#icon">icon</a>
+      <a href='/${REPO.toLowerCase()}/releases/download/${tag}/app.asar.ready'>app.asar.ready</a>
+      <span>sha256:${digest}</span>
+      <span>1,024 Bytes</span>
+    </li>
+    <li>
+      <a href="/${REPO}/releases/download/${tag}/app.asar">app.asar</a>
+      <span>1 Byte</span>
+    </li>
+  </ul><div>footer sha256:${'f'.repeat(64)} 999 MB</div>`;
+  const f = await fixture(t, (req, res) => {
+    if (req.headers['x-test-host'] === 'api.github.com') {
+      res.writeHead(403, { 'x-ratelimit-remaining': '0' });
+      return res.end(JSON.stringify({ message: 'API rate limit exceeded' }));
+    }
+    if (req.url === `/${REPO}/releases.atom`) return res.end(atomXml);
+    const m = /^\/[^/]+\/[^/]+\/releases\/expanded_assets\/([^/?]+)$/.exec(req.url);
+    if (m) return res.end(assetsFor(decodeURIComponent(m[1])));
+    res.writeHead(404);
+    res.end();
+  });
+
+  const listed = await f.call('/api/releases?page=1');
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.releases.length, 3);
+  assert.equal(listed.body.releases[0].name, "Fix 'text' & entities");
+  assert.equal(listed.body.releases[0].body, 'Fix a < b &amp; c > d');
+  assert.equal(listed.body.releases[0].asset.size, 1024);
+  assert.equal(listed.body.releases[0].asset.sha256, digest);
+  assert.equal(listed.body.releases[1].body, '修复 & 优化 <tag>');
+  assert.equal(listed.body.releases[2].body, 'a < b &amp; c');
+});
+
+test('expanded_assets isolates li boundaries, parses singular Byte/IEC sizes and rejects 65-char fake digests', async t => {
+  const bytes = Buffer.from('li boundary payload');
+  const realHash = sha256(bytes);
+  const atomXml = `<feed><entry>
+    <updated>2026-12-06T00:00:00Z</updated>
+    <link href="https://github.com/${REPO}/releases/tag/v2.39.3"/>
+    <title>v2.39.3</title>
+  </entry></feed>`;
+  const html = `<ul>
+    <li>
+      <a href="/${REPO}/releases/download/v2.39.3/app.asar.ready">app.asar.ready</a>
+      <span>sha256:${'a'.repeat(65)}</span>
+      <span>2.5 MiB</span>
+    </li>
+    <li>
+      <a href="/${REPO}/releases/download/v2.39.3/SHA256SUMS.txt">SHA256SUMS.txt</a>
+      <span>1 Byte</span>
+    </li>
+  </ul><div>sha256:${'b'.repeat(64)} 99 GB</div>`;
+  const f = await fixture(t, (req, res) => {
+    if (req.headers['x-test-host'] === 'api.github.com') {
+      res.writeHead(403, { 'x-ratelimit-remaining': '0' });
+      return res.end(JSON.stringify({ message: 'API rate limit exceeded' }));
+    }
+    if (req.url === `/${REPO}/releases.atom`) return res.end(atomXml);
+    if (req.url === `/${REPO}/releases/expanded_assets/v2.39.3`) return res.end(html);
+    if (req.url.endsWith('/SHA256SUMS.txt')) return res.end(`${realHash}  app.asar.ready\n`);
+    res.writeHead(200, { 'Content-Length': bytes.length });
+    res.end(bytes);
+  });
+
+  const listed = await f.call('/api/releases?page=1');
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.releases[0].asset.sha256, null, '65-char hex must not be truncated into a valid sha256');
+  assert.equal(listed.body.releases[0].asset.size, Math.round(2.5 * 1024 * 1024));
+  // Download must fall back to SHA256SUMS.txt rather than using leaked footer digest.
+  assert.equal((await f.call('/api/release-download', 'POST', { releaseId: listed.body.releases[0].id })).status, 202);
+  const done = await f.waitFor(state => state.status === 'completed');
+  assert.equal(done.sha256, realHash);
+});
+
+test('checkLatestRelease handles canonical redirect chains, lowercase repo path, trailing slash and non-redirect 200 safely', async t => {
+  let latestStep = 0;
+  const f = await fixture(t, (req, res) => {
+    if (req.headers['x-test-host'] === 'api.github.com') {
+      res.writeHead(403, { 'x-ratelimit-remaining': '0' });
+      return res.end(JSON.stringify({ message: 'API rate limit exceeded' }));
+    }
+    if (req.url.toLowerCase() === `/${REPO.toLowerCase()}/releases/latest`) {
+      latestStep++;
+      if (latestStep === 1) {
+        res.writeHead(301, { Location: `https://github.com/${REPO.toLowerCase()}/releases/latest` });
+        return res.end();
+      }
+      res.writeHead(302, { Location: `/${REPO.toLowerCase()}/releases/tag/v2.39.4/` });
+      return res.end();
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  const latest = await f.manager.checkLatestRelease();
+  assert.equal(latest.tag, 'v2.39.4');
+  assert.equal(latest.source, 'web-fallback');
+  assert.equal(latestStep, 2);
+
+  // HTTP 200 on releases/latest must destroy response without hanging and surface original rate-limit error.
+  let closed200 = false;
+  const f200 = await fixture(t, (req, res) => {
+    if (req.headers['x-test-host'] === 'api.github.com') {
+      res.writeHead(403, { 'x-ratelimit-remaining': '0' });
+      return res.end(JSON.stringify({ message: 'API rate limit exceeded' }));
+    }
+    res.on('close', () => { closed200 = true; });
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.write('<html>not a redirect</html>');
+  });
+  await assert.rejects(() => f200.manager.checkLatestRelease(), /限流/);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(closed200, true, 'non-redirect 200 stream must be destroyed');
+});
+
+test('resolveReleaseForDownload recovers evicted synthetic web-fallback IDs on API 404 and falls back to API by tag on web outage', async t => {
+  const bytes = Buffer.from('recovered synthetic release payload');
+  const digest = sha256(bytes);
+  const tag = 'v2.39.5';
+  const atomXml = `<feed><entry>
+    <updated>2026-12-06T00:00:00Z</updated>
+    <link href="https://github.com/${REPO}/releases/tag/${tag}"/>
+    <title>${tag}</title>
+  </entry></feed>`;
+  const assetsHtml = `<ul><li><a href="/${REPO}/releases/download/${tag}/app.asar.ready">app.asar.ready</a><span>sha256:${digest}</span><span>1 KB</span></li></ul>`;
+
+  // Obtain the deterministic synthetic web release ID from a first manager, then download on a fresh manager
+  // whose knownReleasesById is empty while API is healthy (returns 404 for the synthetic ID).
+  let apiRateLimited = true;
+  let webAssetsFail = false;
+  const serve = (req, res) => {
+    if (req.headers['x-test-host'] === 'api.github.com') {
+      if (apiRateLimited) {
+        res.writeHead(403, { 'x-ratelimit-remaining': '0' });
+        return res.end(JSON.stringify({ message: 'API rate limit exceeded' }));
+      }
+      if (req.url === `${API}/tags/${tag}`) {
+        return json(res, makeRelease(777, bytes, { tag, digest }));
+      }
+      res.writeHead(404);
+      return res.end(JSON.stringify({ message: 'Not Found' }));
+    }
+    if (req.url === `/${REPO}/releases.atom`) return res.end(atomXml);
+    if (req.url === `/${REPO}/releases/expanded_assets/${tag}`) {
+      if (webAssetsFail) { res.writeHead(503); return res.end('down'); }
+      return res.end(assetsHtml);
+    }
+    res.writeHead(200, { 'Content-Length': bytes.length });
+    res.end(bytes);
+  };
+  const f1 = await fixture(t, serve);
+  const listed = await f1.call('/api/releases?page=1');
+  const syntheticId = listed.body.releases[0].id;
+
+  // Scenario A: fresh instance (empty cache), API healthy -> 404 on /releases/<syntheticId>, recovers via Atom!
+  apiRateLimited = false;
+  const f2 = await fixture(t, serve);
+  assert.equal((await f2.call('/api/release-download', 'POST', { releaseId: syntheticId })).status, 202);
+  const recovered = await f2.waitFor(state => state.status === 'completed');
+  assert.equal(recovered.verified, true);
+  assert.equal(recovered.sha256, digest);
+
+  // Scenario B: f1 has known.webFallback=true, expanded_assets temporarily fails (503), API by tag recovers!
+  webAssetsFail = true;
+  assert.equal((await f1.call('/api/release-download', 'POST', { releaseId: syntheticId })).status, 202);
+  const apiRecovered = await f1.waitFor(state => state.status === 'completed');
+  assert.equal(apiRecovered.verified, true);
+  assert.equal(apiRecovered.sha256, digest);
+});
+
+test('web fallback list surfaces rate-limit error when partial asset failures leave zero releases', async t => {
+  const atomXml = `<feed>
+    <entry><updated>2026-12-06T00:00:00Z</updated><link href="https://github.com/${REPO}/releases/tag/v1.0.0"/><title>source only</title></entry>
+    <entry><updated>2026-12-05T00:00:00Z</updated><link href="https://github.com/${REPO}/releases/tag/v1.0.1"/><title>binary failed</title></entry>
+  </feed>`;
+  const f = await fixture(t, (req, res) => {
+    if (req.headers['x-test-host'] === 'api.github.com') {
+      res.writeHead(403, { 'x-ratelimit-remaining': '0' });
+      return res.end(JSON.stringify({ message: 'API rate limit exceeded' }));
+    }
+    if (req.url === `/${REPO}/releases.atom`) return res.end(atomXml);
+    if (req.url.endsWith('/v1.0.0')) return res.end('<ul><li><a href="/other/source.zip">Source</a></li></ul>');
+    res.writeHead(503);
+    res.end('down');
+  });
+  const res = await f.call('/api/releases?page=1');
+  assert.equal(res.status, 502);
+  assert.match(res.body.error, /限流/);
+});
+
+test('exactSize=false handles chunked unknown-size indeterminate progress and rounded-down HTML size cleanly', async t => {
+  const bytes = Buffer.from('chunked web fallback payload without content-length header!!');
+  const digest = sha256(bytes);
+  const atomXml = `<feed>
+    <entry><updated>2026-12-06T00:00:00Z</updated><link href="https://github.com/${REPO}/releases/tag/v2.40.0"/><title>no size</title></entry>
+    <entry><updated>2026-12-05T00:00:00Z</updated><link href="https://github.com/${REPO}/releases/tag/v2.40.1"/><title>small size</title></entry>
+  </feed>`;
+  let heldRes;
+  const f = await fixture(t, (req, res) => {
+    if (req.headers['x-test-host'] === 'api.github.com') {
+      res.writeHead(403, { 'x-ratelimit-remaining': '0' });
+      return res.end(JSON.stringify({ message: 'API rate limit exceeded' }));
+    }
+    if (req.url === `/${REPO}/releases.atom`) return res.end(atomXml);
+    if (req.url.endsWith('/expanded_assets/v2.40.0')) {
+      return res.end(`<ul><li><a href="/${REPO}/releases/download/v2.40.0/app.asar.ready">app.asar.ready</a><span>sha256:${digest}</span></li></ul>`);
+    }
+    if (req.url.endsWith('/expanded_assets/v2.40.1')) {
+      return res.end(`<ul><li><a href="/${REPO}/releases/download/v2.40.1/app.asar.ready">app.asar.ready</a><span>sha256:${digest}</span><span>10 Bytes</span></li></ul>`);
+    }
+    // Chunked transfer: deliberately omit Content-Length
+    res.writeHead(200, { 'Transfer-Encoding': 'chunked' });
+    res.write(bytes.subarray(0, 20));
+    heldRes = res;
+  });
+
+  const listed = await f.call('/api/releases?page=1');
+  const noSizeId = listed.body.releases.find(r => r.tag === 'v2.40.0').id;
+  const smallSizeId = listed.body.releases.find(r => r.tag === 'v2.40.1').id;
+
+  // 1) No HTML size & no Content-Length -> indeterminate percent=null while streaming.
+  assert.equal((await f.call('/api/release-download', 'POST', { releaseId: noSizeId })).status, 202);
+  const mid1 = await f.waitFor(s => s.status === 'downloading' && s.receivedBytes >= 20);
+  assert.equal(mid1.percent, null);
+  heldRes.end(bytes.subarray(20));
+  const done1 = await f.waitFor(s => s.status === 'completed');
+  assert.equal(done1.percent, 100);
+  assert.equal(done1.totalBytes, bytes.length);
+
+  // 2) Rounded-down HTML size (10 Bytes) < streamed 20 Bytes -> totalBytes adjusts to >= receivedBytes.
+  heldRes = null;
+  assert.equal((await f.call('/api/release-download', 'POST', { releaseId: smallSizeId })).status, 202);
+  const mid2 = await f.waitFor(s => s.status === 'downloading' && s.receivedBytes >= 20);
+  assert.ok(mid2.totalBytes >= mid2.receivedBytes, 'totalBytes must not stay below receivedBytes');
+  heldRes.end(bytes.subarray(20));
+  const done2 = await f.waitFor(s => s.status === 'completed');
+  assert.equal(done2.totalBytes, bytes.length);
+  assert.equal(done2.verified, true);
+});
+
+test('invalid githubToken chars are ignored and expired 401 token retries anonymously with web fallback', async t => {
+  const bytes = Buffer.from('401 retry payload');
+  const seenAuth = [];
+  const f = await fixture(t, (req, res) => {
+    seenAuth.push(req.headers.authorization || null);
+    if (req.headers.authorization) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ message: 'Bad credentials' }));
+    }
+    json(res, [makeRelease(901, bytes)]);
+  }, { githubToken: 'ghp_expired_token_xyz' });
+
+  const listed = await f.call('/api/releases?page=1');
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.releases.length, 1);
+  assert.deepEqual(seenAuth, ['Bearer ghp_expired_token_xyz', null]);
+
+  // Token containing invalid header characters (zero-width space / whitespace) must be ignored cleanly.
+  const seenBadTokenAuth = [];
+  const fBad = await fixture(t, (req, res) => {
+    seenBadTokenAuth.push(req.headers.authorization || null);
+    json(res, [makeRelease(902, bytes)]);
+  }, { githubToken: 'ghp_bad\u200btoken' });
+  const listedBad = await fBad.call('/api/releases?page=1');
+  assert.equal(listedBad.status, 200);
+  assert.deepEqual(seenBadTokenAuth, [null]);
+
+  // Expired 401 token -> anonymous retry hits 403 with oversized (>8KB) body -> falls back to web atom!
+  const atomXml = `<feed><entry><updated>2026-12-06T00:00:00Z</updated><link href="https://github.com/${REPO}/releases/tag/v2.41.0"/><title>v2.41.0</title></entry></feed>`;
+  const assetsHtml = `<ul><li><a href="/${REPO}/releases/download/v2.41.0/app.asar.ready">app.asar.ready</a><span>sha256:${sha256(bytes)}</span><span>1 KB</span></li></ul>`;
+  const f401ToWeb = await fixture(t, (req, res) => {
+    if (req.headers['x-test-host'] === 'api.github.com') {
+      if (req.headers.authorization) {
+        res.writeHead(401);
+        return res.end('Bad credentials');
+      }
+      res.writeHead(403, { 'Content-Type': 'text/plain', 'x-ratelimit-remaining': '0' });
+      res.write('rate limit ' + 'x'.repeat(16384));
+      return res.end();
+    }
+    if (req.url === `/${REPO}/releases.atom`) return res.end(atomXml);
+    if (req.url === `/${REPO}/releases/expanded_assets/v2.41.0`) return res.end(assetsHtml);
+    res.writeHead(404);
+    res.end();
+  }, { githubToken: 'ghp_expired_for_web_fallback' });
+  const fallbackRes = await f401ToWeb.call('/api/releases?page=1');
+  assert.equal(fallbackRes.status, 200);
+  assert.equal(fallbackRes.body.source, 'web-fallback');
+  assert.equal(fallbackRes.body.releases[0].tag, 'v2.41.0');
+});

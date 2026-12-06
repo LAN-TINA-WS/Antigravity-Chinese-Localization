@@ -267,7 +267,7 @@ function assertNotSymlinkOrJunction(targetPath, label = '目标路径') {
 }
 
 // 安全清理 Antigravity 客户端的渲染与编译缓存（不删除用户配置与账号）
-function cleanAppCache(username) {
+function cleanAppCache(username = '') {
   log('正在扫描并安全清理 Antigravity 临时渲染与编译缓存...');
   const defaultUser = getHostUsername();
   const cleanUser = sanitizeSingleSegmentUsername(username, { allowEmpty: true });
@@ -338,7 +338,7 @@ function cleanAppCache(username) {
 }
 
 // Compute standard app directory based on dynamic username or custom path input
-function getAppDir(username, useDefault, customPath) {
+function getAppDir(username = '', useDefault, customPath) {
   let dir = '';
   const isCustom = (useDefault === false || useDefault === 'false');
   if (isCustom) {

@@ -5,7 +5,7 @@ const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
 const { readAsarPackageVersion } = require('./asar-version');
-const { normalizeVersion } = require('./src/backup-utils');
+const { isBackupFilename, normalizeVersion } = require('./src/backup-utils');
 const {
   verifySameOriginAndToken,
   readJsonBody,
@@ -74,7 +74,7 @@ function assertCompatiblePackageVersion(targetAsarPath, candidatePath) {
 
 async function findMatchingBackup(resourcesDir, size, sha256) {
   const names = (await fsp.readdir(resourcesDir))
-    .filter(name => name === 'app.asar.bak' || name.startsWith('app.asar.backup-') || name.startsWith('app.asar.bak.')).sort();
+    .filter(isBackupFilename).sort();
   for (const name of names) {
     const filePath = path.join(resourcesDir, name);
     // Older timestamped backups are eligible too. Never trust the filename

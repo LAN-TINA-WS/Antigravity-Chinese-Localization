@@ -456,3 +456,17 @@ test('fail-closed rejects corrupt or non-ASAR candidate archives without overwri
   assert.match(res.body.error, /无法读取|已阻止覆盖/);
   assert.deepEqual(await fs.readFile(f.asarPath), f.original);
 });
+
+test('transient .stage and .part files are never reused as permanent backups', async t => {
+  const f = await fixture(t);
+  const stageFile = path.join(f.resources, 'app.asar.bak.temp.stage');
+  const partFile = path.join(f.resources, 'app.asar.backup-transient.part');
+  await fs.writeFile(stageFile, f.original);
+  await fs.writeFile(partFile, f.original);
+  const res = await f.call('/api/release-install', 'POST', { cacheId: f.cacheId, useDefault: true });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.installed.backupReused, false);
+  assert.notEqual(res.body.installed.backupPath, stageFile);
+  assert.notEqual(res.body.installed.backupPath, partFile);
+  assert.deepEqual(await fs.readFile(res.body.installed.backupPath), f.original);
+});

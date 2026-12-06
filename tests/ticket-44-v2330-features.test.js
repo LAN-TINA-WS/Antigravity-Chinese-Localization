@@ -297,16 +297,16 @@ check('Orchestrator 动态模型组合正则兜底', translateString('Oxygen tha
 check('Orchestrator 固定档位不可调提示汉化', translateString("Effort isn't adjustable for Orchestrator (Argon)."), '无法为 Orchestrator (Argon) 调整思考档位。');
 check('模型下线日期提示兼容无 from Antigravity 形态', translateString('This model will be removed on November 18, 2026.'), '此模型将于 2026 年 11 月 18 日移除。');
 
-// Issue #60 回归守护：双击运行汉化.bat 严格 CRLF 且无 Node.js 时支持无缝桥接一键更新汉化.bat
-const launcherBatBuf = fs.readFileSync(path.join(ROOT, '双击运行汉化.bat'));
+// Issue #60 回归守护：打开汉化控制中心.bat 严格 CRLF 且无 Node.js 时支持无缝桥接一键更新汉化.bat
+const launcherBatBuf = fs.readFileSync(path.join(ROOT, '打开汉化控制中心.bat'));
 const launcherBatStr = launcherBatBuf.toString('utf-8');
 let bareLfCount = 0;
 for (let i = 0; i < launcherBatBuf.length; i++) {
   if (launcherBatBuf[i] === 0x0a && (i === 0 || launcherBatBuf[i - 1] !== 0x0d)) bareLfCount++;
 }
-check('双击运行汉化.bat 保持严格 CRLF 行尾 (0 裸 LF) 防 CP936 偏移截断', bareLfCount, 0);
+check('打开汉化控制中心.bat 保持严格 CRLF 行尾 (0 裸 LF) 防 CP936 偏移截断', bareLfCount, 0);
 check(
-  '双击运行汉化.bat 包含未解压拦截与无 Node.js 自动桥接离线模式 (Issue #60)',
+  '打开汉化控制中心.bat 包含未解压拦截与无 Node.js 自动桥接离线模式 (Issue #60)',
   launcherBatStr.includes('goto BRIDGE_OFFLINE') && launcherBatStr.includes('call "%~dp0一键更新汉化.bat"') && launcherBatStr.includes('goto NO_SCRIPT'),
   true
 );
@@ -316,11 +316,11 @@ if (process.platform === 'win32') {
   const { spawnSync } = require('child_process');
   const tmpIssue60 = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-t44-i60-'));
   try {
-    fs.copyFileSync(path.join(ROOT, '双击运行汉化.bat'), path.join(tmpIssue60, '双击运行汉化.bat'));
+    fs.copyFileSync(path.join(ROOT, '打开汉化控制中心.bat'), path.join(tmpIssue60, '打开汉化控制中心.bat'));
     fs.writeFileSync(path.join(tmpIssue60, 'localize.js'), '// stub\r\n');
     fs.writeFileSync(path.join(tmpIssue60, 'app.asar.ready'), 'stub');
     fs.writeFileSync(path.join(tmpIssue60, '一键更新汉化.bat'), '@echo off\r\necho BRIDGED_OFFLINE_INSTALLER_OK\r\nexit /b 0\r\n');
-    const bridgeRun = spawnSync('cmd.exe', ['/d', '/c', path.join(tmpIssue60, '双击运行汉化.bat')], {
+    const bridgeRun = spawnSync('cmd.exe', ['/d', '/c', path.join(tmpIssue60, '打开汉化控制中心.bat')], {
       cwd: tmpIssue60,
       env: {
         SystemRoot: process.env.SystemRoot || 'C:\\Windows',
@@ -330,7 +330,7 @@ if (process.platform === 'win32') {
       timeout: 20000,
     });
     check(
-      'Windows 实机验证 (Issue #60): 无 Node.js 时双击运行汉化.bat 自动桥接离线安装器成功退出',
+      'Windows 实机验证 (Issue #60): 无 Node.js 时打开汉化控制中心.bat 自动桥接离线安装器成功退出',
       bridgeRun.status === 0 && bridgeRun.stdout.toString('utf-8').includes('BRIDGED_OFFLINE_INSTALLER_OK'),
       true
     );

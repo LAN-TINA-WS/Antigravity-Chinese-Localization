@@ -13,6 +13,7 @@ const { verifySameOriginAndToken, readJsonBody } = require('./src/http-security'
 const pipeline = promisify(streamPipeline);
 
 const REPOSITORY = 'antigravity-cn-community/Antigravity-Chinese-Localization';
+const REPO_LOWER = REPOSITORY.toLowerCase();
 const API_ROOT = `https://api.github.com/repos/${REPOSITORY}`;
 const WEB_ROOT = `https://github.com/${REPOSITORY}`;
 const USER_AGENT = 'Antigravity-Chinese-Localization-Console';
@@ -40,7 +41,7 @@ function fail(message, statusCode = 502) {
 function normalizeGithubToken(value) {
   if (typeof value !== 'string') return '';
   const trimmed = value.trim();
-  return trimmed && !/[\r\n]/.test(trimmed) ? trimmed : '';
+  return trimmed && /^[\x21-\x7e]+$/.test(trimmed) ? trimmed : '';
 }
 
 function formatRateLimitReset(resetHeader) {
@@ -69,6 +70,8 @@ function buildGitHubHttpError(code, headers = {}, bodyText = '') {
   if (rateLimited) {
     const resetTime = formatRateLimitReset(headers['x-ratelimit-reset']);
     message = `GitHub API 触发访问限流（HTTP ${code}${resetTime ? `，预计 ${resetTime} 重置` : ''}），请切换代理节点、配置 GITHUB_TOKEN 或稍后重试`;
+  } else if (code === 401) {
+    message = 'GitHub API 认证失败（HTTP 401），请检查 GITHUB_TOKEN / GH_TOKEN 是否有效或已过期';
   }
   const error = fail(message);
   error.httpStatus = code;
@@ -91,10 +94,14 @@ function makeWebReleaseId(tag) {
   return Number.isSafeInteger(id) && id > 0 ? id : 1;
 }
 
-function decodeHtmlEntities(value) {
+function decodeEntities(value, allowHtmlNamed = true) {
   if (typeof value !== 'string' || !value) return '';
-  return value.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos|nbsp);/g, (full, entity) => {
-    switch (entity) {
+  const pattern = allowHtmlNamed
+    ? /&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi
+    : /&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi;
+  return value.replace(pattern, (full, entity) => {
+    const lower = entity.toLowerCase();
+    switch (lower) {
       case 'amp': return '&';
       case 'lt': return '<';
       case 'gt': return '>';
@@ -102,14 +109,44 @@ function decodeHtmlEntities(value) {
       case 'apos': return "'";
       case 'nbsp': return ' ';
       default: {
-        const codePoint = entity.startsWith('#x')
-          ? parseInt(entity.slice(2), 16)
-          : parseInt(entity.slice(1), 10);
-        if (!Number.isInteger(codePoint) || codePoint <= 0 || codePoint > 0x10ffff) return full;
+        const codePoint = lower.startsWith('#x')
+          ? parseInt(lower.slice(2), 16)
+          : parseInt(lower.slice(1), 10);
+        if (!Number.isInteger(codePoint) || codePoint <= 0 || codePoint > 0x10ffff ||
+            (codePoint >= 0xd800 && codePoint <= 0xdfff)) return full;
         try { return String.fromCodePoint(codePoint); } catch (_) { return full; }
       }
     }
   });
+}
+
+function decodeHtmlEntities(value) {
+  return decodeEntities(value, true);
+}
+
+function decodeXmlText(value) {
+  if (typeof value !== 'string' || !value) return '';
+  if (!value.includes('<![CDATA[')) return decodeEntities(value, false);
+  let out = '';
+  let pos = 0;
+  while (pos < value.length) {
+    const start = value.indexOf('<![CDATA[', pos);
+    if (start === -1) {
+      out += decodeEntities(value.slice(pos), false);
+      break;
+    }
+    if (start > pos) {
+      out += decodeEntities(value.slice(pos, start), false);
+    }
+    const end = value.indexOf(']]>', start + 9);
+    if (end === -1) {
+      out += value.slice(start + 9);
+      break;
+    }
+    out += value.slice(start + 9, end);
+    pos = end + 3;
+  }
+  return out;
 }
 
 function htmlToPlainText(html) {
@@ -129,43 +166,68 @@ function htmlToPlainText(html) {
 }
 
 function parseHumanSize(text) {
-  const match = /(\d+(?:\.\d+)?)\s*(Bytes|B|KB|MB|GB)/i.exec(text || '');
+  const match = /((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(Bytes|Byte|B|KiB|KB|MiB|MB|GiB|GB)\b/i.exec(text || '');
   if (!match) return 0;
-  const amount = Number(match[1]);
+  const amount = Number(match[1].replace(/,/g, ''));
   if (!Number.isFinite(amount) || amount <= 0) return 0;
   const unit = match[2].toUpperCase();
-  const multiplier = unit === 'GB' ? 1024 ** 3
-    : unit === 'MB' ? 1024 ** 2
-    : unit === 'KB' ? 1024
+  const multiplier = (unit === 'GB' || unit === 'GIB') ? 1024 ** 3
+    : (unit === 'MB' || unit === 'MIB') ? 1024 ** 2
+    : (unit === 'KB' || unit === 'KIB') ? 1024
     : 1;
   return Math.round(amount * multiplier);
 }
 
 function parseReleasesAtom(xml) {
-  if (typeof xml !== 'string' || !xml.includes('<entry>')) return [];
+  if (typeof xml !== 'string' || !/<entry\b/i.test(xml)) return [];
   const entries = [];
-  const entryRegex = /<entry>([\s\S]*?)<\/entry>/g;
-  const tagPrefix = `/${REPOSITORY}/releases/tag/`.toLowerCase();
+  const entryRegex = /<entry\b[^>]*>([\s\S]*?)<\/entry>/gi;
+  const tagPrefix = `/${REPO_LOWER}/releases/tag/`;
   let match;
   while ((match = entryRegex.exec(xml)) !== null) {
     const block = match[1];
-    const linkMatch = /<link\b[^>]*\bhref="([^"]+)"/i.exec(block);
-    if (!linkMatch) continue;
-    let releaseUrl;
-    try { releaseUrl = new URL(decodeHtmlEntities(linkMatch[1])); } catch (_) { continue; }
-    if (releaseUrl.protocol !== 'https:' || releaseUrl.hostname !== 'github.com') continue;
-    if (!releaseUrl.pathname.toLowerCase().startsWith(tagPrefix)) continue;
-    const rawTag = releaseUrl.pathname.slice(tagPrefix.length);
-    if (!rawTag || rawTag.includes('/')) continue;
-    let tag;
-    try { tag = decodeURIComponent(rawTag); } catch (_) { continue; }
-    if (!tag || tag === '.' || tag === '..' || tag.includes('/') || tag.includes('\\')) continue;
+    let tag = '';
+    const linkRegex = /<link\b[^>]*\bhref=(?:"([^"]+)"|'([^']+)')/gi;
+    let linkMatch;
+    while ((linkMatch = linkRegex.exec(block)) !== null) {
+      const rawHref = linkMatch[1] !== undefined ? linkMatch[1] : linkMatch[2];
+      let releaseUrl;
+      try { releaseUrl = new URL(decodeXmlText(rawHref)); } catch (_) { continue; }
+      if (releaseUrl.protocol !== 'https:' || releaseUrl.hostname !== 'github.com') continue;
+      const normalizedPathname = releaseUrl.pathname.replace(/\/$/, '');
+      if (!normalizedPathname.toLowerCase().startsWith(tagPrefix)) continue;
+      const rawTag = normalizedPathname.slice(tagPrefix.length);
+      if (!rawTag || rawTag.includes('/')) continue;
+      let parsedTag;
+      try { parsedTag = decodeURIComponent(rawTag); } catch (_) { continue; }
+      if (!parsedTag || parsedTag === '.' || parsedTag === '..' || parsedTag.includes('/') || parsedTag.includes('\\')) continue;
+      tag = parsedTag;
+      break;
+    }
+    if (!tag) continue;
     const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(block);
     const updatedMatch = /<updated\b[^>]*>([\s\S]*?)<\/updated>/i.exec(block);
-    const contentMatch = /<content\b[^>]*>([\s\S]*?)<\/content>/i.exec(block);
-    const title = titleMatch ? decodeHtmlEntities(titleMatch[1]).trim() : tag;
-    const publishedAt = updatedMatch ? updatedMatch[1].trim() : '';
-    const contentHtml = contentMatch ? decodeHtmlEntities(contentMatch[1]) : '';
+    const contentMatch = /<content\b([^>]*)>([\s\S]*?)<\/content>/i.exec(block);
+    const title = titleMatch ? decodeXmlText(titleMatch[1]).trim() : tag;
+    const publishedAt = updatedMatch ? decodeXmlText(updatedMatch[1]).trim() : '';
+    let body = '';
+    if (contentMatch) {
+      const attrs = contentMatch[1] || '';
+      const typeMatch = /\btype\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(attrs);
+      const contentType = ((typeMatch && (typeMatch[1] || typeMatch[2])) || 'text').trim().toLowerCase();
+      const rawContent = contentMatch[2] || '';
+      if (contentType === 'html') {
+        body = htmlToPlainText(decodeXmlText(rawContent));
+      } else if (contentType === 'xhtml') {
+        body = htmlToPlainText(rawContent);
+      } else {
+        body = decodeXmlText(rawContent)
+          .replace(/\r\n?/g, '\n')
+          .replace(/[ \t]+\n/g, '\n')
+          .replace(/\n{3,}/g, '\n\n')
+          .trim();
+      }
+    }
     const prerelease = /(?:^|[-._])(?:alpha|beta|rc|pre|preview|canary|dev|nightly)(?:[-._\d]|$)/i.test(tag);
     entries.push({
       id: makeWebReleaseId(tag),
@@ -174,7 +236,7 @@ function parseReleasesAtom(xml) {
       publishedAt,
       prerelease,
       releaseUrl: `${WEB_ROOT}/releases/tag/${encodeURIComponent(tag)}`,
-      body: htmlToPlainText(contentHtml)
+      body
     });
   }
   return entries;
@@ -184,35 +246,47 @@ function parseExpandedAssetsHtml(html, tag) {
   if (typeof html !== 'string' || !html) return [];
   const assets = [];
   const seen = new Set();
-  const downloadPrefix = `/${REPOSITORY}/releases/download/`;
+  const downloadPrefixLower = `/${REPO_LOWER}/releases/download/`;
   const rows = html.split(/<li\b/i).slice(1);
-  for (const row of rows) {
-    const hrefMatch = /<a\b[^>]*\bhref="([^"]+)"/i.exec(row);
-    if (!hrefMatch) continue;
-    let url;
-    try { url = new URL(decodeHtmlEntities(hrefMatch[1]), 'https://github.com'); } catch (_) { continue; }
-    if (url.protocol !== 'https:' || url.hostname !== 'github.com') continue;
-    if (!url.pathname.startsWith(downloadPrefix)) continue;
-    const rest = url.pathname.slice(downloadPrefix.length);
-    const parts = rest.split('/');
-    if (parts.length !== 2 || !parts[0] || !parts[1]) continue;
-    let rowTag;
-    let name;
-    try {
-      rowTag = decodeURIComponent(parts[0]);
-      name = decodeURIComponent(parts[1]);
-    } catch (_) { continue; }
-    if (rowTag !== tag || !name || name === '.' || name === '..' || name.includes('/') || name.includes('\\')) continue;
+  for (const rawRow of rows) {
+    const endIdx = rawRow.search(/<\/li\s*>/i);
+    const row = endIdx === -1 ? rawRow : rawRow.slice(0, endIdx);
+    let matchedUrl = null;
+    let name = '';
+    const anchorRegex = /<a\b[^>]*\bhref=(?:"([^"]+)"|'([^']+)')/gi;
+    let hrefMatch;
+    while ((hrefMatch = anchorRegex.exec(row)) !== null) {
+      const rawHref = hrefMatch[1] !== undefined ? hrefMatch[1] : hrefMatch[2];
+      let url;
+      try { url = new URL(decodeHtmlEntities(rawHref), 'https://github.com'); } catch (_) { continue; }
+      if (url.protocol !== 'https:' || url.hostname !== 'github.com') continue;
+      if (!url.pathname.toLowerCase().startsWith(downloadPrefixLower)) continue;
+      const rest = url.pathname.slice(downloadPrefixLower.length);
+      const parts = rest.split('/');
+      if (parts.length !== 2 || !parts[0] || !parts[1]) continue;
+      let rowTag;
+      let parsedName;
+      try {
+        rowTag = decodeURIComponent(parts[0]);
+        parsedName = decodeURIComponent(parts[1]);
+      } catch (_) { continue; }
+      if (rowTag !== tag || !parsedName || parsedName === '.' || parsedName === '..' ||
+          parsedName.includes('/') || parsedName.includes('\\')) continue;
+      matchedUrl = url;
+      name = parsedName;
+      break;
+    }
+    if (!matchedUrl || !name) continue;
     if (seen.has(name)) continue;
     seen.add(name);
-    const digestMatch = /sha256:([a-f0-9]{64})/i.exec(row);
-    const sizeMatch = />\s*(\d+(?:\.\d+)?\s*(?:Bytes|B|KB|MB|GB))\s*</i.exec(row);
+    const digestMatch = /(?:^|[^a-f0-9])sha256:([a-f0-9]{64})(?![a-f0-9])/i.exec(row);
+    const sizeMatch = />\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:Bytes|Byte|B|KiB|KB|MiB|MB|GiB|GB))\s*</i.exec(row);
     assets.push({
       name,
       size: sizeMatch ? parseHumanSize(sizeMatch[1]) : 0,
       exactSize: false,
       digest: digestMatch ? `sha256:${digestMatch[1].toLowerCase()}` : null,
-      browser_download_url: url.toString()
+      browser_download_url: matchedUrl.toString()
     });
   }
   return assets;
@@ -271,6 +345,7 @@ function createReleaseManager({
 
   function rememberRelease(releaseId, info) {
     if (!Number.isSafeInteger(releaseId) || releaseId <= 0 || !info || !info.tag) return;
+    if (knownReleasesById.has(releaseId)) knownReleasesById.delete(releaseId);
     knownReleasesById.set(releaseId, info);
     if (knownReleasesById.size > 200) {
       knownReleasesById.delete(knownReleasesById.keys().next().value);
@@ -290,16 +365,17 @@ function createReleaseManager({
     if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) {
       throw fail('只允许 HTTPS GitHub 下载地址');
     }
+    const pathnameLower = url.pathname.toLowerCase();
     if (resolvedMode === 'api') {
-      if (url.hostname !== 'api.github.com' || !url.pathname.startsWith(`/repos/${REPOSITORY}/`)) {
+      if (url.hostname !== 'api.github.com' || !pathnameLower.startsWith(`/repos/${REPO_LOWER}/`)) {
         throw fail('GitHub API 地址不属于指定仓库');
       }
     } else if (resolvedMode === 'web') {
       const allowedWeb = url.hostname === 'github.com' && (
-        url.pathname === `/${REPOSITORY}/releases.atom` ||
-        url.pathname === `/${REPOSITORY}/releases/latest` ||
-        url.pathname.startsWith(`/${REPOSITORY}/releases/expanded_assets/`) ||
-        url.pathname.startsWith(`/${REPOSITORY}/releases/tag/`)
+        pathnameLower === `/${REPO_LOWER}/releases.atom` ||
+        pathnameLower === `/${REPO_LOWER}/releases/latest` ||
+        pathnameLower.startsWith(`/${REPO_LOWER}/releases/expanded_assets/`) ||
+        pathnameLower.startsWith(`/${REPO_LOWER}/releases/tag/`)
       );
       if (!allowedWeb) {
         throw fail('GitHub 网页发布地址不属于指定仓库');
@@ -312,13 +388,13 @@ function createReleaseManager({
 
   function assetUrl(asset) {
     const url = validateUrl(asset && asset.browser_download_url, 'asset');
-    if (url.hostname !== 'github.com' || !url.pathname.startsWith(`/${REPOSITORY}/releases/download/`)) {
+    if (url.hostname !== 'github.com' || !url.pathname.toLowerCase().startsWith(`/${REPO_LOWER}/releases/download/`)) {
       throw fail('发布资产地址不属于指定仓库');
     }
     return url;
   }
 
-  function openResponse(input, { isApi = false, kind, followRedirects = true, redirects = 0 } = {}) {
+  function openResponse(input, { isApi = false, kind, followRedirects = true, redirects = 0, useToken = true } = {}) {
     const mode = kind || (isApi ? 'api' : 'asset');
     const url = validateUrl(input, mode);
     return new Promise((resolve, reject) => {
@@ -337,7 +413,7 @@ function createReleaseManager({
               ? 'application/atom+xml, text/html, */*;q=0.8'
               : 'application/octet-stream'
         };
-        if (mode === 'api' && url.hostname === 'api.github.com' && apiToken) {
+        if (useToken && mode === 'api' && url.hostname === 'api.github.com' && apiToken) {
           headers.Authorization = `Bearer ${apiToken}`;
         }
         const requestOptions = { headers };
@@ -367,7 +443,7 @@ function createReleaseManager({
             }
             try {
               const next = validateUrl(new URL(res.headers.location, url), mode);
-              doneResolve(openResponse(next, { kind: mode, followRedirects, redirects: redirects + 1 }));
+              doneResolve(openResponse(next, { kind: mode, followRedirects, redirects: redirects + 1, useToken }));
             } catch (error) { doneReject(error); }
             return;
           }
@@ -384,10 +460,16 @@ function createReleaseManager({
                 doneReject(buildGitHubHttpError(code, res.headers, bodyText));
               };
               res.on('data', chunk => {
+                if (finished) return;
                 if (size < MAX_ERROR_BODY_BYTES) {
                   const remaining = MAX_ERROR_BODY_BYTES - size;
-                  chunks.push(chunk.length > remaining ? chunk.subarray(0, remaining) : chunk);
-                  size += chunk.length;
+                  const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
+                  chunks.push(slice);
+                  size += slice.length;
+                }
+                if (size >= MAX_ERROR_BODY_BYTES) {
+                  finalizeError();
+                  try { res.destroy(); } catch (_) {}
                 }
               });
               res.once('end', finalizeError);
@@ -413,27 +495,41 @@ function createReleaseManager({
     });
   }
 
-  async function readBuffer(url, maxBytes, mode = 'asset') {
-    const res = await openResponse(url, { kind: mode === true ? 'api' : mode === false ? 'asset' : mode });
+  async function readBuffer(url, maxBytes, mode = 'asset', { useToken = true } = {}) {
+    const res = await openResponse(url, { kind: mode === true ? 'api' : mode === false ? 'asset' : mode, useToken });
     if (Number(res.headers['content-length']) > maxBytes) {
       res.destroy();
       throw fail('GitHub 响应超过允许大小');
     }
     const chunks = [];
     let size = 0;
-    for await (const chunk of res) {
-      size += chunk.length;
-      if (size > maxBytes) {
-        res.destroy();
-        throw fail('GitHub 响应超过允许大小');
+    try {
+      for await (const chunk of res) {
+        size += chunk.length;
+        if (size > maxBytes) {
+          res.destroy();
+          throw fail('GitHub 响应超过允许大小');
+        }
+        chunks.push(chunk);
       }
-      chunks.push(chunk);
+    } catch (readError) {
+      if (res && res._agAbortError) throw res._agAbortError;
+      throw readError;
     }
     return { buffer: Buffer.concat(chunks), headers: res.headers };
   }
 
   async function readApi(url) {
-    const result = await readBuffer(url, MAX_API_BYTES, 'api');
+    let result;
+    try {
+      result = await readBuffer(url, MAX_API_BYTES, 'api', { useToken: true });
+    } catch (error) {
+      if (apiToken && error && error.httpStatus === 401) {
+        result = await readBuffer(url, MAX_API_BYTES, 'api', { useToken: false });
+      } else {
+        throw error;
+      }
+    }
     try { return { value: JSON.parse(result.buffer.toString('utf8')), headers: result.headers }; }
     catch (_) { throw fail('GitHub 发布数据不是有效 JSON'); }
   }
@@ -502,6 +598,7 @@ function createReleaseManager({
         asset: { name: asset.name, size: asset.size || 0, sha256: normalizeDigest(asset.digest) }
       });
     }
+    if (releases.length === 0 && assetFetchErrors > 0) throw originalError;
     return {
       success: true,
       releases,
@@ -547,7 +644,11 @@ function createReleaseManager({
     listCache.set(page, { expires: Date.now() + 30000, promise });
     if (listCache.size > 20) listCache.delete(listCache.keys().next().value);
     try { return await promise; }
-    catch (error) { listCache.delete(page); throw error; }
+    catch (error) {
+      const current = listCache.get(page);
+      if (current && current.promise === promise) listCache.delete(page);
+      throw error;
+    }
   }
 
   async function checkLatestRelease() {
@@ -568,15 +669,34 @@ function createReleaseManager({
       } catch (error) {
         if (!shouldFallbackToWeb(error)) throw error;
         try {
-          const redirect = await openResponse(`${WEB_ROOT}/releases/latest`, { kind: 'web', followRedirects: false });
-          if (!redirect || !redirect.location) throw error;
-          const nextUrl = validateUrl(new URL(redirect.location, `${WEB_ROOT}/releases/latest`), 'web');
-          const tagPrefix = `/${REPOSITORY}/releases/tag/`;
-          if (!nextUrl.pathname.startsWith(tagPrefix)) throw error;
-          const rawTag = nextUrl.pathname.slice(tagPrefix.length);
-          if (!rawTag || rawTag.includes('/')) throw error;
-          const tag = decodeURIComponent(rawTag);
-          if (!tag || tag === '.' || tag === '..' || tag.includes('/') || tag.includes('\\')) throw error;
+          let currentUrl = `${WEB_ROOT}/releases/latest`;
+          const tagPrefixLower = `/${REPO_LOWER}/releases/tag/`;
+          const latestPathLower = `/${REPO_LOWER}/releases/latest`;
+          let tag = '';
+          for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+            const redirect = await openResponse(currentUrl, { kind: 'web', followRedirects: false });
+            if (!redirect || !redirect.redirectStatus || !redirect.location) {
+              if (redirect && typeof redirect.destroy === 'function') {
+                redirect.on('error', () => {});
+                redirect.destroy();
+              }
+              throw error;
+            }
+            const nextUrl = validateUrl(new URL(redirect.location, currentUrl), 'web');
+            const normalizedPathname = nextUrl.pathname.replace(/\/$/, '');
+            const lowerPathname = normalizedPathname.toLowerCase();
+            if (lowerPathname === latestPathLower) {
+              currentUrl = nextUrl.toString();
+              continue;
+            }
+            if (!lowerPathname.startsWith(tagPrefixLower)) throw error;
+            const rawTag = normalizedPathname.slice(tagPrefixLower.length);
+            if (!rawTag || rawTag.includes('/')) throw error;
+            tag = decodeURIComponent(rawTag);
+            if (!tag || tag === '.' || tag === '..' || tag.includes('/') || tag.includes('\\')) throw error;
+            break;
+          }
+          if (!tag) throw error;
           return {
             tag,
             name: tag,
@@ -592,7 +712,10 @@ function createReleaseManager({
     })();
     latestCache = { expires: Date.now() + 30000, promise };
     try { return await promise; }
-    catch (error) { latestCache = null; throw error; }
+    catch (error) {
+      if (latestCache && latestCache.promise === promise) latestCache = null;
+      throw error;
+    }
   }
 
   function checkOrigin(req, isStateChanging = false) {
@@ -696,7 +819,17 @@ function createReleaseManager({
   async function resolveReleaseForDownload(releaseId) {
     const known = knownReleasesById.get(releaseId);
     if (known && known.webFallback && known.tag) {
-      return fetchWebReleaseByTag(known.tag, releaseId);
+      try {
+        return await fetchWebReleaseByTag(known.tag, releaseId);
+      } catch (webError) {
+        try {
+          const { value: apiRelease } = await readApi(`${API_ROOT}/releases/tags/${encodeURIComponent(known.tag)}`);
+          if (apiRelease && !apiRelease.draft) {
+            return { ...apiRelease, id: releaseId };
+          }
+        } catch (_) {}
+        throw webError;
+      }
     }
     try {
       const { value: release } = await readApi(`${API_ROOT}/releases/${releaseId}`);
@@ -705,7 +838,8 @@ function createReleaseManager({
       }
       return release;
     } catch (error) {
-      if (!shouldFallbackToWeb(error)) throw error;
+      const canLookupSyntheticWebId = error && error.httpStatus === 404 && !known;
+      if (!shouldFallbackToWeb(error) && !canLookupSyntheticWebId) throw error;
       try {
         const tag = (known && known.tag) || await findWebTagByReleaseId(releaseId);
         if (!tag) throw error;
@@ -758,7 +892,9 @@ function createReleaseManager({
         if (await regularFile(partPath)) await fsp.unlink(partPath);
         const response = await openResponse(url);
         const rawContentLength = response.headers['content-length'];
-        const contentLength = rawContentLength !== undefined ? Number(rawContentLength) : NaN;
+        const contentLength = typeof rawContentLength === 'string' && /^\s*\d+\s*$/.test(rawContentLength)
+          ? Number(rawContentLength.trim())
+          : (typeof rawContentLength === 'number' && Number.isSafeInteger(rawContentLength) && rawContentLength >= 0 ? rawContentLength : NaN);
         if (Number.isFinite(contentLength) && contentLength > MAX_ASSET_BYTES) {
           response.destroy();
           throw fail('下载文件超过 128 MB 限制');
@@ -767,7 +903,8 @@ function createReleaseManager({
           ? asset.size
           : (Number.isSafeInteger(contentLength) && contentLength >= 1 ? contentLength : null);
         if (expectedSize) download.totalBytes = expectedSize;
-        const progressTotal = expectedSize || asset.size || 0;
+        let progressTotal = expectedSize || (asset.size > 0 ? asset.size : 0);
+        if (progressTotal === 0) download.percent = null;
         const hash = crypto.createHash('sha256');
         const meter = new Transform({
           transform(chunk, encoding, callback) {
@@ -777,8 +914,14 @@ function createReleaseManager({
               return;
             }
             hash.update(chunk);
+            if (!expectedSize && progressTotal > 0 && download.receivedBytes > progressTotal) {
+              progressTotal = download.receivedBytes;
+              download.totalBytes = download.receivedBytes;
+            }
             if (progressTotal > 0) {
               download.percent = Math.min(99, Math.round(download.receivedBytes * 100 / progressTotal));
+            } else {
+              download.percent = null;
             }
             callback(null, chunk);
           }

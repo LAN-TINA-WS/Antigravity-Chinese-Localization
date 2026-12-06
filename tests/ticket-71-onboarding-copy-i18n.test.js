@@ -32,8 +32,12 @@ function check(desc, actual, expected) {
   }
 }
 
-const mkText = (v) => ({ nodeType: 3, nodeValue: v });
-const mkEl = (tag, kids) => ({ nodeType: 1, tagName: tag, childNodes: kids });
+const mkText = (v) => ({ nodeType: 3, nodeValue: v, parentElement: null });
+const mkEl = (tag, kids) => {
+  const el = { nodeType: 1, tagName: tag, childNodes: kids, parentElement: null };
+  for (const c of kids) c.parentElement = el;
+  return el;
+};
 const textOf = (node) => {
   const kids = node.childNodes || [];
   let out = '';
@@ -148,6 +152,82 @@ check(
   ),
   '此账户因违反服务条款已被停用该服务。请提交申诉以继续使用本产品。'
 );
+
+// 7. 边界回归守卫：单节点整句不截断、已译兄弟场景的 and 补译、<code> 子节点防穿透、characterData 批处理不屏蔽兄弟文本节点
+let notifyObserver;
+const obsBody = mkEl('BODY', []);
+const { translateNode } = loadTranslatorSandbox({
+  document: { body: obsBody, documentElement: obsBody, readyState: 'complete', addEventListener() {} },
+  MutationObserver: class {
+    constructor(cb) { notifyObserver = cb; }
+    observe() {}
+  },
+});
+
+const newsletterSingle = mkEl('SPAN', [
+  mkEl('SPAN', [mkText('Stay up to date.')]),
+  mkText(' '),
+  mkText('Sign up for newsletters, tips and tricks, and other notifications about Antigravity.'),
+]);
+translateNode(newsletterSingle);
+check(
+  '单节点整句订阅说明不被 tryOnboardingCopyTranslation 截断',
+  textOf(newsletterSingle),
+  '保持最新状态。 订阅新闻通讯、使用技巧以及其他关于 Antigravity 的通知。'
+);
+
+const alreadyZhAnd = mkText('and');
+const checkboxAlreadyZh = mkEl('SPAN', [
+  mkEl('SPAN', [mkText('帮助我们改进 Antigravity。')]),
+  mkText(' '),
+  mkText('允许 Google 收集并使用你的互动数据，但须遵守'),
+  mkText(' '),
+  mkEl('A', [mkText('Google Antigravity 服务条款')]),
+  mkText(' '),
+  alreadyZhAnd,
+  mkText(' '),
+  mkEl('A', [mkText('Google 隐私权政策')]),
+  mkText('。你随时可以在设置中更改此选项。'),
+]);
+translateNode(checkboxAlreadyZh);
+check('兄弟文本已译为中文时仍可补译独立的 and', alreadyZhAnd.nodeValue, ' 和 ');
+
+const codeInner = mkEl('CODE', [
+  mkText('Sign up for newsletters, tips and tricks, and other notifications about '),
+  mkText('Antigravity'),
+  mkText('.'),
+]);
+const codeWrapper = mkEl('DIV', [mkText('Example: '), codeInner]);
+translateNode(codeWrapper);
+check(
+  '受保护的 <code> 子元素不被 collectOnboardingTextNodes 穿透改写',
+  textOf(codeInner),
+  'Sign up for newsletters, tips and tricks, and other notifications about Antigravity.'
+);
+
+const batchAllow = mkText('Allow Google to collect and use your Interactions data, subject to the');
+const batchAnd = mkText('and');
+const batchControl = mkText('. You can control this from your settings at any point.');
+const batchCheckbox = mkEl('SPAN', [
+  mkEl('SPAN', [mkText('Help us improve Antigravity.')]),
+  mkText(' '),
+  batchAllow,
+  mkText(' '),
+  mkEl('A', [mkText('Google Antigravity 服务条款')]),
+  mkText(' '),
+  batchAnd,
+  mkText(' '),
+  mkEl('A', [mkText('Google 隐私权政策')]),
+  batchControl,
+]);
+notifyObserver([
+  { type: 'characterData', target: batchAllow },
+  { type: 'characterData', target: batchAnd },
+  { type: 'characterData', target: batchControl },
+]);
+check('characterData 批处理下复选框连接词 and 正常汉化', batchAnd.nodeValue, ' 和 ');
+check('characterData 批处理下复选框兄弟数据段不被跳过', batchAllow.nodeValue, '允许 Google 收集并使用你的互动数据，但须遵守');
+check('characterData 批处理下复选框兄弟尾段不被跳过', batchControl.nodeValue, '。你随时可以在设置中更改此选项。');
 
 console.log(`\n=== Ticket-71 测试总结: ${passed}/${total} 通过 ===\n`);
 if (passed !== total) {

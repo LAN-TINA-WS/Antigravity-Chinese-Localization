@@ -442,9 +442,9 @@ function countBareLf(buf) {
   }
   return n;
 }
-const launcherBatBuf = fs.readFileSync(path.join(ROOT, '双击运行汉化.bat'));
+const launcherBatBuf = fs.readFileSync(path.join(ROOT, '打开汉化控制中心.bat'));
 const updaterBatBuf = fs.readFileSync(path.join(ROOT, '一键更新汉化.bat'));
-check('双击运行汉化.bat 保持严格 CRLF (0 裸 LF)', countBareLf(launcherBatBuf), 0);
+check('打开汉化控制中心.bat 保持严格 CRLF (0 裸 LF)', countBareLf(launcherBatBuf), 0);
 check('一键更新汉化.bat 保持严格 CRLF (0 裸 LF)', countBareLf(updaterBatBuf), 0);
 
 const updaterBatStr = updaterBatBuf.toString('utf-8');

@@ -39,7 +39,7 @@ SERVER_PORT="${PORT:-3388}"
 SHOULD_OPEN_BROWSER=1
 for arg in "$@"; do
   case "$arg" in
-    --apply-only|--auto-restore|--check-status|--launch-signed)
+    --apply-only|--auto-restore|--check-status|--now|--launch-signed|--*)
       SHOULD_OPEN_BROWSER=0
       ;;
   esac

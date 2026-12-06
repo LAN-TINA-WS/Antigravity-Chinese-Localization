@@ -41,7 +41,7 @@ Help me install the Chinese localization patch from https://github.com/antigravi
 
 1. **Web Dashboard (Works Even Without Node.js)**:
    - Download **`default.zip`** from Releases and **extract it completely to a local folder** (`app.asar.ready` is bundled inside);
-   - Double-click **`双击运行汉化.bat`**: opens the local Web Dashboard (`http://127.0.0.1:3388`) when Node.js is installed, or seamlessly switches to **Offline Safe Mode** without Node.js to verify version, back up, and localize (press `R` to restore official English offline if already localized).
+   - Double-click **`打开汉化控制中心.bat`** (formerly `双击运行汉化.bat`): opens the local Web Dashboard (`http://127.0.0.1:3388`) when Node.js is installed, or seamlessly switches to **Offline Safe Mode** without Node.js to verify version, back up, and localize (press `R` to restore official English offline if already localized).
 2. **One-Click Recovery After Official Updates**: Double-click **`一键更新汉化.bat`** (built-in version check prevents cross-version white-screen crashes).
 3. **Manual Replacement**: Confirm the Release explicitly matches your exact client version, quit Antigravity, back up `%LOCALAPPDATA%\Programs\antigravity\resources\app.asar`, replace it with the matching `app.asar`, and relaunch.
 

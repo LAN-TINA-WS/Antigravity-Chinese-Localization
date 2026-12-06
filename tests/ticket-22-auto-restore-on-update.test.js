@@ -223,9 +223,9 @@ test('index.html 包含 update-banner 与 triggerAutoRestore 完整前端支持'
   assert.ok(content.includes('isUpdateOverwritten'), 'index.html 必须处理 isUpdateOverwritten 状态');
 });
 
-test('一键更新汉化.bat 与 双击运行汉化.bat 接入自动恢复逻辑并保留兜底', async () => {
+test('一键更新汉化.bat 与 打开汉化控制中心.bat 接入自动恢复逻辑并保留兜底', async () => {
   const updateBatPath = path.join(__dirname, '..', '一键更新汉化.bat');
-  const launcherBatPath = path.join(__dirname, '..', '双击运行汉化.bat');
+  const launcherBatPath = path.join(__dirname, '..', '打开汉化控制中心.bat');
 
   const updateBat = await fs.readFile(updateBatPath, 'utf8');
   assert.ok(updateBat.includes('--auto-restore'), '一键更新批处理必须调用 --auto-restore');
@@ -403,4 +403,32 @@ test('等待退出期间补丁被换成其他版本时不得安装', async t => 
   assert.equal(result.success, false);
   assert.equal(result.code, 'INSTALL_FAILED');
   assert.deepEqual(await fs.readFile(target), original);
+});
+
+test('归档旧备份时清洗异常版本号并验证 localize 省略 username 参数不报 400 及运行汉化.sh 支持 --now', async t => {
+  const dir = await workspace(t);
+  const appDir = path.join(dir, 'app');
+  const resources = path.join(appDir, 'resources');
+  await fs.mkdir(resources, { recursive: true });
+  const target = path.join(resources, 'app.asar');
+  const bak = path.join(resources, 'app.asar.bak');
+  await fs.writeFile(bak, packedOfficial('../../evil:1.0'));
+  await fs.writeFile(target, packedOfficial('2.38.0'));
+  await fs.writeFile(path.join(dir, 'app.asar.ready'), packedLocalized('2.38.0'));
+
+  const result = await executeAutoRestore({ appDir, workspaceDir: dir, isAppRunning: () => false });
+  assert.equal(result.success, true);
+  assert.equal(result.code, 'RESTORED');
+  const resFiles = await fs.readdir(resources);
+  const archived = resFiles.find(name => name.startsWith('app.asar.bak.evil_1.0.'));
+  assert.ok(archived, '旧备份归档名应清洗路径穿越和非法字符并保留在 resources 目录内');
+  assert.equal(archived.includes('..'), false, '归档文件名不得包含连续点号 ..');
+
+  const localizer = require('../localize');
+  assert.equal(typeof localizer.getAppDir(undefined, true, ''), 'string');
+  assert.throws(() => localizer.getAppDir(12345, true, ''), err => err && err.statusCode === 400);
+
+  const shContent = await fs.readFile(path.join(__dirname, '..', '运行汉化.sh'), 'utf8');
+  assert.equal(shContent.includes('\r'), false, '运行汉化.sh 必须保持纯 LF');
+  assert.ok(shContent.includes('--now'), '运行汉化.sh 对 --now 参数不应自动拉起浏览器');
 });

@@ -52,7 +52,7 @@ echo =======================================================
 echo  [版本警告] 检测到官方更新与本地补丁版本不匹配
 echo =======================================================
 echo 为避免覆盖后软件白屏，本次已自动安全拦截。
-echo 请双击运行【双击运行汉化.bat】打开控制中心，下载对应最新版本的汉化包。
+echo 请双击运行【打开汉化控制中心.bat】打开控制中心，下载对应最新版本的汉化包。
 echo.
 if not defined ANTIGRAVITY_BATCH_NOPAUSE pause
 set "EXIT_CODE=2"
@@ -62,7 +62,7 @@ goto CLEANUP
 echo =======================================================
 echo  [失败] 恢复过程发生异常，请检查权限或路径配置。
 echo =======================================================
-echo 您也可以双击运行【双击运行汉化.bat】通过管理面板进行诊断与安装。
+echo 您也可以双击运行【打开汉化控制中心.bat】通过管理面板进行诊断与安装。
 echo.
 if not defined ANTIGRAVITY_BATCH_NOPAUSE pause
 if "%EXIT_CODE%"=="0" set "EXIT_CODE=1"
@@ -139,7 +139,7 @@ echo [错误] 未在目标路径找到 Antigravity 客户端文件：
 setlocal EnableDelayedExpansion
 echo(!ASAR_FILE!
 endlocal
-echo 请安装 Node.js 后运行【双击运行汉化.bat】指定自定义安装路径。
+echo 请安装 Node.js 后运行【打开汉化控制中心.bat】指定自定义安装路径。
 echo.
 if not defined ANTIGRAVITY_BATCH_NOPAUSE pause
 set "EXIT_CODE=1"
@@ -657,6 +657,7 @@ if ($action -eq 'precheck') {
 }
 
 if ($action -eq 'install') {
+  if ((Has-ReparsePoint $asarFile) -or (Has-ReparsePoint $bakFile)) { exit 1 }
   $targetDir = [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($asarFile))
   $token = "$PID.$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
   $bakTemp = Join-Path $targetDir "app.asar.temp.bak.$token"

@@ -57,6 +57,8 @@ check('中文搜索无结果与关键词提示（隐藏姓名与邮箱）', tran
 check('未知中文关键词仅有通用提示', translateString('No settings match “未知选项”'), '未找到与“未知选项”匹配的设置。可试试英文关键词。');
 check('引号与空白原样保留', translateString('No settings match "  Chat Layout  "'), '未找到与“  Chat Layout  ”匹配的设置。');
 check('查询中的字面 $& 不触发替换注入', translateString('No settings match “foo $& bar”'), '未找到与“foo $& bar”匹配的设置。');
+check('未闭合左弯引号前缀不被误改', translateString('No settings match “'), 'No settings match “');
+check('未闭合左直引号前缀不被误改', translateString('No settings match "'), 'No settings match "');
 check('设置路径翻译', translateString('Appearance › Chat Layout'), '外观 › 对话布局');
 for (const [source, expected] of [
   ['Browser › Built-in Browser', '浏览器 › 内置浏览器'],
@@ -97,8 +99,33 @@ check('准确 P 结构前缀已翻译', exact.prefix.nodeValue, '未找到与“
 check('准确 P 结构保留原始 query', exact.query.nodeValue, 'Chat Layout');
 check('准确 P 结构后缀不含关键词提示', exact.suffix.nodeValue, '”匹配的设置。');
 check('错误 testid 保留原 TextNode', wrongId.el.childNodes.every((node, i) => node === wrongId.nodes[i]), true);
+check('错误 testid 未闭合引号前缀不被乱改', wrongId.prefix.nodeValue, 'No settings match “');
 check('错误 testid 不保留原始 query', wrongId.query.nodeValue, '对话布局');
 check('错误标签保留原 TextNode', wrongTag.el.childNodes.every((node, i) => node === wrongTag.nodes[i]), true);
 check('错误标签不保留原始 query', wrongTag.query.nodeValue, '对话布局');
+
+// childList 替换 query TextNode 时同样保护用户输入并刷新英文关键词提示
+const swappedEn = text('Settings');
+swappedEn.parentElement = exact.el;
+const prevQuery = exact.el.childNodes[1];
+exact.el.childNodes[1] = swappedEn;
+prevQuery.parentElement = null;
+notifyObserver([{ type: 'childList', target: exact.el, addedNodes: [swappedEn], removedNodes: [prevQuery] }]);
+check('childList 替换 query 后仍保留命中词典的英文输入', swappedEn.nodeValue, 'Settings');
+check('childList 替换英文 query 后无英文关键词提示', exact.suffix.nodeValue, '”匹配的设置。');
+
+const swappedZh = text('外观');
+swappedZh.parentElement = exact.el;
+exact.el.childNodes[1] = swappedZh;
+swappedEn.parentElement = null;
+notifyObserver([{ type: 'childList', target: exact.el, addedNodes: [swappedZh], removedNodes: [swappedEn] }]);
+check('childList 替换中文 query 后同步刷新英文关键词提示', exact.suffix.nodeValue, '”匹配的设置。可试试英文关键词 appearance。');
+
+const swappedBlank = text('   ');
+swappedBlank.parentElement = exact.el;
+exact.el.childNodes[1] = swappedBlank;
+swappedZh.parentElement = null;
+notifyObserver([{ type: 'childList', target: exact.el, addedNodes: [swappedBlank], removedNodes: [swappedZh] }]);
+check('childList 替换为空白 query 后清理旧关键词提示', exact.suffix.nodeValue, '”匹配的设置。');
 
 console.log(`RESULT: ${passed}/${total} settings search and preset assertions passed`);

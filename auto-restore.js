@@ -420,7 +420,12 @@ async function executeAutoRestore({
       // 如果备份不存在、0 字节/损坏无法读取版本、已被汉化污染、或备份版本与当前官方原版不一致
       if (!backupExists || backupLocalized || backupInvalid || isDifferentVersion) {
         if (backupExists && !backupLocalized && !backupInvalid) {
-          const archivedName = `app.asar.bak.${backupVersion || 'old'}.${Date.now().toString().slice(-6)}`;
+          const safeVer = String(backupVersion || 'old')
+            .replace(/[^A-Za-z0-9._-]/g, '_')
+            .replace(/\.{2,}/g, '_')
+            .replace(/^[._]+|[._]+$/g, '')
+            .slice(0, 48) || 'old';
+          const archivedName = `app.asar.bak.${safeVer}.${Date.now().toString().slice(-6)}`;
           try {
             await fsp.copyFile(standardBackup, path.join(resourcesDir, archivedName), fs.constants.COPYFILE_EXCL);
           } catch (_) {}

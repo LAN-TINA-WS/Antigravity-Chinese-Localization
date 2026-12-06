@@ -7481,9 +7481,12 @@ if (!isRemoteWindow) {
     if (trimmed.startsWith('No settings match ')) {
       const raw = trimmed.slice('No settings match '.length);
       const wrapped = (raw.startsWith('“') && raw.endsWith('”')) || (raw.length > 1 && raw.startsWith('"') && raw.endsWith('"'));
-      const query = wrapped ? raw.slice(1, -1) : raw;
-      const fixed = '未找到与“' + query + '”匹配的设置。' + settingsSearchHint(query);
-      return replaceTrimmed(text, trimmed, fixed);
+      const unclosedQuote = !wrapped && (raw.startsWith('“') || raw.startsWith('"'));
+      if (raw && !unclosedQuote && !/[\r\n]/.test(raw)) {
+        const query = wrapped ? raw.slice(1, -1) : raw;
+        const fixed = '未找到与“' + query + '”匹配的设置。' + settingsSearchHint(query);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
     }
 
     const shortcutMatch = trimmed.match(/^(Add shortcut|Remove shortcut|Shortcut)(?:\s+(?!for(?:\s|$))(.{1,45}?))?\s+for\s+(.{1,140})$/);
@@ -13657,7 +13660,7 @@ if (!isRemoteWindow) {
       const c = children[i];
       if (c.nodeType === Node.TEXT_NODE) {
         nodes.push(c);
-      } else if (c.nodeType === Node.ELEMENT_NODE) {
+      } else if (c.nodeType === Node.ELEMENT_NODE && !shouldSkipNode(c)) {
         const inner = c.childNodes || [];
         for (let j = 0; j < inner.length; j++) {
           if (inner[j].nodeType === Node.TEXT_NODE) nodes.push(inner[j]);
@@ -13668,7 +13671,7 @@ if (!isRemoteWindow) {
   }
 
   function tryOnboardingCopyTranslation(element) {
-    if (!element || element.nodeType !== Node.ELEMENT_NODE) return false;
+    if (!element || element.nodeType !== Node.ELEMENT_NODE || shouldSkipNode(element)) return false;
     const kids = element.childNodes || [];
     if (kids.length < 2 || kids.length > 14) return false;
     const texts = collectOnboardingTextNodes(element);
@@ -13677,7 +13680,9 @@ if (!isRemoteWindow) {
     if (!joined) return false;
 
     // 1) 「帮助我们改进 Antigravity」复选框：只把独立成段的连接词 and 译为「和」
-    if (joined.indexOf('Interactions data') >= 0 && joined.indexOf('Help us improve Antigravity') >= 0) {
+    const hasInteractions = joined.indexOf('Interactions data') >= 0 || joined.indexOf('互动数据') >= 0;
+    const hasImprove = joined.indexOf('Help us improve Antigravity') >= 0 || joined.indexOf('帮助我们改进 Antigravity') >= 0;
+    if (hasInteractions && hasImprove) {
       let changed = false;
       for (let i = 0; i < texts.length; i++) {
         if ((texts[i].nodeValue || '').trim() === 'and') {
@@ -13694,6 +13699,7 @@ if (!isRemoteWindow) {
         /^Customize your experience across the agent/.test(kids[0].nodeValue || '') &&
         (kids[1].nodeValue || '').trim() === 'Antigravity') {
       setTextNodeValueIfChanged(kids[0], '在设置与市场中按你的偏好定制智能体、插件与产品的体验。我们不会向你展示广告，也不会让广告主影响 ');
+      translatedNodes.set(kids[1], kids[1].nodeValue);
       setTextNodeValueIfChanged(kids[2], ' 的表述。');
       return true;
     }
@@ -13702,25 +13708,27 @@ if (!isRemoteWindow) {
     if (kids.length === 2 && kids[0].nodeType === Node.TEXT_NODE && kids[1].nodeType === Node.TEXT_NODE &&
         (kids[0].nodeValue || '').trim() === 'Antigravity' &&
         /^[\u2019']s agents are powerful/.test((kids[1].nodeValue || '').trim())) {
+      translatedNodes.set(kids[0], kids[0].nodeValue);
       setTextNodeValueIfChanged(kids[1], ' 的智能体能力强大，能帮你比以往更快更好地完成大量工作，但仍请务必核实智能体执行的操作。');
       return true;
     }
 
-    // 4) 「保持最新状态」订阅说明：… about {Antigravity}.
+    // 4) 「保持最新状态」订阅说明：… about {Antigravity}.（仅当分段为前缀 + Antigravity + 句点时按段改写，整句单节点交由词典精确翻译）
     if (joined.indexOf('Sign up for newsletters, tips and tricks, and other notifications about') >= 0) {
       for (let i = 0; i < texts.length; i++) {
-        if (/^Sign up for newsletters, tips and tricks, and other notifications about/.test((texts[i].nodeValue || '').trim())) {
-          setTextNodeValueIfChanged(texts[i], '订阅新闻通讯、使用技巧以及其他关于 ');
+        if ((texts[i].nodeValue || '').trim() === 'Sign up for newsletters, tips and tricks, and other notifications about') {
           let j = i + 1;
           while (j < texts.length && !(texts[j].nodeValue || '').trim()) j++;
           if (j < texts.length && (texts[j].nodeValue || '').trim() === 'Antigravity') {
             let k = j + 1;
             while (k < texts.length && !(texts[k].nodeValue || '').trim()) k++;
             if (k < texts.length && (texts[k].nodeValue || '').trim() === '.') {
+              setTextNodeValueIfChanged(texts[i], '订阅新闻通讯、使用技巧以及其他关于 ');
+              translatedNodes.set(texts[j], texts[j].nodeValue);
               setTextNodeValueIfChanged(texts[k], ' 的通知。');
+              return true;
             }
           }
-          return true;
         }
       }
     }
@@ -13737,8 +13745,8 @@ if (!isRemoteWindow) {
     const suffix = '”匹配的 MCP 服务器。';
     if (children.length === 1 && children[0].nodeType === Node.TEXT_NODE) {
       const node = children[0];
-      const value = node.nodeValue;
-      if (!value.startsWith(englishPrefix) || !value.endsWith('"') ||
+      const value = node.nodeValue || '';
+      if (value.length <= englishPrefix.length || !value.startsWith(englishPrefix) || !value.endsWith('"') ||
           !element.closest?.('[data-testid="add-mcp-screen"]')) return false;
       setTextNodeValueIfChanged(node, prefix + value.slice(englishPrefix.length, -1) + suffix);
       return true;
@@ -13757,6 +13765,25 @@ if (!isRemoteWindow) {
     return true;
   }
 
+  function trySettingsSearchEmptyTranslation(element) {
+    if (!element || element.tagName !== 'P' || element.getAttribute?.('data-testid') !== 'settings-search-empty') return false;
+    const children = element.childNodes;
+    if (!children || children.length !== 3 || Array.prototype.some.call(children, child => child.nodeType !== Node.TEXT_NODE)) {
+      return false;
+    }
+    const [prefix, query, suffix] = children;
+    const prefixVal = prefix.nodeValue || '';
+    const suffixVal = suffix.nodeValue || '';
+    if ((prefixVal === 'No settings match “' || prefixVal === '未找到与“') && suffixVal.startsWith('”')) {
+      setTextNodeValueIfChanged(prefix, '未找到与“');
+      // 搜索词是用户输入，即使恰好命中 UI 词典也须保留原文。
+      translatedNodes.set(query, query.nodeValue);
+      setTextNodeValueIfChanged(suffix, '”匹配的设置。' + settingsSearchHint(query.nodeValue || ''));
+      return true;
+    }
+    return false;
+  }
+
   // 组合句翻译兜底（支持原英文锚点与已翻译内联锚点双向定位，不增删任何 Element 节点）
   function tryCombinedSentenceTranslation(element) {
     if (!element || element.nodeType !== Node.ELEMENT_NODE) return false;
@@ -13764,17 +13791,7 @@ if (!isRemoteWindow) {
     const children = Array.prototype.slice.call(element.childNodes);
     if (children.length < 2) return false;
     if (tryMcpSearchEmptyTranslation(element)) return true;
-    if (element.tagName === 'P' && element.getAttribute?.('data-testid') === 'settings-search-empty' &&
-        children.length === 3 && children.every(child => child.nodeType === Node.TEXT_NODE)) {
-      const [prefix, query, suffix] = children;
-      if ((prefix.nodeValue === 'No settings match “' || prefix.nodeValue === '未找到与“') && suffix.nodeValue.startsWith('”')) {
-        setTextNodeValueIfChanged(prefix, '未找到与“');
-        // 搜索词是用户输入，即使恰好命中 UI 词典也须保留原文。
-        translatedNodes.set(query, query.nodeValue);
-        setTextNodeValueIfChanged(suffix, '”匹配的设置。' + settingsSearchHint(query.nodeValue));
-        return true;
-      }
-    }
+    if (trySettingsSearchEmptyTranslation(element)) return true;
 
     const slots = [];
     for (const child of children) {
@@ -14391,6 +14408,7 @@ if (!isRemoteWindow) {
 
   function translateTextNode(node) {
     const original = node.nodeValue;
+    if (node.parentElement && node.parentElement.tagName === 'P' && trySettingsSearchEmptyTranslation(node.parentElement)) return;
     if (!original || !original.trim()) return;
     if (translatedNodes.get(node) === original) return;
     if (tryMcpSearchEmptyTranslation(node.parentElement)) return;
@@ -14935,7 +14953,7 @@ if (!isRemoteWindow) {
               parent.childNodes.length >= 2 &&
               parent.childNodes.length <= 16
             ) {
-              if (tryOnboardingCopyTranslation(parent) || tryCombinedSentenceTranslation(parent)) {
+              if (!tryOnboardingCopyTranslation(parent) && tryCombinedSentenceTranslation(parent)) {
                 handledParents.add(parent);
               }
             }
