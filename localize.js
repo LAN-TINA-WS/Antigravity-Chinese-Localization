@@ -1,7 +1,6 @@
 'use strict';
 
 const http = require('http');
-const https = require('https');
 const crypto = require('crypto');
 const os = require('os');
 const fs = require('fs');
@@ -2660,93 +2659,31 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/check-release' && req.method === 'GET') {
-      const MAX_GH_JSON_BYTES = 2 * 1024 * 1024;
-      let responded = false;
-      const replyOnce = (payload) => {
-        if (responded) return;
-        responded = true;
-        sendJson(res, 200, payload);
-      };
-
-      const options = {
-        hostname: 'api.github.com',
-        path: '/repos/antigravity-cn-community/Antigravity-Chinese-Localization/releases/latest',
-        headers: {
-          'User-Agent': 'Antigravity-Chinese-Localization-Console',
-          'Accept': 'application/vnd.github+json',
-        },
-        timeout: 8000,
-        rejectUnauthorized: true,
-      };
-
-      const ghReq = https.get(options, (ghRes) => {
-        const chunks = [];
-        let received = 0;
-        ghRes.on('data', (chunk) => {
-          received += chunk.length;
-          if (received > MAX_GH_JSON_BYTES) {
-            ghReq.destroy(new Error('GitHub API 响应体积超出安全上限'));
-            return;
-          }
-          chunks.push(chunk);
+      try {
+        const latest = await releaseManager.checkLatestRelease();
+        const latestTag = latest.tag || '';
+        const cleanLatest = latestTag.replace(/^[vV]/, '');
+        const hasUpdate = compareVersions(cleanLatest, RELEASE_VERSION) > 0;
+        sendJson(res, 200, {
+          success: true,
+          currentVersion: CURRENT_VERSION,
+          releaseVersion: RELEASE_VERSION,
+          latestVersion: cleanLatest,
+          hasUpdate,
+          releaseName: latest.name || latestTag,
+          releaseUrl: latest.releaseUrl,
+          publishedAt: latest.publishedAt || '',
+          body: latest.body || '',
+          source: latest.source || 'api',
         });
-        ghRes.on('end', () => {
-          if (responded) return;
-          try {
-            const data = Buffer.concat(chunks).toString('utf-8');
-            if (ghRes.statusCode >= 200 && ghRes.statusCode < 300) {
-              const release = JSON.parse(data);
-              const latestTag = release.tag_name || '';
-              const cleanLatest = latestTag.replace(/^[vV]/, '');
-              const hasUpdate = compareVersions(cleanLatest, RELEASE_VERSION) > 0;
-              replyOnce({
-                success: true,
-                currentVersion: CURRENT_VERSION,
-                releaseVersion: RELEASE_VERSION,
-                latestVersion: cleanLatest,
-                hasUpdate,
-                releaseName: release.name || latestTag,
-                releaseUrl: release.html_url,
-                publishedAt: release.published_at,
-                body: release.body || '',
-              });
-            } else {
-              replyOnce({
-                success: false,
-                currentVersion: CURRENT_VERSION,
-                releaseVersion: RELEASE_VERSION,
-                error: `GitHub API 响应异常 (HTTP ${ghRes.statusCode})`,
-              });
-            }
-          } catch (err) {
-            replyOnce({
-              success: false,
-              currentVersion: CURRENT_VERSION,
-              releaseVersion: RELEASE_VERSION,
-              error: '解析 GitHub Release 数据失败: ' + err.message,
-            });
-          }
-        });
-      });
-
-      ghReq.on('timeout', () => {
-        replyOnce({
+      } catch (err) {
+        sendJson(res, 200, {
           success: false,
           currentVersion: CURRENT_VERSION,
           releaseVersion: RELEASE_VERSION,
-          error: '请求 GitHub API 超时 (网络连接受限)',
+          error: (err && err.message) ? err.message : '连接 GitHub 失败',
         });
-        ghReq.destroy();
-      });
-
-      ghReq.on('error', (err) => {
-        replyOnce({
-          success: false,
-          currentVersion: CURRENT_VERSION,
-          releaseVersion: RELEASE_VERSION,
-          error: '连接 GitHub 失败: ' + err.message,
-        });
-      });
+      }
       return;
     }
 

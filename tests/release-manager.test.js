@@ -38,6 +38,7 @@ async function fixture(t, serve, options = {}) {
   // The production URL validator still runs. Only transport is mapped to this
   // isolated mock HTTP server; no request reaches GitHub or an installed app.
   const manager = createReleaseManager({ workspaceDir, requestTimeoutMs: options.requestTimeoutMs || 1000,
+    githubToken: options.githubToken !== undefined ? options.githubToken : '',
     request(url, config, callback) {
       assert.equal(url.protocol, 'https:');
       return http.request({ host: '127.0.0.1', port: upstreamPort, path: url.pathname + url.search,
@@ -351,4 +352,194 @@ test('a deleted main cache file is reported accurately even if metadata cleanup 
     assert.equal((await f.call('/api/release-download')).body.download.status, 'idle');
     await assert.rejects(fs.stat(cached.path), { code: 'ENOENT' });
   } finally { fs.unlink = unlink; }
+});
+
+test('GitHub API 403 rate limit falls back to web atom and expanded assets for listing and verified downloads', async t => {
+  const readyBytes = Buffer.from('web fallback ready asar payload'.repeat(50));
+  const legacyBytes = Buffer.from('web fallback legacy asar payload'.repeat(40));
+  const readyHash = sha256(readyBytes);
+  const legacyHash = sha256(legacyBytes);
+  const atomXml = `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <updated>2026-12-06T06:33:20Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/${REPO}/releases/tag/v2.38.0.1"/>
+    <title>Antigravity v2.38.0.1 深度汉化补丁</title>
+    <content type="html">&lt;h1&gt;发布说明&lt;/h1&gt;&lt;p&gt;修复 &amp;amp; 优化&lt;/p&gt;&lt;ul&gt;&lt;li&gt;第一项&lt;/li&gt;&lt;/ul&gt;</content>
+  </entry>
+  <entry>
+    <updated>2026-12-04T03:37:18Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/${REPO}/releases/tag/v2.38.0-beta.1"/>
+    <title>v2.38.0-beta.1</title>
+    <content type="html">&lt;p&gt;Beta build&lt;/p&gt;</content>
+  </entry>
+  <entry>
+    <updated>2026-12-01T00:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/${REPO}/releases/tag/v2.37.0"/>
+    <title>Source only release</title>
+    <content type="html">&lt;p&gt;No binary&lt;/p&gt;</content>
+  </entry>
+</feed>`;
+  const assetsV238 = `<ul>
+    <li><a href="/${REPO}/releases/download/v2.38.0.1/app.asar">app.asar</a><span>sha256:${readyHash}</span><span>8.56 MB</span></li>
+    <li><a href="/${REPO}/releases/download/v2.38.0.1/app.asar.ready">app.asar.ready</a><span>sha256:${readyHash}</span><span>8.56 MB</span></li>
+  </ul>`;
+  const assetsBeta = `<ul>
+    <li><a href="/${REPO}/releases/download/v2.38.0-beta.1/app.asar">app.asar</a><span>1.2 KB</span></li>
+    <li><a href="/${REPO}/releases/download/v2.38.0-beta.1/SHA256SUMS.txt">SHA256SUMS.txt</a><span>200 Bytes</span></li>
+  </ul>`;
+  const assetsSourceOnly = `<ul>
+    <li><a href="/${REPO}/archive/refs/tags/v2.37.0.zip">Source code (zip)</a></li>
+  </ul>`;
+  let payloadDownloads = 0;
+  const f = await fixture(t, (req, res) => {
+    if (req.headers['x-test-host'] === 'api.github.com') {
+      res.writeHead(403, {
+        'Content-Type': 'application/json',
+        'x-ratelimit-limit': '60',
+        'x-ratelimit-remaining': '0',
+        'x-ratelimit-reset': '1796544955'
+      });
+      return res.end(JSON.stringify({ message: 'API rate limit exceeded for 1.2.3.4.' }));
+    }
+    if (req.url === `/${REPO}/releases.atom`) {
+      res.writeHead(200, { 'Content-Type': 'application/atom+xml' });
+      return res.end(atomXml);
+    }
+    if (req.url === `/${REPO}/releases/expanded_assets/v2.38.0.1`) return res.end(assetsV238);
+    if (req.url === `/${REPO}/releases/expanded_assets/v2.38.0-beta.1`) return res.end(assetsBeta);
+    if (req.url === `/${REPO}/releases/expanded_assets/v2.37.0`) return res.end(assetsSourceOnly);
+    if (req.url === `/${REPO}/releases/download/v2.38.0-beta.1/SHA256SUMS.txt`) {
+      return res.end(`${legacyHash}  app.asar\n`);
+    }
+    if (req.headers['x-test-host'] === 'github.com' && req.url.includes('/releases/download/')) {
+      const target = req.url.includes('v2.38.0.1') ? 'ready' : 'legacy';
+      res.writeHead(302, { Location: `https://release-assets.githubusercontent.com/payload/${target}` });
+      return res.end();
+    }
+    payloadDownloads++;
+    const payload = req.url.endsWith('ready') ? readyBytes : legacyBytes;
+    res.writeHead(200, { 'Content-Length': payload.length });
+    res.end(payload);
+  });
+
+  const listed = await f.call('/api/releases?page=1');
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.source, 'web-fallback');
+  assert.equal(listed.body.hasMore, false);
+  assert.equal(listed.body.releases.length, 2);
+  assert.equal(listed.body.releases[0].tag, 'v2.38.0.1');
+  assert.equal(listed.body.releases[0].prerelease, false);
+  assert.equal(listed.body.releases[0].asset.name, 'app.asar.ready');
+  assert.equal(listed.body.releases[0].asset.sha256, readyHash);
+  assert.match(listed.body.releases[0].body, /发布说明[\s\S]*修复 & 优化[\s\S]*- 第一项/);
+  assert.equal(listed.body.releases[1].tag, 'v2.38.0-beta.1');
+  assert.equal(listed.body.releases[1].prerelease, true);
+  assert.equal(listed.body.releases[1].asset.name, 'app.asar');
+  assert.equal(listed.body.releases[1].asset.sha256, null);
+
+  // Download inline-digest release via web fallback and verify cache reuse.
+  const firstId = listed.body.releases[0].id;
+  assert.equal((await f.call('/api/release-download', 'POST', { releaseId: firstId })).status, 202);
+  const readyState = await f.waitFor(state => state.status === 'completed');
+  assert.equal(readyState.verified, true);
+  assert.equal(readyState.sha256, readyHash);
+  assert.equal(readyState.receivedBytes, readyBytes.length);
+  assert.equal(readyState.totalBytes, readyBytes.length);
+  assert.deepEqual(await fs.readFile(readyState.path), readyBytes);
+
+  assert.equal((await f.call('/api/release-download', 'POST', { releaseId: firstId })).status, 202);
+  await f.waitFor(state => state.status === 'completed');
+  assert.equal(payloadDownloads, 1, 'web fallback cache is reused when hash matches');
+
+  // Download SHA256SUMS.txt fallback release.
+  const secondId = listed.body.releases[1].id;
+  assert.equal((await f.call('/api/release-download', 'POST', { releaseId: secondId })).status, 202);
+  const legacyState = await f.waitFor(state => state.status === 'completed');
+  assert.equal(legacyState.verified, true);
+  assert.equal(legacyState.sha256, legacyHash);
+  assert.deepEqual(await fs.readFile(legacyState.path), legacyBytes);
+  assert.equal(payloadDownloads, 2);
+
+  // Page 2 does not fabricate Atom results and surfaces the clear rate-limit error.
+  const page2 = await f.call('/api/releases?page=2');
+  assert.equal(page2.status, 502);
+  assert.match(page2.body.error, /限流.*HTTP 403.*重置.*GITHUB_TOKEN/);
+});
+
+test('rate-limit errors include reset guidance when web fallback is unavailable', async t => {
+  const f = await fixture(t, (req, res) => {
+    if (req.headers['x-test-host'] === 'api.github.com') {
+      res.writeHead(403, {
+        'Content-Type': 'application/json',
+        'x-ratelimit-remaining': '0',
+        'x-ratelimit-reset': '1796544955'
+      });
+      return res.end(JSON.stringify({ message: 'API rate limit exceeded' }));
+    }
+    res.writeHead(503);
+    res.end('service unavailable');
+  });
+  const res = await f.call('/api/releases?page=1');
+  assert.equal(res.status, 502);
+  assert.match(res.body.error, /GitHub API 触发访问限流（HTTP 403，预计 \d{2}:\d{2}:\d{2} 重置）/);
+  await assert.rejects(() => f.manager.checkLatestRelease(), /GitHub API 触发访问限流/);
+});
+
+test('checkLatestRelease falls back to releases/latest redirect on 403 and rejects untrusted redirects', async t => {
+  let redirectLocation = `https://github.com/${REPO}/releases/tag/v2.38.0.1`;
+  const f = await fixture(t, (req, res) => {
+    if (req.headers['x-test-host'] === 'api.github.com') {
+      res.writeHead(403, { 'x-ratelimit-remaining': '0' });
+      return res.end(JSON.stringify({ message: 'API rate limit exceeded' }));
+    }
+    if (req.url === `/${REPO}/releases/latest`) {
+      res.writeHead(302, { Location: redirectLocation });
+      return res.end();
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  const latest = await f.manager.checkLatestRelease();
+  assert.equal(latest.tag, 'v2.38.0.1');
+  assert.equal(latest.source, 'web-fallback');
+  assert.equal(latest.releaseUrl, `https://github.com/${REPO}/releases/tag/v2.38.0.1`);
+
+  // Untrusted redirect host must be rejected even on web fallback.
+  redirectLocation = 'https://evil.example/releases/tag/v9.9.9';
+  const fBad = await fixture(t, (req, res) => {
+    if (req.headers['x-test-host'] === 'api.github.com') {
+      res.writeHead(403, { 'x-ratelimit-remaining': '0' });
+      return res.end(JSON.stringify({ message: 'API rate limit exceeded' }));
+    }
+    res.writeHead(302, { Location: redirectLocation });
+    res.end();
+  });
+  await assert.rejects(() => fBad.manager.checkLatestRelease(), /限流/);
+});
+
+test('optional githubToken is sent only to api.github.com and never leaked to download or web hosts', async t => {
+  const bytes = Buffer.from('token isolation payload');
+  const seenAuth = [];
+  const f = await fixture(t, (req, res) => {
+    seenAuth.push({ host: req.headers['x-test-host'], path: req.url, auth: req.headers.authorization || null });
+    if (req.url === `${API}/801`) return json(res, makeRelease(801, bytes));
+    if (req.headers['x-test-host'] === 'github.com') {
+      res.writeHead(302, { Location: 'https://release-assets.githubusercontent.com/payload/801' });
+      return res.end();
+    }
+    res.writeHead(200, { 'Content-Length': bytes.length });
+    res.end(bytes);
+  }, { githubToken: 'ghp_test_only_token_123' });
+
+  assert.equal((await f.call('/api/release-download', 'POST', { releaseId: 801 })).status, 202);
+  const done = await f.waitFor(state => state.status === 'completed');
+  assert.equal(done.verified, true);
+  assert.equal(seenAuth.length, 3);
+  assert.equal(seenAuth[0].host, 'api.github.com');
+  assert.equal(seenAuth[0].auth, 'Bearer ghp_test_only_token_123');
+  assert.equal(seenAuth[1].host, 'github.com');
+  assert.equal(seenAuth[1].auth, null);
+  assert.equal(seenAuth[2].host, 'release-assets.githubusercontent.com');
+  assert.equal(seenAuth[2].auth, null);
 });

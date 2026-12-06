@@ -14,13 +14,17 @@ const pipeline = promisify(streamPipeline);
 
 const REPOSITORY = 'antigravity-cn-community/Antigravity-Chinese-Localization';
 const API_ROOT = `https://api.github.com/repos/${REPOSITORY}`;
+const WEB_ROOT = `https://github.com/${REPOSITORY}`;
 const USER_AGENT = 'Antigravity-Chinese-Localization-Console';
 const FILE_NAME = 'app.asar.ready';
 const META_NAME = 'download.json';
 const MAX_ASSET_BYTES = 128 * 1024 * 1024;
 const MAX_API_BYTES = 4 * 1024 * 1024;
+const MAX_WEB_BYTES = 4 * 1024 * 1024;
+const MAX_ERROR_BODY_BYTES = 8 * 1024;
 const MAX_SUMS_BYTES = 1024 * 1024;
 const MAX_REDIRECTS = 5;
+const WEB_FALLBACK_CONCURRENCY = 4;
 const CACHE_ID_PATTERN = /^release-[A-Za-z0-9._-]{1,48}-[1-9]\d{0,15}-[a-f0-9]{64}$/;
 const ASSET_HOSTS = new Set([
   'github.com', 'api.github.com', 'release-assets.githubusercontent.com',
@@ -33,9 +37,198 @@ function fail(message, statusCode = 502) {
   return error;
 }
 
+function normalizeGithubToken(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  return trimmed && !/[\r\n]/.test(trimmed) ? trimmed : '';
+}
+
+function formatRateLimitReset(resetHeader) {
+  const seconds = Number(resetHeader);
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  const date = new Date(seconds * 1000);
+  if (!Number.isFinite(date.getTime())) return '';
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  const ss = String(date.getSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
+function isRateLimitResponse(code, headers = {}, bodyText = '') {
+  if (code === 429) return true;
+  if (code !== 403) return false;
+  const remaining = headers['x-ratelimit-remaining'];
+  if (remaining === '0' || remaining === 0) return true;
+  if (headers['retry-after']) return true;
+  return /rate\s*limit/i.test(bodyText || '');
+}
+
+function buildGitHubHttpError(code, headers = {}, bodyText = '') {
+  const rateLimited = isRateLimitResponse(code, headers, bodyText);
+  let message = `GitHub 返回 HTTP ${code}`;
+  if (rateLimited) {
+    const resetTime = formatRateLimitReset(headers['x-ratelimit-reset']);
+    message = `GitHub API 触发访问限流（HTTP ${code}${resetTime ? `，预计 ${resetTime} 重置` : ''}），请切换代理节点、配置 GITHUB_TOKEN 或稍后重试`;
+  }
+  const error = fail(message);
+  error.httpStatus = code;
+  error.isRateLimit = rateLimited;
+  return error;
+}
+
+function shouldFallbackToWeb(error) {
+  return Boolean(error && (error.isRateLimit || error.httpStatus === 403 || error.httpStatus === 429));
+}
+
 function normalizeDigest(value) {
   const match = typeof value === 'string' && /^sha256:([a-f0-9]{64})$/i.exec(value);
   return match ? match[1].toLowerCase() : null;
+}
+
+function makeWebReleaseId(tag) {
+  const hex = crypto.createHash('sha256').update(`web-release:${tag}`).digest('hex').slice(0, 12);
+  const id = parseInt(hex, 16);
+  return Number.isSafeInteger(id) && id > 0 ? id : 1;
+}
+
+function decodeHtmlEntities(value) {
+  if (typeof value !== 'string' || !value) return '';
+  return value.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos|nbsp);/g, (full, entity) => {
+    switch (entity) {
+      case 'amp': return '&';
+      case 'lt': return '<';
+      case 'gt': return '>';
+      case 'quot': return '"';
+      case 'apos': return "'";
+      case 'nbsp': return ' ';
+      default: {
+        const codePoint = entity.startsWith('#x')
+          ? parseInt(entity.slice(2), 16)
+          : parseInt(entity.slice(1), 10);
+        if (!Number.isInteger(codePoint) || codePoint <= 0 || codePoint > 0x10ffff) return full;
+        try { return String.fromCodePoint(codePoint); } catch (_) { return full; }
+      }
+    }
+  });
+}
+
+function htmlToPlainText(html) {
+  if (typeof html !== 'string' || !html) return '';
+  return decodeHtmlEntities(
+    html
+      .replace(/<\s*br\s*\/?>/gi, '\n')
+      .replace(/<\s*li\b[^>]*>/gi, '\n- ')
+      .replace(/<\/\s*(?:p|div|h[1-6]|li|tr|blockquote|pre|ul|ol)\s*>/gi, '\n')
+      .replace(/<\s*hr\s*\/?>/gi, '\n---\n')
+      .replace(/<[^>]+>/g, '')
+  )
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function parseHumanSize(text) {
+  const match = /(\d+(?:\.\d+)?)\s*(Bytes|B|KB|MB|GB)/i.exec(text || '');
+  if (!match) return 0;
+  const amount = Number(match[1]);
+  if (!Number.isFinite(amount) || amount <= 0) return 0;
+  const unit = match[2].toUpperCase();
+  const multiplier = unit === 'GB' ? 1024 ** 3
+    : unit === 'MB' ? 1024 ** 2
+    : unit === 'KB' ? 1024
+    : 1;
+  return Math.round(amount * multiplier);
+}
+
+function parseReleasesAtom(xml) {
+  if (typeof xml !== 'string' || !xml.includes('<entry>')) return [];
+  const entries = [];
+  const entryRegex = /<entry>([\s\S]*?)<\/entry>/g;
+  const tagPrefix = `/${REPOSITORY}/releases/tag/`.toLowerCase();
+  let match;
+  while ((match = entryRegex.exec(xml)) !== null) {
+    const block = match[1];
+    const linkMatch = /<link\b[^>]*\bhref="([^"]+)"/i.exec(block);
+    if (!linkMatch) continue;
+    let releaseUrl;
+    try { releaseUrl = new URL(decodeHtmlEntities(linkMatch[1])); } catch (_) { continue; }
+    if (releaseUrl.protocol !== 'https:' || releaseUrl.hostname !== 'github.com') continue;
+    if (!releaseUrl.pathname.toLowerCase().startsWith(tagPrefix)) continue;
+    const rawTag = releaseUrl.pathname.slice(tagPrefix.length);
+    if (!rawTag || rawTag.includes('/')) continue;
+    let tag;
+    try { tag = decodeURIComponent(rawTag); } catch (_) { continue; }
+    if (!tag || tag === '.' || tag === '..' || tag.includes('/') || tag.includes('\\')) continue;
+    const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(block);
+    const updatedMatch = /<updated\b[^>]*>([\s\S]*?)<\/updated>/i.exec(block);
+    const contentMatch = /<content\b[^>]*>([\s\S]*?)<\/content>/i.exec(block);
+    const title = titleMatch ? decodeHtmlEntities(titleMatch[1]).trim() : tag;
+    const publishedAt = updatedMatch ? updatedMatch[1].trim() : '';
+    const contentHtml = contentMatch ? decodeHtmlEntities(contentMatch[1]) : '';
+    const prerelease = /(?:^|[-._])(?:alpha|beta|rc|pre|preview|canary|dev|nightly)(?:[-._\d]|$)/i.test(tag);
+    entries.push({
+      id: makeWebReleaseId(tag),
+      tag,
+      name: title || tag,
+      publishedAt,
+      prerelease,
+      releaseUrl: `${WEB_ROOT}/releases/tag/${encodeURIComponent(tag)}`,
+      body: htmlToPlainText(contentHtml)
+    });
+  }
+  return entries;
+}
+
+function parseExpandedAssetsHtml(html, tag) {
+  if (typeof html !== 'string' || !html) return [];
+  const assets = [];
+  const seen = new Set();
+  const downloadPrefix = `/${REPOSITORY}/releases/download/`;
+  const rows = html.split(/<li\b/i).slice(1);
+  for (const row of rows) {
+    const hrefMatch = /<a\b[^>]*\bhref="([^"]+)"/i.exec(row);
+    if (!hrefMatch) continue;
+    let url;
+    try { url = new URL(decodeHtmlEntities(hrefMatch[1]), 'https://github.com'); } catch (_) { continue; }
+    if (url.protocol !== 'https:' || url.hostname !== 'github.com') continue;
+    if (!url.pathname.startsWith(downloadPrefix)) continue;
+    const rest = url.pathname.slice(downloadPrefix.length);
+    const parts = rest.split('/');
+    if (parts.length !== 2 || !parts[0] || !parts[1]) continue;
+    let rowTag;
+    let name;
+    try {
+      rowTag = decodeURIComponent(parts[0]);
+      name = decodeURIComponent(parts[1]);
+    } catch (_) { continue; }
+    if (rowTag !== tag || !name || name === '.' || name === '..' || name.includes('/') || name.includes('\\')) continue;
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const digestMatch = /sha256:([a-f0-9]{64})/i.exec(row);
+    const sizeMatch = />\s*(\d+(?:\.\d+)?\s*(?:Bytes|B|KB|MB|GB))\s*</i.exec(row);
+    assets.push({
+      name,
+      size: sizeMatch ? parseHumanSize(sizeMatch[1]) : 0,
+      exactSize: false,
+      digest: digestMatch ? `sha256:${digestMatch[1].toLowerCase()}` : null,
+      browser_download_url: url.toString()
+    });
+  }
+  return assets;
+}
+
+async function mapWithConcurrency(items, concurrency, mapper) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.max(1, Math.min(concurrency, items.length));
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (nextIndex < items.length) {
+      const current = nextIndex++;
+      results[current] = await mapper(items[current], current);
+    }
+  }));
+  return results;
 }
 
 function selectAsset(release) {
@@ -57,12 +250,18 @@ function createReleaseManager({
   request = https.request,
   requestTimeoutMs = 20000,
   securityToken,
-  writeLock
+  writeLock,
+  githubToken
 } = {}) {
   if (!workspaceDir) throw new Error('workspaceDir is required');
   const workspace = path.resolve(workspaceDir);
   const downloadsDir = path.join(workspace, 'downloads');
+  const apiToken = normalizeGithubToken(
+    githubToken !== undefined ? githubToken : (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '')
+  );
   const listCache = new Map();
+  const knownReleasesById = new Map();
+  let latestCache = null;
   let writeBusy = false;
   let download = {
     status: 'idle', releaseId: null, tag: '', filename: FILE_NAME, cacheId: '',
@@ -70,21 +269,40 @@ function createReleaseManager({
     sha256: '', verified: false
   };
 
+  function rememberRelease(releaseId, info) {
+    if (!Number.isSafeInteger(releaseId) || releaseId <= 0 || !info || !info.tag) return;
+    knownReleasesById.set(releaseId, info);
+    if (knownReleasesById.size > 200) {
+      knownReleasesById.delete(knownReleasesById.keys().next().value);
+    }
+  }
+
   function send(res, statusCode, data) {
     if (res.destroyed || res.writableEnded) return;
     res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(data));
   }
 
-  function validateUrl(input, isApi = false) {
+  function validateUrl(input, mode = 'asset') {
+    const resolvedMode = mode === true ? 'api' : mode === false ? 'asset' : mode;
     let url;
     try { url = new URL(input); } catch (_) { throw fail('下载地址无效'); }
     if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) {
       throw fail('只允许 HTTPS GitHub 下载地址');
     }
-    if (isApi) {
+    if (resolvedMode === 'api') {
       if (url.hostname !== 'api.github.com' || !url.pathname.startsWith(`/repos/${REPOSITORY}/`)) {
         throw fail('GitHub API 地址不属于指定仓库');
+      }
+    } else if (resolvedMode === 'web') {
+      const allowedWeb = url.hostname === 'github.com' && (
+        url.pathname === `/${REPOSITORY}/releases.atom` ||
+        url.pathname === `/${REPOSITORY}/releases/latest` ||
+        url.pathname.startsWith(`/${REPOSITORY}/releases/expanded_assets/`) ||
+        url.pathname.startsWith(`/${REPOSITORY}/releases/tag/`)
+      );
+      if (!allowedWeb) {
+        throw fail('GitHub 网页发布地址不属于指定仓库');
       }
     } else if (!ASSET_HOSTS.has(url.hostname)) {
       throw fail('下载重定向到了不允许的主机');
@@ -93,23 +311,36 @@ function createReleaseManager({
   }
 
   function assetUrl(asset) {
-    const url = validateUrl(asset && asset.browser_download_url);
+    const url = validateUrl(asset && asset.browser_download_url, 'asset');
     if (url.hostname !== 'github.com' || !url.pathname.startsWith(`/${REPOSITORY}/releases/download/`)) {
       throw fail('发布资产地址不属于指定仓库');
     }
     return url;
   }
 
-  function openResponse(input, { isApi = false, redirects = 0 } = {}) {
-    const url = validateUrl(input, isApi);
+  function openResponse(input, { isApi = false, kind, followRedirects = true, redirects = 0 } = {}) {
+    const mode = kind || (isApi ? 'api' : 'asset');
+    const url = validateUrl(input, mode);
     return new Promise((resolve, reject) => {
+      let settled = false;
+      const doneResolve = value => { if (!settled) { settled = true; resolve(value); } };
+      const doneReject = error => { if (!settled) { settled = true; reject(error); } };
       let req;
       try {
         // Explicitly enforce rejectUnauthorized: true on HTTPS requests so host
         // NODE_TLS_REJECT_UNAUTHORIZED=0 cannot weaken GitHub TLS verification [C-09].
-        const requestOptions = {
-          headers: { 'User-Agent': USER_AGENT, Accept: isApi ? 'application/vnd.github+json' : 'application/octet-stream' }
+        const headers = {
+          'User-Agent': USER_AGENT,
+          Accept: mode === 'api'
+            ? 'application/vnd.github+json'
+            : mode === 'web'
+              ? 'application/atom+xml, text/html, */*;q=0.8'
+              : 'application/octet-stream'
         };
+        if (mode === 'api' && url.hostname === 'api.github.com' && apiToken) {
+          headers.Authorization = `Bearer ${apiToken}`;
+        }
+        const requestOptions = { headers };
         if (url.protocol === 'https:') {
           requestOptions.rejectUnauthorized = true;
         }
@@ -126,37 +357,64 @@ function createReleaseManager({
           if ([301, 302, 303, 307, 308].includes(code)) {
             res.on('error', () => {});
             res.resume();
+            if (!followRedirects) {
+              doneResolve({ redirectStatus: code, location: res.headers.location || '', headers: res.headers });
+              return;
+            }
             if (redirects >= MAX_REDIRECTS || !res.headers.location) {
-              reject(fail('GitHub 下载重定向次数过多或地址缺失'));
+              doneReject(fail('GitHub 下载重定向次数过多或地址缺失'));
               return;
             }
             try {
-              const next = validateUrl(new URL(res.headers.location, url), isApi);
-              resolve(openResponse(next, { isApi, redirects: redirects + 1 }));
-            } catch (error) { reject(error); }
+              const next = validateUrl(new URL(res.headers.location, url), mode);
+              doneResolve(openResponse(next, { kind: mode, followRedirects, redirects: redirects + 1 }));
+            } catch (error) { doneReject(error); }
             return;
           }
           if (code < 200 || code >= 300) {
+            if (mode === 'api' && (code === 403 || code === 429)) {
+              activeRes = res;
+              const chunks = [];
+              let size = 0;
+              let finished = false;
+              const finalizeError = () => {
+                if (finished) return;
+                finished = true;
+                const bodyText = Buffer.concat(chunks).toString('utf8');
+                doneReject(buildGitHubHttpError(code, res.headers, bodyText));
+              };
+              res.on('data', chunk => {
+                if (size < MAX_ERROR_BODY_BYTES) {
+                  const remaining = MAX_ERROR_BODY_BYTES - size;
+                  chunks.push(chunk.length > remaining ? chunk.subarray(0, remaining) : chunk);
+                  size += chunk.length;
+                }
+              });
+              res.once('end', finalizeError);
+              res.once('close', finalizeError);
+              res.once('error', () => finalizeError());
+              return;
+            }
             res.on('error', () => {});
             res.resume();
-            reject(fail(`GitHub 返回 HTTP ${code}`));
+            doneReject(buildGitHubHttpError(code, res.headers, ''));
             return;
           }
           activeRes = res;
-          resolve(res);
+          doneResolve(res);
         });
-        req.once('error', error => reject(error.statusCode ? error : fail('GitHub 请求失败或连接中断')));
+        req.once('error', error => doneReject(error.statusCode ? error : fail('GitHub 请求失败或连接中断')));
         req.setTimeout(requestTimeoutMs, () => abortWith(fail('GitHub 请求超时')));
         const deadline = setTimeout(() => abortWith(fail('GitHub 请求超过最大时限')), 5 * 60 * 1000);
         deadline.unref();
         req.once('close', () => clearTimeout(deadline));
         req.end();
-      } catch (error) { reject(error); }
+      } catch (error) { doneReject(error); }
     });
   }
 
-  async function readBuffer(url, maxBytes, isApi = false) {
-    const res = await openResponse(url, { isApi });
+  async function readBuffer(url, maxBytes, mode = 'asset') {
+    const res = await openResponse(url, { kind: mode === true ? 'api' : mode === false ? 'asset' : mode });
     if (Number(res.headers['content-length']) > maxBytes) {
       res.destroy();
       throw fail('GitHub 响应超过允许大小');
@@ -175,36 +433,166 @@ function createReleaseManager({
   }
 
   async function readApi(url) {
-    const result = await readBuffer(url, MAX_API_BYTES, true);
+    const result = await readBuffer(url, MAX_API_BYTES, 'api');
     try { return { value: JSON.parse(result.buffer.toString('utf8')), headers: result.headers }; }
     catch (_) { throw fail('GitHub 发布数据不是有效 JSON'); }
+  }
+
+  async function fetchWebAssetsForTag(tag) {
+    const { buffer } = await readBuffer(
+      `${WEB_ROOT}/releases/expanded_assets/${encodeURIComponent(tag)}`,
+      MAX_WEB_BYTES,
+      'web'
+    );
+    return parseExpandedAssetsHtml(buffer.toString('utf8'), tag);
+  }
+
+  async function fetchWebReleaseByTag(tag, releaseId) {
+    const assets = await fetchWebAssetsForTag(tag);
+    return {
+      id: releaseId,
+      tag_name: tag,
+      name: tag,
+      draft: false,
+      prerelease: /(?:^|[-._])(?:alpha|beta|rc|pre|preview|canary|dev|nightly)(?:[-._\d]|$)/i.test(tag),
+      html_url: `${WEB_ROOT}/releases/tag/${encodeURIComponent(tag)}`,
+      body: '',
+      assets
+    };
+  }
+
+  async function findWebTagByReleaseId(releaseId) {
+    const { buffer } = await readBuffer(`${WEB_ROOT}/releases.atom`, MAX_WEB_BYTES, 'web');
+    const entries = parseReleasesAtom(buffer.toString('utf8'));
+    for (const entry of entries) {
+      rememberRelease(entry.id, { tag: entry.tag, webFallback: true });
+      if (entry.id === releaseId) return entry.tag;
+    }
+    return null;
+  }
+
+  async function listReleasesFromWeb(originalError) {
+    const { buffer } = await readBuffer(`${WEB_ROOT}/releases.atom`, MAX_WEB_BYTES, 'web');
+    const entries = parseReleasesAtom(buffer.toString('utf8'));
+    if (!entries.length) throw originalError;
+    let assetFetchErrors = 0;
+    const enriched = await mapWithConcurrency(entries, WEB_FALLBACK_CONCURRENCY, async entry => {
+      try {
+        const assets = await fetchWebAssetsForTag(entry.tag);
+        return { entry, assets };
+      } catch (_) {
+        assetFetchErrors++;
+        return { entry, assets: [] };
+      }
+    });
+    if (assetFetchErrors === entries.length) throw originalError;
+    const releases = [];
+    for (const { entry, assets } of enriched) {
+      const asset = selectAsset({ assets });
+      if (!asset) continue;
+      rememberRelease(entry.id, { tag: entry.tag, webFallback: true });
+      releases.push({
+        id: entry.id,
+        tag: entry.tag,
+        name: entry.name,
+        publishedAt: entry.publishedAt,
+        prerelease: entry.prerelease,
+        releaseUrl: entry.releaseUrl,
+        body: entry.body,
+        asset: { name: asset.name, size: asset.size || 0, sha256: normalizeDigest(asset.digest) }
+      });
+    }
+    return {
+      success: true,
+      releases,
+      page: 1,
+      hasMore: false,
+      source: 'web-fallback'
+    };
   }
 
   async function listReleases(page) {
     const cached = listCache.get(page);
     if (cached && cached.expires > Date.now()) return cached.promise;
     const promise = (async () => {
-      const { value, headers } = await readApi(`${API_ROOT}/releases?per_page=20&page=${page}`);
-      if (!Array.isArray(value)) throw fail('GitHub 发布列表格式无效');
-      const releases = value.filter(release => !release.draft && selectAsset(release))
-        .map(release => {
-          const asset = selectAsset(release);
-          return {
-            id: release.id, tag: release.tag_name, name: release.name || release.tag_name,
-            publishedAt: release.published_at, prerelease: Boolean(release.prerelease),
-            releaseUrl: release.html_url, body: release.body || '',
-            asset: { name: asset.name, size: asset.size || 0, sha256: normalizeDigest(asset.digest) }
-          };
-        });
-      return {
-        success: true, releases, page,
-        hasMore: headers.link ? /rel="next"/.test(headers.link) : value.length === 20
-      };
+      try {
+        const { value, headers } = await readApi(`${API_ROOT}/releases?per_page=20&page=${page}`);
+        if (!Array.isArray(value)) throw fail('GitHub 发布列表格式无效');
+        const releases = value.filter(release => !release.draft && selectAsset(release))
+          .map(release => {
+            const asset = selectAsset(release);
+            rememberRelease(release.id, { tag: String(release.tag_name || ''), webFallback: false });
+            return {
+              id: release.id, tag: release.tag_name, name: release.name || release.tag_name,
+              publishedAt: release.published_at, prerelease: Boolean(release.prerelease),
+              releaseUrl: release.html_url, body: release.body || '',
+              asset: { name: asset.name, size: asset.size || 0, sha256: normalizeDigest(asset.digest) }
+            };
+          });
+        return {
+          success: true, releases, page,
+          hasMore: headers.link ? /rel="next"/.test(headers.link) : value.length === 20
+        };
+      } catch (error) {
+        if (page === 1 && shouldFallbackToWeb(error)) {
+          try {
+            return await listReleasesFromWeb(error);
+          } catch (_) {
+            throw error;
+          }
+        }
+        throw error;
+      }
     })();
     listCache.set(page, { expires: Date.now() + 30000, promise });
     if (listCache.size > 20) listCache.delete(listCache.keys().next().value);
     try { return await promise; }
     catch (error) { listCache.delete(page); throw error; }
+  }
+
+  async function checkLatestRelease() {
+    if (latestCache && latestCache.expires > Date.now()) return latestCache.promise;
+    const promise = (async () => {
+      try {
+        const { value: release } = await readApi(`${API_ROOT}/releases/latest`);
+        const tag = String((release && release.tag_name) || '');
+        if (!tag) throw fail('GitHub 最新发布数据缺少版本号');
+        return {
+          tag,
+          name: (release && release.name) || tag,
+          releaseUrl: (release && release.html_url) || `${WEB_ROOT}/releases/tag/${encodeURIComponent(tag)}`,
+          publishedAt: (release && release.published_at) || '',
+          body: (release && release.body) || '',
+          source: 'api'
+        };
+      } catch (error) {
+        if (!shouldFallbackToWeb(error)) throw error;
+        try {
+          const redirect = await openResponse(`${WEB_ROOT}/releases/latest`, { kind: 'web', followRedirects: false });
+          if (!redirect || !redirect.location) throw error;
+          const nextUrl = validateUrl(new URL(redirect.location, `${WEB_ROOT}/releases/latest`), 'web');
+          const tagPrefix = `/${REPOSITORY}/releases/tag/`;
+          if (!nextUrl.pathname.startsWith(tagPrefix)) throw error;
+          const rawTag = nextUrl.pathname.slice(tagPrefix.length);
+          if (!rawTag || rawTag.includes('/')) throw error;
+          const tag = decodeURIComponent(rawTag);
+          if (!tag || tag === '.' || tag === '..' || tag.includes('/') || tag.includes('\\')) throw error;
+          return {
+            tag,
+            name: tag,
+            releaseUrl: `${WEB_ROOT}/releases/tag/${encodeURIComponent(tag)}`,
+            publishedAt: '',
+            body: '',
+            source: 'web-fallback'
+          };
+        } catch (_) {
+          throw error;
+        }
+      }
+    })();
+    latestCache = { expires: Date.now() + 30000, promise };
+    try { return await promise; }
+    catch (error) { latestCache = null; throw error; }
   }
 
   function checkOrigin(req, isStateChanging = false) {
@@ -305,21 +693,49 @@ function createReleaseManager({
     throw fail('SHA256SUMS.txt 未包含所选资产的有效校验值');
   }
 
+  async function resolveReleaseForDownload(releaseId) {
+    const known = knownReleasesById.get(releaseId);
+    if (known && known.webFallback && known.tag) {
+      return fetchWebReleaseByTag(known.tag, releaseId);
+    }
+    try {
+      const { value: release } = await readApi(`${API_ROOT}/releases/${releaseId}`);
+      if (release && release.id === releaseId && release.tag_name) {
+        rememberRelease(releaseId, { tag: String(release.tag_name), webFallback: false });
+      }
+      return release;
+    } catch (error) {
+      if (!shouldFallbackToWeb(error)) throw error;
+      try {
+        const tag = (known && known.tag) || await findWebTagByReleaseId(releaseId);
+        if (!tag) throw error;
+        return await fetchWebReleaseByTag(tag, releaseId);
+      } catch (_) {
+        throw error;
+      }
+    }
+  }
+
   async function downloadRelease(releaseId) {
     let partPath;
     let metaPartPath;
     let finalDownload;
     try {
-      const { value: release } = await readApi(`${API_ROOT}/releases/${releaseId}`);
+      const release = await resolveReleaseForDownload(releaseId);
       if (!release || release.id !== releaseId || release.draft) throw fail('所选发布版本不存在或不可下载');
       const asset = selectAsset(release);
       if (!asset) throw fail('此版本没有 app.asar.ready 或 app.asar 资产');
-      if (!Number.isSafeInteger(asset.size) || asset.size < 1 || asset.size > MAX_ASSET_BYTES) {
+      const hasExactSize = asset.exactSize !== false;
+      if (hasExactSize) {
+        if (!Number.isSafeInteger(asset.size) || asset.size < 1 || asset.size > MAX_ASSET_BYTES) {
+          throw fail('发布资产大小无效或超过 128 MB 限制');
+        }
+      } else if (asset.size && (!Number.isSafeInteger(asset.size) || asset.size < 0 || asset.size > MAX_ASSET_BYTES)) {
         throw fail('发布资产大小无效或超过 128 MB 限制');
       }
       const url = assetUrl(asset);
       download.tag = String(release.tag_name || '');
-      download.totalBytes = asset.size;
+      download.totalBytes = asset.size || 0;
       const expected = await expectedHash(release, asset);
       const cacheId = makeCacheId(download.tag, releaseId, expected);
       download.cacheId = cacheId;
@@ -330,28 +746,40 @@ function createReleaseManager({
       const existing = await regularFile(filePath);
       let actual;
       let reused = false;
-      if (existing && existing.size === asset.size && await fileHash(filePath) === expected) {
+      const existingSizeValid = existing && existing.size >= 1 && existing.size <= MAX_ASSET_BYTES &&
+        (!hasExactSize || existing.size === asset.size);
+      if (existingSizeValid && await fileHash(filePath) === expected) {
         actual = expected;
         download.receivedBytes = existing.size;
+        download.totalBytes = existing.size;
         reused = true;
       } else {
         if (existing) throw fail('同一缓存目录中的旧文件校验失败；请手动删除该缓存后重试');
         if (await regularFile(partPath)) await fsp.unlink(partPath);
         const response = await openResponse(url);
-        if (Number(response.headers['content-length']) > MAX_ASSET_BYTES) {
+        const rawContentLength = response.headers['content-length'];
+        const contentLength = rawContentLength !== undefined ? Number(rawContentLength) : NaN;
+        if (Number.isFinite(contentLength) && contentLength > MAX_ASSET_BYTES) {
           response.destroy();
           throw fail('下载文件超过 128 MB 限制');
         }
+        const expectedSize = hasExactSize
+          ? asset.size
+          : (Number.isSafeInteger(contentLength) && contentLength >= 1 ? contentLength : null);
+        if (expectedSize) download.totalBytes = expectedSize;
+        const progressTotal = expectedSize || asset.size || 0;
         const hash = crypto.createHash('sha256');
         const meter = new Transform({
           transform(chunk, encoding, callback) {
             download.receivedBytes += chunk.length;
-            if (download.receivedBytes > MAX_ASSET_BYTES || download.receivedBytes > asset.size) {
+            if (download.receivedBytes > MAX_ASSET_BYTES || (expectedSize && download.receivedBytes > expectedSize)) {
               callback(fail('下载文件超过允许大小或发布资产声明大小'));
               return;
             }
             hash.update(chunk);
-            download.percent = Math.min(99, Math.round(download.receivedBytes * 100 / asset.size));
+            if (progressTotal > 0) {
+              download.percent = Math.min(99, Math.round(download.receivedBytes * 100 / progressTotal));
+            }
             callback(null, chunk);
           }
         });
@@ -362,8 +790,11 @@ function createReleaseManager({
           throw pipeError;
         }
         actual = hash.digest('hex');
-        if (download.receivedBytes !== asset.size) throw fail('下载文件不完整，大小与发布资产不符');
+        if (download.receivedBytes < 1 || (expectedSize && download.receivedBytes !== expectedSize)) {
+          throw fail('下载文件不完整，大小与发布资产不符');
+        }
         if (actual !== expected) throw fail('SHA256 校验失败，下载文件未保存为可用缓存');
+        download.totalBytes = download.receivedBytes;
         await fsp.rename(partPath, filePath);
       }
       let downloadedAt = new Date().toISOString();
@@ -485,7 +916,7 @@ function createReleaseManager({
     return true;
   }
 
-  return { handleRequest, withCachedFile, listFiles };
+  return { handleRequest, withCachedFile, listFiles, checkLatestRelease };
 }
 
 module.exports = { createReleaseManager };
