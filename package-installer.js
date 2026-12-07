@@ -5,7 +5,7 @@ const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
 const { readAsarPackageVersion } = require('./asar-version');
-const { isBackupFilename, normalizeVersion } = require('./src/backup-utils');
+const { isBackupFilename, normalizeVersion, hashFile } = require('./src/backup-utils');
 const {
   verifySameOriginAndToken,
   readJsonBody,
@@ -53,12 +53,6 @@ async function regularFile(filePath) {
   const stat = await fsp.lstat(filePath);
   if (!stat.isFile() || stat.isSymbolicLink()) throw failure('安装文件不允许使用符号链接或特殊文件', 400);
   return stat;
-}
-
-async function hashFile(filePath) {
-  const hash = crypto.createHash('sha256');
-  for await (const chunk of fs.createReadStream(filePath)) hash.update(chunk);
-  return hash.digest('hex');
 }
 
 function assertCompatiblePackageVersion(targetAsarPath, candidatePath) {

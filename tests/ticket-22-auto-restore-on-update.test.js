@@ -432,3 +432,60 @@ test('归档旧备份时清洗异常版本号并验证 localize 省略 username 
   assert.equal(shContent.includes('\r'), false, '运行汉化.sh 必须保持纯 LF');
   assert.ok(shContent.includes('--now'), '运行汉化.sh 对 --now 参数不应自动拉起浏览器');
 });
+
+test('isLocalizedAsar 与 backup-utils 共享实现并支持 ASAR 局部读取与跨 256 KiB 分块边界扫描', async t => {
+  const backupUtils = require('../src/backup-utils');
+  assert.equal(isLocalizedAsar, backupUtils.isLocalizedAsar);
+  assert.equal(hashFile, backupUtils.hashFile);
+
+  const dir = await workspace(t);
+
+  // 1. 含完整 dist/* 入口的官方原版归档（即使在无关资源块存在干扰字节也不应全包误读，且返回 false）
+  const preloadClean = Buffer.from('console.log("clean preload");');
+  const menuClean = Buffer.from('exports.buildMenu = () => [];');
+  const officialWithDist = archive(
+    {
+      files: {
+        'package.json': { offset: '0', size: 19 },
+        dist: {
+          files: {
+            'preload.js': { offset: '19', size: preloadClean.length },
+            'menu.js': { offset: String(19 + preloadClean.length), size: menuClean.length },
+          }
+        }
+      }
+    },
+    Buffer.concat([Buffer.from('{"version":"2.38.0"}'), preloadClean, menuClean])
+  );
+  const officialDistPath = path.join(dir, 'official-dist.asar');
+  await fs.writeFile(officialDistPath, officialWithDist);
+  assert.equal(isLocalizedAsar(officialDistPath), false);
+
+  // 2. dist/preload.js 快路径命中汉化标记
+  const preloadLocalized = Buffer.from('// Antigravity 2.0 Chinese Localization Engine Enhanced');
+  const localizedWithDist = archive(
+    {
+      files: {
+        'package.json': { offset: '0', size: 19 },
+        dist: {
+          files: {
+            'preload.js': { offset: '19', size: preloadLocalized.length },
+          }
+        }
+      }
+    },
+    Buffer.concat([Buffer.from('{"version":"2.38.0"}'), preloadLocalized])
+  );
+  const localizedDistPath = path.join(dir, 'localized-dist.asar');
+  await fs.writeFile(localizedDistPath, localizedWithDist);
+  assert.equal(isLocalizedAsar(localizedDistPath), true);
+
+  // 3. 跨 256 KiB 块边界切分的兜底流式扫描（标记恰好跨越 262144 字节边界）
+  const chunkSize = 256 * 1024;
+  const marker = Buffer.from('// Antigravity 2.0 Chinese Localization Engine');
+  const boundaryBuf = Buffer.alloc(chunkSize + 64, 0x20);
+  marker.copy(boundaryBuf, chunkSize - 10);
+  const boundaryPath = path.join(dir, 'boundary-fallback.asar');
+  await fs.writeFile(boundaryPath, boundaryBuf);
+  assert.equal(isLocalizedAsar(boundaryPath), true);
+});

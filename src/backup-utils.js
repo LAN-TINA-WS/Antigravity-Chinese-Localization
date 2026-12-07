@@ -2,53 +2,137 @@
 
 const fs = require('fs');
 const path = require('path');
-const { readAsarPackageVersion } = require('../asar-version');
+const crypto = require('crypto');
+const { readAsarPackageVersion, readAsarHeader, resolveAsarEntry } = require('../asar-version');
 
-const DEFAULT_CACHE_MAX = 128;
-const defaultLocalizedCache = new Map();
+const LOCALIZED_CACHE_MAX = 128;
+const localizedAsarCache = new Map();
 const MARKER_ENGINE = Buffer.from('// Antigravity 2.0 Chinese Localization Engine');
 const MARKER_MENU = Buffer.from('menuTranslationMap');
 const MARKER_DOM = Buffer.from('DOM_TRANSLATOR_INJECTION');
+const MARKERS = [MARKER_ENGINE, MARKER_MENU, MARKER_DOM];
+const MAX_MARKER_BYTES = Math.max(...MARKERS.map(m => m.length));
+const SCAN_CHUNK_BYTES = 256 * 1024;
+const TARGET_LOCALIZED_ENTRIES = [
+  ['dist', 'preload.js'],
+  ['dist', 'ideInstall', 'wizardPreload.js'],
+  ['dist', 'menu.js'],
+  ['dist', 'ipcHandlers.js'],
+  ['package.json'],
+];
 
 function normalizeVersion(ver) {
   if (!ver || typeof ver !== 'string') return '';
   return ver.trim().replace(/^[vV]/, '');
 }
 
-function defaultIsLocalizedAsar(filePath) {
+async function hashFile(filePath) {
+  const hash = crypto.createHash('sha256');
+  for await (const chunk of fs.createReadStream(filePath)) {
+    hash.update(chunk);
+  }
+  return hash.digest('hex');
+}
+
+function scanFdRangeForMarkers(fd, startOffset, byteLength) {
+  if (byteLength <= 0) return false;
+  const overlap = MAX_MARKER_BYTES - 1;
+  const windowBuf = Buffer.allocUnsafe(SCAN_CHUNK_BYTES + overlap);
+  let carry = 0;
+  let remaining = byteLength;
+  let pos = startOffset;
+
+  while (remaining > 0) {
+    const toRead = Math.min(SCAN_CHUNK_BYTES, remaining);
+    let readTotal = 0;
+    while (readTotal < toRead) {
+      const n = fs.readSync(fd, windowBuf, carry + readTotal, toRead - readTotal, pos + readTotal);
+      if (n === 0) break;
+      readTotal += n;
+    }
+    if (readTotal === 0) break;
+    const view = windowBuf.subarray(0, carry + readTotal);
+    for (let i = 0; i < MARKERS.length; i++) {
+      if (view.includes(MARKERS[i])) return true;
+    }
+    pos += readTotal;
+    remaining -= readTotal;
+    if (remaining > 0 && view.length > overlap) {
+      view.copy(windowBuf, 0, view.length - overlap, view.length);
+      carry = overlap;
+    } else if (remaining > 0) {
+      carry = view.length;
+    }
+  }
+  return false;
+}
+
+function detectLocalizedFromFd(fd, archiveSize) {
+  if (archiveSize <= 0) return false;
+  try {
+    const parsedHeader = readAsarHeader(fd, archiveSize);
+    if (parsedHeader) {
+      let checkedCoreDist = false;
+      for (const segments of TARGET_LOCALIZED_ENTRIES) {
+        const entry = resolveAsarEntry(parsedHeader.tree, segments, parsedHeader.headerSize, archiveSize);
+        if (!entry || entry.unpacked) continue;
+        if (segments[0] === 'dist') checkedCoreDist = true;
+        if (scanFdRangeForMarkers(fd, entry.position, entry.size)) {
+          return true;
+        }
+      }
+      // 若归档具备完整 dist/* 入口结构且均无注入标记，则无需全包扫描即可判定为官方原版
+      if (checkedCoreDist) {
+        return false;
+      }
+    }
+  } catch (_) {
+    // 非标准或损坏归档回退至流式分块扫描
+  }
+  return scanFdRangeForMarkers(fd, 0, archiveSize);
+}
+
+// 统一特征指纹检测：优先按 ASAR Header 局部读取目标入口，未命中或非标准归档回退至 256 KiB 流式分块扫描（带 LRU 缓存）
+function isLocalizedAsar(filePath) {
   if (typeof filePath !== 'string' || !filePath) return false;
   const resolved = path.resolve(filePath);
+  let fd;
   try {
     const stat = fs.statSync(resolved);
     if (!stat.isFile()) return false;
-    const cached = defaultLocalizedCache.get(resolved);
+    const cached = localizedAsarCache.get(resolved);
     if (cached &&
         cached.size === stat.size &&
         cached.mtimeMs === stat.mtimeMs &&
-        cached.ctimeMs === stat.ctimeMs) {
-      defaultLocalizedCache.delete(resolved);
-      defaultLocalizedCache.set(resolved, cached);
+        cached.ctimeMs === stat.ctimeMs &&
+        cached.ino === stat.ino) {
+      localizedAsarCache.delete(resolved);
+      localizedAsarCache.set(resolved, cached);
       return cached.localized;
     }
-    const buf = fs.readFileSync(resolved);
-    const localized = buf.includes(MARKER_ENGINE) ||
-                      buf.includes(MARKER_MENU) ||
-                      buf.includes(MARKER_DOM);
-    if (defaultLocalizedCache.has(resolved)) {
-      defaultLocalizedCache.delete(resolved);
-    } else if (defaultLocalizedCache.size >= DEFAULT_CACHE_MAX) {
-      defaultLocalizedCache.delete(defaultLocalizedCache.keys().next().value);
+    fd = fs.openSync(resolved, 'r');
+    const fdStat = fs.fstatSync(fd);
+    const localized = detectLocalizedFromFd(fd, fdStat.size);
+    if (localizedAsarCache.has(resolved)) {
+      localizedAsarCache.delete(resolved);
+    } else if (localizedAsarCache.size >= LOCALIZED_CACHE_MAX) {
+      localizedAsarCache.delete(localizedAsarCache.keys().next().value);
     }
-    defaultLocalizedCache.set(resolved, {
-      size: stat.size,
-      mtimeMs: stat.mtimeMs,
-      ctimeMs: stat.ctimeMs,
+    localizedAsarCache.set(resolved, {
+      size: fdStat.size,
+      mtimeMs: fdStat.mtimeMs,
+      ctimeMs: fdStat.ctimeMs,
+      ino: fdStat.ino,
       localized
     });
     return localized;
   } catch (_) {
-    defaultLocalizedCache.delete(resolved);
+    localizedAsarCache.delete(resolved);
     return false;
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch (_) {}
+    }
   }
 }
 
@@ -105,7 +189,7 @@ function listBackupCandidates(resourcesDir, options = {}) {
     checkLocalized = resourcesDir.isLocalizedAsar;
   }
   if (typeof targetDir !== 'string' || !targetDir) return [];
-  const isLocalizedFn = typeof checkLocalized === 'function' ? checkLocalized : defaultIsLocalizedAsar;
+  const isLocalizedFn = typeof checkLocalized === 'function' ? checkLocalized : isLocalizedAsar;
   const resolvedDir = path.resolve(targetDir);
 
   let names;
@@ -187,5 +271,7 @@ module.exports = {
   normalizeVersion,
   isBackupFilename,
   listBackupCandidates,
-  findValidOfficialBackup
+  findValidOfficialBackup,
+  isLocalizedAsar,
+  hashFile
 };

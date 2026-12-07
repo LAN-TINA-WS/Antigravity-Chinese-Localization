@@ -47,6 +47,46 @@ function unpackedPackage(asarPath, size) {
   } finally { if (fd !== undefined) fs.closeSync(fd); }
 }
 
+function readAsarHeader(fd, archiveSize) {
+  if (!Number.isSafeInteger(archiveSize) || archiveSize < 16) return null;
+  const prefix = readExactly(fd, 8, 0);
+  if (prefix.readUInt32LE(0) !== 4) return null;
+  const headerSize = prefix.readUInt32LE(4);
+  if (headerSize < 8 || headerSize > MAX_HEADER_BYTES || headerSize % 4 !== 0 || headerSize > archiveSize - 8) return null;
+  const header = readExactly(fd, headerSize, 8);
+  const payloadSize = header.readUInt32LE(0);
+  const jsonSize = header.readInt32LE(4);
+  if (payloadSize !== headerSize - 4 || jsonSize <= 0 || jsonSize > headerSize - 8 ||
+      8 + Math.ceil(jsonSize / 4) * 4 !== headerSize) return null;
+  const tree = JSON.parse(utf8.decode(header.subarray(8, 8 + jsonSize)));
+  if (!object(tree) || !object(tree.files)) return null;
+  return { headerSize, tree };
+}
+
+function resolveAsarEntry(tree, segments, headerSize, archiveSize) {
+  if (!object(tree) || !object(tree.files) || !Array.isArray(segments) || segments.length === 0) return null;
+  let node = tree;
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (!object(node.files) || !Object.prototype.hasOwnProperty.call(node.files, seg)) return null;
+    node = node.files[seg];
+    if (!object(node)) return null;
+    if (i < segments.length - 1 && !object(node.files)) return null;
+  }
+  if (node.link !== undefined || node.files !== undefined) return null;
+  if (!Number.isSafeInteger(node.size) || node.size < 0 ||
+      (node.unpacked !== undefined && typeof node.unpacked !== 'boolean')) return null;
+  if (node.unpacked === true) {
+    return { unpacked: true, size: node.size, position: 0 };
+  }
+  if (typeof node.offset !== 'string' || !/^\d+$/.test(node.offset)) return null;
+  const offset = Number(node.offset);
+  const position = 8 + headerSize + offset;
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(position) ||
+      position < 8 + headerSize || node.size > archiveSize - position) return null;
+  return { unpacked: false, size: node.size, position };
+}
+
 // ASAR's official writer emits an eight-byte size Pickle, then a header Pickle
 // containing a length-prefixed UTF-8 JSON string. File offsets are relative to
 // the data section at 8 + headerPickleSize. Only package metadata is read here;
@@ -60,29 +100,12 @@ function readAsarPackageVersion(asarPath) {
     if (!stat.isFile() || stat.isSymbolicLink()) return null;
     fd = fs.openSync(archive, 'r');
     const archiveSize = fs.fstatSync(fd).size;
-    if (!Number.isSafeInteger(archiveSize) || archiveSize < 16) return null;
-    const prefix = readExactly(fd, 8, 0);
-    if (prefix.readUInt32LE(0) !== 4) return null;
-    const headerSize = prefix.readUInt32LE(4);
-    if (headerSize < 8 || headerSize > MAX_HEADER_BYTES || headerSize % 4 !== 0 || headerSize > archiveSize - 8) return null;
-    const header = readExactly(fd, headerSize, 8);
-    const payloadSize = header.readUInt32LE(0);
-    const jsonSize = header.readInt32LE(4);
-    if (payloadSize !== headerSize - 4 || jsonSize <= 0 || jsonSize > headerSize - 8 ||
-        8 + Math.ceil(jsonSize / 4) * 4 !== headerSize) return null;
-    const tree = JSON.parse(utf8.decode(header.subarray(8, 8 + jsonSize)));
-    if (!object(tree) || !object(tree.files) || !Object.prototype.hasOwnProperty.call(tree.files, 'package.json')) return null;
-    const entry = tree.files['package.json'];
-    if (!object(entry) || entry.link !== undefined || entry.files !== undefined ||
-        !Number.isSafeInteger(entry.size) || entry.size < 1 || entry.size > MAX_PACKAGE_BYTES ||
-        (entry.unpacked !== undefined && typeof entry.unpacked !== 'boolean')) return null;
-    if (entry.unpacked === true) return unpackedPackage(archive, entry.size);
-    if (typeof entry.offset !== 'string' || !/^\d+$/.test(entry.offset)) return null;
-    const offset = Number(entry.offset);
-    const position = 8 + headerSize + offset;
-    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(position) ||
-        position < 8 + headerSize || entry.size > archiveSize - position) return null;
-    return packageVersion(readExactly(fd, entry.size, position));
+    const parsedHeader = readAsarHeader(fd, archiveSize);
+    if (!parsedHeader) return null;
+    const entry = resolveAsarEntry(parsedHeader.tree, ['package.json'], parsedHeader.headerSize, archiveSize);
+    if (!entry || entry.size < 1 || entry.size > MAX_PACKAGE_BYTES) return null;
+    if (entry.unpacked) return unpackedPackage(archive, entry.size);
+    return packageVersion(readExactly(fd, entry.size, entry.position));
   } catch (_) {
     // Status polling must remain usable when a package is missing, locked,
     // malformed, or being replaced by an official update.
@@ -92,4 +115,4 @@ function readAsarPackageVersion(asarPath) {
   }
 }
 
-module.exports = { readAsarPackageVersion };
+module.exports = { readAsarPackageVersion, readAsarHeader, resolveAsarEntry };

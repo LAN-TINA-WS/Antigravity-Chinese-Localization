@@ -5,60 +5,12 @@ const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
 const { readAsarPackageVersion } = require('./asar-version');
-const { findValidOfficialBackup, normalizeVersion } = require('./src/backup-utils');
-
-const LOCALIZED_CACHE_MAX = 128;
-const localizedAsarCache = new Map();
-const MARKER_ENGINE = Buffer.from('// Antigravity 2.0 Chinese Localization Engine');
-const MARKER_MENU = Buffer.from('menuTranslationMap');
-const MARKER_DOM = Buffer.from('DOM_TRANSLATOR_INJECTION');
-
-// 特征指纹检测：判断 asar 文件是否已经注入汉化代码（带 statSync { size, mtimeMs, ctimeMs } LRU 缓存，上限 128 项）
-function isLocalizedAsar(filePath) {
-  if (typeof filePath !== 'string' || !filePath) return false;
-  const resolved = path.resolve(filePath);
-  try {
-    const stat = fs.statSync(resolved);
-    if (!stat.isFile()) return false;
-    const cached = localizedAsarCache.get(resolved);
-    if (cached &&
-        cached.size === stat.size &&
-        cached.mtimeMs === stat.mtimeMs &&
-        cached.ctimeMs === stat.ctimeMs) {
-      localizedAsarCache.delete(resolved);
-      localizedAsarCache.set(resolved, cached);
-      return cached.localized;
-    }
-    const buf = fs.readFileSync(resolved);
-    const localized = buf.includes(MARKER_ENGINE) ||
-                      buf.includes(MARKER_MENU) ||
-                      buf.includes(MARKER_DOM);
-    if (localizedAsarCache.has(resolved)) {
-      localizedAsarCache.delete(resolved);
-    } else if (localizedAsarCache.size >= LOCALIZED_CACHE_MAX) {
-      localizedAsarCache.delete(localizedAsarCache.keys().next().value);
-    }
-    localizedAsarCache.set(resolved, {
-      size: stat.size,
-      mtimeMs: stat.mtimeMs,
-      ctimeMs: stat.ctimeMs,
-      localized
-    });
-    return localized;
-  } catch (_) {
-    localizedAsarCache.delete(resolved);
-    return false;
-  }
-}
-
-// 计算文件的 SHA256 哈希
-async function hashFile(filePath) {
-  const hash = crypto.createHash('sha256');
-  for await (const chunk of fs.createReadStream(filePath)) {
-    hash.update(chunk);
-  }
-  return hash.digest('hex');
-}
+const {
+  findValidOfficialBackup,
+  normalizeVersion,
+  isLocalizedAsar,
+  hashFile
+} = require('./src/backup-utils');
 
 /**
  * 寻找本地可用的汉化补丁包
