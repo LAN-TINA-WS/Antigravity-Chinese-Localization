@@ -225,11 +225,11 @@ For complete architectural details on binary trade-offs, history pruning, and dy
 
 ---
 
-## 4,000+ Stars Milestone & Growth History
+## 5,000+ Stars Milestone & Growth History
 
-> **November 30, 2026 at 16:05 CST**: This project officially crossed **4,000 Stars** (`4,044+` Stars / `159K+` total downloads)! After reaching 1,000 Stars in 175 days (May 25 – Nov 16, 2026) and transitioning to **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)**, the community doubled to 2,000 Stars in 8.8 days, surged past 3,000 Stars in 45.7 hours (peaking at `+612` Stars on Nov 26), and added another +1,000 Stars past 4,000 in just **3.25 days (78.0 hours)**. Join the conversation in [GitHub Discussions](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions).
+> **December 6, 2026 at 15:59 CST**: This project officially crossed **5,000 Stars** (`5,140+` Stars / `253K+` total downloads), right alongside **Gemini's 3rd Birthday (2023–2026)**! After reaching 1,000 Stars in 175 days (May 25 – Nov 16, 2026) and transitioning to **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)**, the community doubled to 2,000 Stars in 8.8 days, surged past 3,000 Stars in 45.7 hours, crossed 4,000 Stars in 3.25 days, and added another +1,000 Stars past 5,000 in just **5.82 days (139.8 hours)**. Huge thanks to every contributor and stargazer — join the conversation in [GitHub Discussions](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions).
 
-![Antigravity-Chinese-Localization 4,000+ Stars Milestone Growth Curve](docs/star_history_light.png)
+![Antigravity-Chinese-Localization 5,000+ Stars Milestone Growth Curve](docs/star_history_light.png)
 
 > Vector chart archive: [docs/star_history_light.svg](docs/star_history_light.svg) · Full timestamp dataset: [docs/stargazers.json](docs/stargazers.json)
 
