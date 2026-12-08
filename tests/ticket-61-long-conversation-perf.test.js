@@ -308,6 +308,16 @@ check('src/dom-translator.js isActionPill 保持与 ticket-18/19 源码正则兼
   true
 );
 
+// 4.7 大量未命中英文字符串走首词前缀分桶后保持高速吞吐
+const { translateString: benchTranslateString } = loadTranslatorSandbox();
+const missSamples = Array.from({ length: 2000 }, (_, i) => `CustomUserComponent_${i} rendered payload item`);
+const missT0 = performance.now();
+for (let i = 0; i < missSamples.length; i++) {
+  assert.strictEqual(benchTranslateString(missSamples[i]), missSamples[i]);
+}
+const missMs = performance.now() - missT0;
+check(`2,000 条未命中长英文字符串分桶匹配耗时 < 250ms (实测 ${missMs.toFixed(1)}ms)`, missMs < 250, true);
+
 console.log(`\n=== Ticket-61 测试总结: ${passed}/${total} 通过 ===`);
 if (passed !== total) {
   process.exit(1);
