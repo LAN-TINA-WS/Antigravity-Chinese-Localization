@@ -246,6 +246,12 @@ function buildMinimalAsar(pkgObj, preloadContent = '"use strict";\n') {
   }
   check('src/dictionary.js 词典键 100% 零重复', dupKeys.length, 0);
 
+  const { dictionary: auditDict, coreWords: auditCore } = require('../src/dictionary');
+  const redundantCoreKeys = Object.keys(auditCore).filter(
+    k => Object.prototype.hasOwnProperty.call(auditDict, k) && auditDict[k] === auditCore[k]
+  );
+  check('src/dictionary.js coreWords 与 dictionary 无同键同值冗余', redundantCoreKeys, []);
+
   const { translateString, translateNode } = loadTranslatorSandbox();
 
   // [C-02] 8 hijacked dictionary entries restored
