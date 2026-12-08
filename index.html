@@ -636,13 +636,11 @@ body.anim-ready .view.active .stagger:nth-child(3) { animation-delay: 80ms; }
 </style>
 <script>
 (function () {
-  try {
-    var saved = localStorage.getItem('localizer_theme_mode');
-    if (saved === 'system') localStorage.removeItem('localizer_theme_mode');
-    var pref = (saved === 'light' || saved === 'dark') ? saved : null;
-    var isDark = pref ? pref === 'dark' : Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-    document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
-  } catch (_) {}
+  // Every page load follows the OS appearance. Manual toggles are never persisted.
+  try { localStorage.removeItem('localizer_theme_mode'); } catch (_) {}
+  var isDark = false;
+  try { isDark = Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); } catch (_) {}
+  document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
 })();
 </script>
 </head>
@@ -1038,28 +1036,17 @@ $('#snack-ok').onclick = () => {
   $('#snack').classList.remove('show');
 };
 
-/* Theme: OS-synced by default until user manually toggles (pure 2-state light <-> dark) */
-const THEME_STORAGE_KEY = 'localizer_theme_mode';
+/* Theme: every page load follows the OS. The toggle is a pure 2-state (light <-> dark)
+   switch for the current page only and never writes to storage. A later OS appearance
+   change is a fresh, explicit signal and always wins. */
 const themeMedia = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
-function readStoredThemePreference() {
-  try {
-    const saved = localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'light' || saved === 'dark') return saved;
-    if (saved === 'system') localStorage.removeItem(THEME_STORAGE_KEY);
-  } catch (_) {}
-  return null;
-}
-let manualTheme = readStoredThemePreference();
-let currentTheme = manualTheme || (themeMedia && themeMedia.matches ? 'dark' : 'light');
+function osTheme() { return themeMedia && themeMedia.matches ? 'dark' : 'light'; }
+let currentTheme = osTheme();
 let themeFlipTimer = null;
 
-function applyTheme(theme, persist = false) {
+function applyTheme(theme) {
   const resolved = theme === 'dark' ? 'dark' : 'light';
   currentTheme = resolved;
-  if (persist) {
-    manualTheme = resolved;
-    try { localStorage.setItem(THEME_STORAGE_KEY, resolved); } catch (_) {}
-  }
   const dark = resolved === 'dark';
   document.body.classList.toggle('dark', dark);
   document.documentElement.setAttribute('data-theme', resolved);
@@ -1075,7 +1062,7 @@ function applyTheme(theme, persist = false) {
 }
 function toggleTheme() {
   const next = currentTheme === 'dark' ? 'light' : 'dark';
-  applyTheme(next, true);
+  applyTheme(next);
   const btn = $('#theme-btn');
   if (btn) {
     clearTimeout(themeFlipTimer);
@@ -1088,9 +1075,8 @@ function toggleTheme() {
 }
 if (themeMedia) {
   const onOsTheme = e => {
-    if (manualTheme !== null) return;
     const isOsDark = e && typeof e.matches === 'boolean' ? e.matches : Boolean(themeMedia.matches);
-    applyTheme(isOsDark ? 'dark' : 'light', false);
+    applyTheme(isOsDark ? 'dark' : 'light');
   };
   if (themeMedia.addEventListener) themeMedia.addEventListener('change', onOsTheme);
   else if (themeMedia.addListener) themeMedia.addListener(onOsTheme);
@@ -2603,7 +2589,7 @@ async function checkReleaseUpdate(isSilent = false) {
 }
 
 /* Init */
-applyTheme(currentTheme, false);
+applyTheme(currentTheme);
 togglePathInput();
 const ind = $('#nav-ind');
 ind.style.transition = 'none';

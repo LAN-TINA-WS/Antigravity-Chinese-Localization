@@ -530,9 +530,11 @@ test('静态安全与基线契约：零外链、零动态 innerHTML、保留 CSR
   assert.ok(INDEX_HTML.includes(':root[data-theme="dark"], body.dark'), '深色主题 CSS 变量应同时挂载在 :root[data-theme="dark"] 与 body.dark');
   assert.ok(INDEX_HTML.includes('color-scheme: light;') && INDEX_HTML.includes('color-scheme: dark;'), '应为浅色/深色模式显式声明 color-scheme');
   assert.ok(INDEX_HTML.includes('[hidden] { display: none !important; }'), '应确保 HTML hidden 属性不被 .btn display: inline-flex 覆盖');
+  assert.equal(/localStorage\.setItem\(\s*['"]localizer_theme_mode/.test(INDEX_HTML), false, '主题切换不得持久化到 localStorage');
+  assert.equal(/localStorage\.getItem\(\s*['"]localizer_theme_mode/.test(INDEX_HTML), false, '打开页面时不得读取旧的主题偏好');
 });
 
-test('主题默认行为：首次打开跟随系统深浅色，未手动切换前实时响应 prefers-color-scheme 变化', async () => {
+test('主题默认行为：每次打开都跟随系统深浅色，并实时响应 prefers-color-scheme 变化', async () => {
   const { doc, localStorage, mediaObj } = createHarness({ osDark: false });
   await flushMicrotasks();
 
@@ -558,33 +560,63 @@ test('主题默认行为：首次打开跟随系统深浅色，未手动切换�
   assert.equal(doc.body.classList.contains('dark'), false);
 });
 
-test('主题兼容旧值：localStorage 遗留 "system" 自动清理并跟随系统，首次点击立即反转', async () => {
-  const { ctx, doc, localStorage, mediaObj } = createHarness({
-    osDark: true,
-    initialStorage: { localizer_theme_mode: 'system' },
-  });
+for (const legacy of ['light', 'dark', 'system', 'garbage']) {
+  for (const osDark of [true, false]) {
+    test(`主题无视旧持久化值：localStorage 遗留 "${legacy}" + 系统${osDark ? '深色' : '浅色'} → 打开即跟随系统并清除遗留键`, async () => {
+      const { doc, localStorage } = createHarness({
+        osDark,
+        initialStorage: { localizer_theme_mode: legacy },
+      });
+      await flushMicrotasks();
+      const expected = osDark ? 'dark' : 'light';
+      assert.equal(localStorage.getItem('localizer_theme_mode'), null, '旧版遗留的主题偏好应被清除');
+      assert.equal(doc.documentElement.getAttribute('data-theme'), expected);
+      assert.equal(doc.body.classList.contains('dark'), osDark);
+      assert.equal(doc.getElementById('theme-ic').getAttribute('href'), osDark ? '#i-light' : '#i-dark');
+    });
+  }
+}
+
+test('主题切换不持久化：手动切换只作用于当前页面，重新打开仍跟随系统', async () => {
+  const first = createHarness({ osDark: true });
   await flushMicrotasks();
+  assert.equal(first.doc.documentElement.getAttribute('data-theme'), 'dark');
 
-  assert.equal(localStorage.getItem('localizer_theme_mode'), null, '旧版遗留 system 值应被清理');
-  assert.equal(doc.documentElement.getAttribute('data-theme'), 'dark');
-  assert.equal(doc.body.classList.contains('dark'), true);
-  assert.equal(doc.getElementById('theme-ic').getAttribute('href'), '#i-light');
-  assert.equal(doc.getElementById('theme-btn').title, '切换为浅色模式');
+  // 监听所有写入：切换按钮不得以任何键名写入 localStorage
+  const writes = [];
+  const store = {};
+  const realSet = first.localStorage.setItem;
+  first.localStorage.setItem = (k, v) => { writes.push(String(k)); store[k] = String(v); return realSet.call(first.localStorage, k, v); };
 
-  // 首次点击必须立刻从深色切为浅色，不能无感或弹「跟随系统」
-  ctx.toggleTheme();
-  assert.equal(doc.documentElement.getAttribute('data-theme'), 'light');
-  assert.equal(doc.body.classList.contains('dark'), false);
-  assert.equal(localStorage.getItem('localizer_theme_mode'), 'light');
-  assert.equal(doc.getElementById('snack-msg').textContent, '已切换为浅色模式');
+  // 首次点击必须立刻从深色切为浅色，连点多次也一样
+  first.ctx.toggleTheme();
+  assert.equal(first.doc.documentElement.getAttribute('data-theme'), 'light');
+  assert.equal(first.doc.getElementById('snack-msg').textContent, '已切换为浅色模式');
+  first.ctx.toggleTheme();
+  first.ctx.toggleTheme();
+  assert.equal(first.doc.documentElement.getAttribute('data-theme'), 'light');
+  assert.deepEqual(writes, [], '切换按钮不得写入任何 localStorage 键');
 
-  // 手动切换后，不再被系统变化覆盖
-  mediaObj.setOsDark(false);
-  mediaObj.setOsDark(true);
-  assert.equal(doc.documentElement.getAttribute('data-theme'), 'light');
+  // 模拟「重新打开」：带上上一页写入过的全部存储（此处应为空）
+  const reopened = createHarness({ osDark: true, initialStorage: store });
+  await flushMicrotasks();
+  assert.equal(reopened.doc.documentElement.getAttribute('data-theme'), 'dark', '重新打开必须回到系统外观');
 });
 
-test('主题纯净二态切换：同步生效、无 130ms 连点吞点击竞态、正确持久化', async () => {
+test('主题手动切换后，系统外观变化仍会生效（系统变化优先）', async () => {
+  const { ctx, doc, mediaObj } = createHarness({ osDark: false });
+  await flushMicrotasks();
+  ctx.toggleTheme();
+  assert.equal(doc.documentElement.getAttribute('data-theme'), 'dark');
+
+  mediaObj.setOsDark(true);
+  assert.equal(doc.documentElement.getAttribute('data-theme'), 'dark');
+  mediaObj.setOsDark(false);
+  assert.equal(doc.documentElement.getAttribute('data-theme'), 'light', '系统切回浅色应覆盖此前的手动切换');
+  assert.equal(doc.getElementById('theme-btn').title, '切换为深色模式');
+});
+
+test('主题纯净二态切换：同步生效、无 130ms 连点吞点击竞态、全程不写存储', async () => {
   const { ctx, doc, localStorage } = createHarness({ osDark: false });
   await flushMicrotasks();
 
@@ -592,7 +624,7 @@ test('主题纯净二态切换：同步生效、无 130ms 连点吞点击竞态�
   ctx.toggleTheme();
   assert.equal(doc.documentElement.getAttribute('data-theme'), 'dark');
   assert.equal(doc.body.classList.contains('dark'), true);
-  assert.equal(localStorage.getItem('localizer_theme_mode'), 'dark');
+  assert.equal(localStorage.getItem('localizer_theme_mode'), null);
   assert.equal(doc.getElementById('theme-ic').getAttribute('href'), '#i-light');
   assert.equal(doc.getElementById('theme-btn').title, '切换为浅色模式');
   assert.equal(doc.getElementById('snack-msg').textContent, '已切换为深色模式');
@@ -601,7 +633,7 @@ test('主题纯净二态切换：同步生效、无 130ms 连点吞点击竞态�
   ctx.toggleTheme();
   assert.equal(doc.documentElement.getAttribute('data-theme'), 'light');
   assert.equal(doc.body.classList.contains('dark'), false);
-  assert.equal(localStorage.getItem('localizer_theme_mode'), 'light');
+  assert.equal(localStorage.getItem('localizer_theme_mode'), null);
   assert.equal(doc.getElementById('theme-ic').getAttribute('href'), '#i-dark');
   assert.equal(doc.getElementById('theme-btn').title, '切换为深色模式');
   assert.equal(doc.getElementById('snack-msg').textContent, '已切换为浅色模式');
@@ -609,7 +641,7 @@ test('主题纯净二态切换：同步生效、无 130ms 连点吞点击竞态�
   // 紧接着第 3 次点击：浅色 -> 深色（绝无第三态）
   ctx.toggleTheme();
   assert.equal(doc.documentElement.getAttribute('data-theme'), 'dark');
-  assert.equal(localStorage.getItem('localizer_theme_mode'), 'dark');
+  assert.equal(localStorage.getItem('localizer_theme_mode'), null);
   assert.equal(doc.getElementById('snack-msg').textContent, '已切换为深色模式');
 });
 
