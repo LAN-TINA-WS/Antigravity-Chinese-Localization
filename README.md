@@ -244,7 +244,7 @@ git clone --depth=1 https://github.com/antigravity-cn-community/Antigravity-Chin
 | :--- | :--- |
 | [liominsb](https://github.com/liominsb) | 原项目创作者，搭建 Electron asar 注入与 Web 控制中心基础架构，推动社区组织联合运营，贡献 Material 3 控制中心重构、GitHub API 限流降级、二态跟随系统主题及 10 类文件/目录名全界面防误译保护（PR #136/#137/#143/#144） |
 | [LAN-TINA-WS](https://github.com/LAN-TINA-WS) | 组织化联合维护者，2.12.0+ 深度重构、算力与 DOM 调度飞跃优化（168万次/秒）、`src/` 模块化安全加固、全量词库扩充及 2.36.0+ 持续适配 |
-| [Justin-Mai](https://github.com/Justin-Mai) | 2.0 汉化控制中心架构升级、多用户/自定义路径、心跳自愈与防劫持、`v2.35.1` / `v2.35.2` / `v2.36.0` 适配、AI 对话正文 Markdown 物理隔离及额度耗尽新句式规则（PR #82/#90/#96/#107） |
+| [Justin-Mai](https://github.com/Justin-Mai) | 2.0 汉化控制中心架构升级、多用户/自定义路径、心跳自愈与防劫持、`v2.35.1` / `v2.35.2` / `v2.36.0` 适配、AI 对话正文 Markdown 物理隔离、额度耗尽新句式规则，以及 ASAR 流式局部检测、批处理注入 I/O、翻译引擎动态规则首词分桶与控制中心增量日志轮询优化（PR #82/#90/#96/#107/#139） |
 | [songxitao](https://github.com/songxitao) | 2.10.0+ 深度适配、三层 DOM 物理隔离防护、Markdown 与代码区防污染、全套 TDD 自动化测试套件构建 |
 | [angel12538](https://github.com/angel12538) | 首页动态问候语、第三方模型公告与下线日期规则、权限审批标题全家族、AI 点数/配额提示、智能体错误卡片组合句及首次启动引导与账户停用页补齐（PR #74/#77/#79/#86/#132） |
 | [12cjn](https://github.com/12cjn) | 首页任务建议卡片、扩展市场描述、云端账户数据与媒体无障碍标签、`npm run build:ready` 一键复现打包、MCP 搜索空态防误翻及会话导航无障碍计数（PR #69/#127/#128/#129/#134/#135） |
