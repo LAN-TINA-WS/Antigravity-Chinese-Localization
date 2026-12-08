@@ -78,4 +78,48 @@ test('applyTranslations writes pure LF preload bundles for both fresh and update
   assert.equal(outWizard.split(START_MARKER).length - 1, 1);
   assert.equal(outWizard.split(END_MARKER).length - 1, 1);
   assert.ok(outWizard.includes(trailingSnippet), 'trailing snippet after endMarker should be preserved');
+
+  // Re-running applyTranslations in batch mode must be idempotent without rewriting unchanged target files
+  const utilsPath = path.join(tmpDist, 'utils.js');
+  const beforeUtils = fs.readFileSync(utilsPath, 'utf8');
+  applyTranslations(tmpRoot);
+  const afterUtils = fs.readFileSync(utilsPath, 'utf8');
+  assert.equal(afterUtils, beforeUtils);
+});
+
+test('applyTranslations preserves contextMenuTranslationMap when patching fresh unlocalized ipcHandlers.js', t => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ipc-batch-test-'));
+  t.after(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+
+  const tmpDist = path.join(tmpRoot, 'dist');
+  fs.cpSync(path.join(ROOT, 'extracted', 'dist'), tmpDist, { recursive: true });
+
+  // Simulate an official unlocalized dist/ipcHandlers.js before any replaceInFile or injectOrUpdate
+  const ipcPath = path.join(tmpDist, 'ipcHandlers.js');
+  const unlocalizedIpc = [
+    "'use strict';",
+    "function openWorkspaceDialog() {",
+    "  return { title: 'Open workspace', multi: { title: 'Open workspaces', dl: { title: 'Select Download Folder', } } };",
+    "}",
+    "function buildMenuItem(item) {",
+    "  return {",
+    "    label: item.label ?? '',",
+    "  };",
+    "}",
+    "module.exports = { openWorkspaceDialog, buildMenuItem };",
+    ""
+  ].join('\n');
+  fs.writeFileSync(ipcPath, unlocalizedIpc, 'utf8');
+
+  applyTranslations(tmpRoot);
+
+  const patchedIpc = fs.readFileSync(ipcPath, 'utf8');
+  assert.ok(patchedIpc.includes("title: '打开工作区',"), '前置 replaceInFile 应生效');
+  assert.ok(patchedIpc.includes("title: '选择下载文件夹',"), '前置下载目录 replaceInFile 应生效');
+  assert.ok(patchedIpc.includes('const contextMenuTranslationMap = {'), 'injectOrUpdate 注入的 contextMenuTranslationMap 不应被 flushAll 覆盖');
+  assert.ok(patchedIpc.includes('function translateContextLabel('), 'injectOrUpdate 注入的 translateContextLabel 不应被 flushAll 覆盖');
+  assert.ok(
+    patchedIpc.includes("label: (typeof translateContextLabel === 'function' ? translateContextLabel(item.label) : item.label) ?? '',"),
+    '后置 replaceInFile 应保留在最终落盘文件中'
+  );
 });

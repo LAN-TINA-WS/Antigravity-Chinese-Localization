@@ -270,49 +270,50 @@ function assertNotSymlinkOrJunction(targetPath, label = '目标路径') {
   }
 }
 
-// 安全清理 Antigravity 客户端的渲染与编译缓存（不删除用户配置与账号）
-function cleanAppCache(username = '') {
-  log('正在扫描并安全清理 Antigravity 临时渲染与编译缓存...');
+function getCacheRootDirs(username = '') {
   const defaultUser = getHostUsername();
   const cleanUser = sanitizeSingleSegmentUsername(username, { allowEmpty: true });
   const user = cleanUser || defaultUser;
   const isDefaultUser = !cleanUser || cleanUser.toLowerCase() === defaultUser.toLowerCase();
-  let cacheRootDirs = [];
 
   if (process.platform === 'win32') {
     if (isDefaultUser && (process.env.APPDATA || process.env.LOCALAPPDATA)) {
       const roaming = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
       const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-      cacheRootDirs = [
+      return [...new Set([
         path.join(roaming, 'Antigravity'),
         path.join(roaming, 'antigravity'),
         path.join(local, 'antigravity'),
-      ];
-    } else {
-      cacheRootDirs = [
-        path.join('C:\\Users', user, 'AppData', 'Roaming', 'Antigravity'),
-        path.join('C:\\Users', user, 'AppData', 'Roaming', 'antigravity'),
-        path.join('C:\\Users', user, 'AppData', 'Local', 'antigravity'),
-      ];
+      ])];
     }
-  } else if (process.platform === 'darwin') {
+    return [...new Set([
+      path.join('C:\\Users', user, 'AppData', 'Roaming', 'Antigravity'),
+      path.join('C:\\Users', user, 'AppData', 'Roaming', 'antigravity'),
+      path.join('C:\\Users', user, 'AppData', 'Local', 'antigravity'),
+    ])];
+  }
+  if (process.platform === 'darwin') {
     const homeBase = isDefaultUser ? os.homedir() : path.join('/Users', user);
-    cacheRootDirs = [
+    return [...new Set([
       path.join(homeBase, 'Library', 'Application Support', 'Antigravity'),
       path.join(homeBase, 'Library', 'Caches', 'com.google.antigravity'),
-    ];
-  } else {
-    const homeBase = isDefaultUser ? os.homedir() : path.join('/home', user);
-    cacheRootDirs = [
-      path.join(homeBase, '.config', 'Antigravity'),
-      path.join(homeBase, '.cache', 'antigravity'),
-    ];
+    ])];
   }
+  const homeBase = isDefaultUser ? os.homedir() : path.join('/home', user);
+  return [...new Set([
+    path.join(homeBase, '.config', 'Antigravity'),
+    path.join(homeBase, '.cache', 'antigravity'),
+  ])];
+}
 
-  const targetSubDirs = ['Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache', 'blob_storage'];
+const CACHE_TARGET_SUBDIRS = ['Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache', 'blob_storage'];
+
+// 安全清理 Antigravity 客户端的渲染与编译缓存（不删除用户配置与账号）
+function cleanAppCache(username = '') {
+  log('正在扫描并安全清理 Antigravity 临时渲染与编译缓存...');
+  const uniqueRoots = getCacheRootDirs(username);
   let cleanedCount = 0;
 
-  const uniqueRoots = [...new Set(cacheRootDirs)];
   for (const root of uniqueRoots) {
     if (!fs.existsSync(root)) continue;
     try {
@@ -320,7 +321,7 @@ function cleanAppCache(username = '') {
     } catch (_) {
       continue;
     }
-    for (const sub of targetSubDirs) {
+    for (const sub of CACHE_TARGET_SUBDIRS) {
       const fullPath = path.join(root, sub);
       if (fs.existsSync(fullPath)) {
         try {
@@ -332,6 +333,40 @@ function cleanAppCache(username = '') {
           cleanedCount++;
           log(`已清理临时缓存: ${sub} (${root})`);
         } catch (_) {
+          log(`缓存正在占用中已跳过: ${sub}`);
+        }
+      }
+    }
+  }
+  log(`缓存安全清理完成，共清理 ${cleanedCount} 处临时目录。建议重新启动软件。`);
+  return cleanedCount;
+}
+
+async function cleanAppCacheAsync(username = '') {
+  log('正在扫描并安全清理 Antigravity 临时渲染与编译缓存...');
+  const uniqueRoots = getCacheRootDirs(username);
+  let cleanedCount = 0;
+
+  for (const root of uniqueRoots) {
+    try {
+      const rootStat = await fs.promises.lstat(root);
+      if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) continue;
+    } catch (_) {
+      continue;
+    }
+    for (const sub of CACHE_TARGET_SUBDIRS) {
+      const fullPath = path.join(root, sub);
+      try {
+        const subStat = await fs.promises.lstat(fullPath);
+        if (subStat.isSymbolicLink()) {
+          log(`跳过符号链接目录: ${sub}`);
+          continue;
+        }
+        await fs.promises.rm(fullPath, { recursive: true, force: true });
+        cleanedCount++;
+        log(`已清理临时缓存: ${sub} (${root})`);
+      } catch (err) {
+        if (err && err.code !== 'ENOENT') {
           log(`缓存正在占用中已跳过: ${sub}`);
         }
       }
@@ -410,12 +445,8 @@ function getResourcesDir(appDir) {
   return lowerPath;
 }
 
-// Helper to replace text in file cleanly (idempotent, CRLF/LF safe for single-to-multiline replacements)
-function replaceInFile(filePath, target, replacement) {
-  if (!fs.existsSync(filePath)) {
-    throw new Error(`找不到要修改的文件: ${filePath}`);
-  }
-  let content = fs.readFileSync(filePath, 'utf-8');
+// Helper to apply idempotent text replacement in memory (CRLF/LF safe for single-to-multiline replacements)
+function applyTextReplacement(content, target, replacement) {
   let effTarget = target;
   let effReplacement = replacement;
   if (content.includes('\r\n') && (target.includes('\n') || replacement.includes('\n'))) {
@@ -433,29 +464,120 @@ function replaceInFile(filePath, target, replacement) {
     content.includes(lfReplacement) ||
     content.includes(crlfReplacementCheck);
   if (effReplacement.includes(effTarget) && alreadyHasReplacement) {
-    log(`文件 ${path.basename(filePath)} 已经应用过此汉化修改，跳过。`);
-    return true;
+    return { status: 'already', applied: true, changed: false, content };
   }
   if (!content.includes(effTarget)) {
     if (alreadyHasReplacement) {
-      log(`文件 ${path.basename(filePath)} 已经应用过此汉化修改，跳过。`);
-      return true;
-    } else {
-      log(`提示：文件 ${path.basename(filePath)} 未找到匹配目标内容，跳过。`);
-      return false;
+      return { status: 'already', applied: true, changed: false, content };
     }
+    return { status: 'missing', applied: false, changed: false, content };
   }
-  content = content.split(effTarget).join(effReplacement);
-  fs.writeFileSync(filePath, content, 'utf-8');
+  return {
+    status: 'replaced',
+    applied: true,
+    changed: true,
+    content: content.split(effTarget).join(effReplacement),
+  };
+}
+
+// Helper to replace text in file cleanly (idempotent, CRLF/LF safe for single-to-multiline replacements)
+function replaceInFile(filePath, target, replacement) {
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`找不到要修改的文件: ${filePath}`);
+  }
+  const content = fs.readFileSync(filePath, 'utf-8');
+  const result = applyTextReplacement(content, target, replacement);
+  if (result.status === 'already') {
+    log(`文件 ${path.basename(filePath)} 已经应用过此汉化修改，跳过。`);
+    return true;
+  }
+  if (result.status === 'missing') {
+    log(`提示：文件 ${path.basename(filePath)} 未找到匹配目标内容，跳过。`);
+    return false;
+  }
+  fs.writeFileSync(filePath, result.content, 'utf-8');
   log(`已成功修改 ${path.basename(filePath)}`);
   return true;
+}
+
+function createBatchFilePatcher() {
+  const fileStates = new Map();
+  let missedCount = 0;
+
+  function loadFileState(filePath) {
+    let state = fileStates.get(filePath);
+    if (state) return state;
+    if (!fs.existsSync(filePath)) {
+      throw new Error(`找不到要修改的文件: ${filePath}`);
+    }
+    state = {
+      content: fs.readFileSync(filePath, 'utf-8'),
+      changed: false,
+      baseName: path.basename(filePath),
+      replacedCount: 0,
+      alreadyCount: 0,
+      missingCount: 0,
+    };
+    fileStates.set(filePath, state);
+    return state;
+  }
+
+  function replace(filePath, target, replacement) {
+    const state = loadFileState(filePath);
+    const result = applyTextReplacement(state.content, target, replacement);
+    if (result.changed) {
+      state.content = result.content;
+      state.changed = true;
+      state.replacedCount++;
+    } else if (result.status === 'already') {
+      state.alreadyCount++;
+    } else {
+      state.missingCount++;
+      missedCount++;
+    }
+    return result.applied;
+  }
+
+  function read(filePath) {
+    return loadFileState(filePath).content;
+  }
+
+  function flushFile(filePath) {
+    const state = fileStates.get(filePath);
+    if (!state) return;
+    if (state.changed) {
+      fs.writeFileSync(filePath, state.content, 'utf-8');
+      log(`已成功修改 ${state.baseName} (${state.replacedCount} 处替换)`);
+    } else if (state.alreadyCount > 0 && state.missingCount === 0) {
+      log(`文件 ${state.baseName} 已经应用过汉化修改，跳过。`);
+    }
+    if (state.missingCount > 0) {
+      log(`提示：文件 ${state.baseName} 有 ${state.missingCount} 处未找到匹配目标内容，跳过。`);
+    }
+    fileStates.delete(filePath);
+  }
+
+  function flushAll() {
+    for (const filePath of [...fileStates.keys()]) {
+      flushFile(filePath);
+    }
+    if (missedCount > 0) {
+      log(`提示：本次批处理共有 ${missedCount} 处规则未命中目标文本。`);
+    }
+  }
+
+  return { replace, read, flushFile, flushAll };
 }
 
 // Perform localization modification operations on extracted files
 function applyTranslations(targetExtractDir = EXTRACT_DIR) {
   log('开始对解压的文件进行汉化替换和代码注入...');
+  const batchPatcher = createBatchFilePatcher();
+  // 在 applyTranslations 作用域内将 259 次 replaceInFile 聚合为单文件单次读写批处理
+  const replaceInFile = batchPatcher.replace;
 
   function injectOrUpdate(filePath, content, startMarker, desc, endMarker = null) {
+    batchPatcher.flushFile(filePath);
     if (!fs.existsSync(filePath)) {
       throw new Error(`找不到要修改的文件: ${filePath}`);
     }
@@ -793,7 +915,7 @@ function translateMenu(menuItem) {
   // 4. Localize dist/tray.js (Native System Tray + Async WSL/Reopen items, compatible with v2.38.0 & v2.39.0)
   const trayPath = path.join(targetExtractDir, 'dist', 'tray.js');
   if (fs.existsSync(trayPath)) {
-    const trayContent = fs.readFileSync(trayPath, 'utf-8');
+    const trayContent = batchPatcher.read(trayPath);
     if (trayContent.includes('function formatRunningAgentsLabel(count)')) {
       replaceInFile(
         trayPath,
@@ -855,7 +977,7 @@ function translateMenu(menuItem) {
   // 5. Localize dist/loadingOverlay.js (Legacy splash text guard + v2.37.0 custom window control button tooltips/aria-labels)
   const loadingOverlayPath = path.join(targetExtractDir, 'dist', 'loadingOverlay.js');
   if (fs.existsSync(loadingOverlayPath)) {
-    const overlayContent = fs.readFileSync(loadingOverlayPath, 'utf-8');
+    const overlayContent = batchPatcher.read(loadingOverlayPath);
     if (overlayContent.includes('<div class="text">Loading Antigravity</div>')) {
       replaceInFile(
         loadingOverlayPath,
@@ -1280,7 +1402,7 @@ function translateContextLabel(lbl) {
     replaceInFile(updaterPath, "title: 'Check for Updates',", "title: '检查更新',");
     replaceInFile(updaterPath, "message: 'No updates available',", "message: '当前已是最新版本，暂无可用更新。',");
     replaceInFile(updaterPath, "buttons: ['OK'],", "buttons: ['确定'],");
-    const updaterHasVoid = fs.readFileSync(updaterPath, 'utf-8').includes('() => void quitAndInstall()');
+    const updaterHasVoid = batchPatcher.read(updaterPath).includes('() => void quitAndInstall()');
     if (updaterHasVoid) {
       replaceInFile(
         updaterPath,
@@ -1541,7 +1663,7 @@ exports.updateActions = {
   // 16. Legacy guard: dist/remote/sshPromptPreload.js (v2.33.0 moved prompt title logic to sshPrompts.js)
   const sshPromptPreloadPath = path.join(targetExtractDir, 'dist', 'remote', 'sshPromptPreload.js');
   if (fs.existsSync(sshPromptPreloadPath)) {
-    const sshPreloadRaw = fs.readFileSync(sshPromptPreloadPath, 'utf-8');
+    const sshPreloadRaw = batchPatcher.read(sshPromptPreloadPath);
     if (sshPreloadRaw.includes('asks.textContent = `${label} asks:`;')) {
       replaceInFile(sshPromptPreloadPath, "asks.textContent = `${label} asks:`;", "asks.textContent = `${label} 询问：`;");
     }
@@ -2056,7 +2178,7 @@ function describeSshConfigProblem(file, { what, why, fix }) {
   // 25. Localize dist/computer/* (v2.33.0 ~ v2.34.0 Computer Use 桌面控制悬浮栏 HUD 与边框遮罩)
   const hudPath = path.join(targetExtractDir, 'dist', 'computer', 'hud.js');
   if (fs.existsSync(hudPath)) {
-    const hudRaw = fs.readFileSync(hudPath, 'utf-8');
+    const hudRaw = batchPatcher.read(hudPath);
     if (hudRaw.includes('Allow again') || hudRaw.includes('重新允许')) {
       replaceInFile(
         hudPath,
@@ -2080,7 +2202,7 @@ function describeSshConfigProblem(file, { what, why, fix }) {
 
   const hudStatePath = path.join(targetExtractDir, 'dist', 'computer', 'hudState.js');
   if (fs.existsSync(hudStatePath)) {
-    const hudStateRaw = fs.readFileSync(hudStatePath, 'utf-8');
+    const hudStateRaw = batchPatcher.read(hudStatePath);
     if (hudStateRaw.includes("s.pauseCause === 'user_takeover'")) {
       replaceInFile(
         hudStatePath,
@@ -2198,7 +2320,7 @@ function describeSshConfigProblem(file, { what, why, fix }) {
                 label: '智能体',`
     );
     const legacyReviewAction = `    items.push({ label: '在中心查看', click: () => a.review(r) });`;
-    if (fs.readFileSync(desktopTrayCtrlPath, 'utf-8').includes(legacyReviewAction)) {
+    if (batchPatcher.read(desktopTrayCtrlPath).includes(legacyReviewAction)) {
       replaceInFile(
         desktopTrayCtrlPath,
         legacyReviewAction,
@@ -2220,7 +2342,7 @@ function describeSshConfigProblem(file, { what, why, fix }) {
         click: () => a.stop(r.actorId),
     });`
     );
-    const desktopTrayContent = fs.readFileSync(desktopTrayCtrlPath, 'utf-8');
+    const desktopTrayContent = batchPatcher.read(desktopTrayCtrlPath);
     if (desktopTrayContent.includes("label: 'Stop all desktop agents'") || desktopTrayContent.includes("label: '停止全部桌面智能体'")) {
       replaceInFile(
         desktopTrayCtrlPath,
@@ -2337,6 +2459,7 @@ function describeSshConfigProblem(file, { what, why, fix }) {
     }
   }
 
+  batchPatcher.flushAll();
   log('汉化修改注入完成！');
 }
 
@@ -2537,6 +2660,20 @@ function sendJson(res, statusCode, payload) {
   res.end(JSON.stringify(payload));
 }
 
+let cachedIndexHtml = null;
+
+function readIndexHtmlTemplate() {
+  const indexPath = path.join(WORKSPACE_DIR, 'index.html');
+  if (!fs.existsSync(indexPath)) return null;
+  const stat = fs.statSync(indexPath);
+  if (cachedIndexHtml && cachedIndexHtml.mtimeMs === stat.mtimeMs && cachedIndexHtml.size === stat.size) {
+    return cachedIndexHtml.content;
+  }
+  const content = fs.readFileSync(indexPath, 'utf-8');
+  cachedIndexHtml = { mtimeMs: stat.mtimeMs, size: stat.size, content };
+  return content;
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const activeAddr = server.address();
@@ -2555,9 +2692,9 @@ const server = http.createServer(async (req, res) => {
 
     // Serve the dashboard (injects per-process CSRF token + strict CSP)
     if ((req.url === '/' || req.url === '/index.html') && req.method === 'GET') {
-      const indexPath = path.join(WORKSPACE_DIR, 'index.html');
-      if (fs.existsSync(indexPath)) {
-        const html = fs.readFileSync(indexPath, 'utf-8').replace('__LOCALIZER_CSRF_TOKEN__', CSRF_TOKEN);
+      const templateHtml = readIndexHtmlTemplate();
+      if (templateHtml !== null) {
+        const html = templateHtml.replace('__LOCALIZER_CSRF_TOKEN__', CSRF_TOKEN);
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store',
@@ -2746,14 +2883,19 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/kill' && req.method === 'POST') {
       await readJsonBody(req, { allowEmpty: true });
-      killApp();
+      await writeLock.tryRun(async () => {
+        killApp();
+      }, { owner: 'kill', conflictMessage: '当前已有安装、还原或汉化任务正在进行，请稍候重试' });
       sendJson(res, 200, { success: true, logs });
       return;
     }
 
     if (pathname === '/api/clean-cache' && req.method === 'POST') {
       const params = await readJsonBody(req);
-      const count = cleanAppCache(params.username);
+      const count = await writeLock.tryRun(
+        () => cleanAppCacheAsync(params.username),
+        { owner: 'clean-cache', conflictMessage: '当前已有安装、还原或汉化任务正在进行，请稍候重试' }
+      );
       sendJson(res, 200, { success: true, cleanedCount: count, logs });
       return;
     }
