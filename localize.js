@@ -80,14 +80,26 @@ const packageInstaller = createPackageInstaller({
 });
 
 let logs = [];
+let logSeq = 0;
+let logBaseSeq = 0;
+let logGeneration = Date.now() * 1000 + crypto.randomInt(0, 1000);
+
+function resetLogs() {
+  logs = [];
+  logBaseSeq = 0;
+  logSeq = 0;
+  logGeneration++;
+}
 
 function log(msg) {
   const time = new Date().toLocaleTimeString();
   const formatted = `[${time}] ${msg}`;
   if (logs.length >= MAX_LOGS) {
     logs.shift();
+    logBaseSeq++;
   }
   logs.push(formatted);
+  logSeq++;
   console.log(formatted);
 }
 
@@ -2470,7 +2482,7 @@ async function runLocalizationWorkflow(appDir) {
     const asarPath = path.join(resourcesDir, 'app.asar');
     const backupPath = path.join(resourcesDir, 'app.asar.bak');
 
-    logs = [];
+    resetLogs();
     log('=================== 开始汉化流程 ===================');
     log(`目标程序目录: ${appDir}`);
 
@@ -2584,7 +2596,7 @@ async function runRestoreWorkflow(appDir) {
     const asarPath = path.join(resourcesDir, 'app.asar');
     const legacyBackupPath = path.join(resourcesDir, 'app.asar.bak');
 
-    logs = [];
+    resetLogs();
     log('=================== 开始还原流程 ===================');
     log(`目标程序目录: ${appDir}`);
     if (!fs.existsSync(asarPath)) {
@@ -2901,7 +2913,32 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/logs' && req.method === 'GET') {
-      sendJson(res, 200, { logs });
+      const sinceParam = urlObj.searchParams.get('since');
+      const genParam = urlObj.searchParams.get('gen');
+      if (sinceParam === null) {
+        sendJson(res, 200, { logs, nextSeq: logSeq, generation: logGeneration, reset: false });
+        return;
+      }
+      const since = Number(sinceParam);
+      const gen = genParam !== null ? Number(genParam) : logGeneration;
+      if (
+        !Number.isInteger(since) ||
+        since < 0 ||
+        since > logSeq ||
+        !Number.isInteger(gen) ||
+        gen !== logGeneration ||
+        since < logBaseSeq
+      ) {
+        sendJson(res, 200, { logs, nextSeq: logSeq, generation: logGeneration, reset: true });
+        return;
+      }
+      const offset = Math.min(logs.length, Math.max(0, since - logBaseSeq));
+      sendJson(res, 200, {
+        logs: logs.slice(offset),
+        nextSeq: logSeq,
+        generation: logGeneration,
+        reset: false,
+      });
       return;
     }
 

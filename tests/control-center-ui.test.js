@@ -244,6 +244,8 @@ function createHarness({
     _byId: new Map(),
     _listeners: new Map(),
     activeElement: null,
+    hidden: false,
+    visibilityState: 'visible',
     createElement(tag) { return new MockElement(tag, doc); },
     createElementNS(_ns, tag) { return new MockElement(tag, doc); },
     createTextNode(txt) { return new MockNode(3, txt); },
@@ -434,6 +436,8 @@ function createHarness({
 
   const windowListeners = new Map();
   const timers = [];
+  const intervals = new Map();
+  let nextIntervalId = 1;
   const defaultFetch = async (url) => {
     const u = String(url);
     if (u.includes('/api/status')) {
@@ -483,8 +487,8 @@ function createHarness({
     requestAnimationFrame: (fn) => { fn(); return 1; },
     setTimeout: (fn, ms) => { const id = timers.length + 1; timers.push({ id, fn, ms, cleared: false }); return id; },
     clearTimeout: (id) => { const t = timers.find(x => x.id === id); if (t) t.cleared = true; },
-    setInterval: () => 1,
-    clearInterval: () => {},
+    setInterval: (fn, ms) => { const id = nextIntervalId++; intervals.set(id, { fn, ms }); return id; },
+    clearInterval: (id) => { intervals.delete(id); },
     addEventListener(type, fn) {
       if (!windowListeners.has(type)) windowListeners.set(type, new Set());
       windowListeners.get(type).add(fn);
@@ -502,7 +506,7 @@ function createHarness({
   vm.runInContext(scripts[0][1], ctx, { filename: 'index-head.js' });
   vm.runInContext(scripts[1][1], ctx, { filename: 'index-main.js' });
 
-  return { ctx, doc, localStorage, mediaObj, timers, windowListeners };
+  return { ctx, doc, localStorage, mediaObj, timers, intervals, windowListeners };
 }
 
 async function flushMicrotasks(rounds = 8) {
@@ -833,4 +837,120 @@ test('交互边界：空自定义路径不误报服务断连、串行确认弹�
   ctx.switchTab('tools', { interactive: true });
   assert.equal(doc.getElementById('view-tools').classList.contains('active'), true);
   assert.equal(doc.getElementById('view-home').classList.contains('active'), false);
+});
+
+test('增量日志轮询 (?since=&gen=)、清屏与后台标签页暂停/恢复轮询', async () => {
+  const seenLogUrls = [];
+  let reply = { logs: ['[10:00:00] 初始化完成'], nextSeq: 1, generation: 1, reset: false };
+  const { ctx, doc, intervals } = createHarness({
+    fetchImpl: async (url) => {
+      const u = String(url);
+      if (u.includes('/api/logs')) {
+        seenLogUrls.push(u);
+        return { ok: true, status: 200, json: async () => reply };
+      }
+      if (u.includes('/api/status')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            isInstalled: true, hasBackup: true, isRunning: false,
+            asarPath: 'C:\\Antigravity\\resources\\app.asar', platform: 'win32', defaultUsername: 'Tester',
+            currentVersion: '2.38.0', releaseVersion: '2.38.0.1', installedPackageVersion: '2.38.0',
+            isLocalized: true, isUpdateOverwritten: false, patchAvailable: false, patchVersion: null, patchIsMatch: false,
+          })
+        };
+      }
+      if (u.includes('/api/releases')) return { ok: true, status: 200, json: async () => ({ success: true, releases: [], page: 1, hasMore: false }) };
+      if (u.includes('/api/release-download')) return { ok: true, status: 200, json: async () => ({ success: true, download: { status: 'idle' } }) };
+      if (u.includes('/api/release-cache')) return { ok: true, status: 200, json: async () => ({ success: true, files: [] }) };
+      return { ok: true, status: 200, json: async () => ({ success: true }) };
+    }
+  });
+  await flushMicrotasks();
+
+  const consoleEl = doc.getElementById('console');
+  assert.equal(consoleEl.children.length, 1);
+  assert.equal(consoleEl.children[0].textContent, '[10:00:00] 初始化完成');
+  const firstLineNode = consoleEl.children[0];
+
+  // 1. 增量追加新日志：必须携带 since=1&gen=1，且不销毁既有 DOM 节点
+  reply = { logs: ['[10:00:02] 汉化成功'], nextSeq: 2, generation: 1, reset: false };
+  await ctx.fetchLogs();
+  assert.ok(seenLogUrls.some(u => u.includes('/api/logs?since=1&gen=1')));
+  assert.equal(consoleEl.children.length, 2);
+  assert.equal(consoleEl.children[0], firstLineNode, '增量追加不应销毁原有日志节点');
+  assert.equal(consoleEl.children[1].textContent, '[10:00:02] 汉化成功');
+
+  // 2. 客户端清屏后拉取新日志仅追加后续条目
+  ctx.clearLogs();
+  assert.equal(consoleEl.children.length, 1);
+  reply = { logs: ['[10:00:05] 清屏后新日志'], nextSeq: 3, generation: 1, reset: false };
+  await ctx.fetchLogs();
+  assert.equal(consoleEl.children.length, 1);
+  assert.equal(consoleEl.children[0].textContent, '[10:00:05] 清屏后新日志');
+
+  // 3. 后台标签页隐藏时停止轮询，切回可见时立即恢复
+  assert.equal(intervals.size > 0, true);
+  doc.hidden = true;
+  doc.visibilityState = 'hidden';
+  [...doc._listeners.get('visibilitychange')].forEach(fn => fn());
+  assert.equal(intervals.size, 0, '页面隐藏时应暂停日志轮询定时器');
+
+  doc.hidden = false;
+  doc.visibilityState = 'visible';
+  reply = { logs: ['[10:00:08] 新工作流开始'], nextSeq: 1, generation: 2, reset: true };
+  [...doc._listeners.get('visibilitychange')].forEach(fn => fn());
+  await flushMicrotasks();
+  assert.equal(intervals.size > 0, true, '页面恢复可见时应重新启动轮询定时器');
+  assert.equal(consoleEl.children[0].textContent, '[10:00:08] 新工作流开始');
+});
+
+test('/api/logs 使用进程级唯一 generation 且在 since > logSeq 或 generation 失配时触发 reset', async t => {
+  const http = require('node:http');
+  const { server } = require('../localize');
+  assert.ok(server, 'localize.js 应导出 server');
+
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+  t.after(() => new Promise(resolve => server.close(() => resolve())));
+
+  const { port } = server.address();
+  const getJson = (urlPath) => new Promise((resolve, reject) => {
+    const req = http.get({ hostname: '127.0.0.1', port, path: urlPath }, res => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', chunk => { body += chunk; });
+      res.on('end', () => resolve({ status: res.statusCode, data: JSON.parse(body) }));
+    });
+    req.on('error', reject);
+  });
+
+  const initial = await getJson('/api/logs');
+  assert.equal(initial.status, 200);
+  assert.equal(initial.data.reset, false);
+  assert.ok(Number.isInteger(initial.data.generation) && initial.data.generation > 1000000, 'logGeneration 应为进程级唯一值而非硬编码 1');
+
+  const { nextSeq, generation } = initial.data;
+
+  // 1. 正常增量拉取（无新日志）
+  const same = await getJson(`/api/logs?since=${nextSeq}&gen=${generation}`);
+  assert.equal(same.status, 200);
+  assert.equal(same.data.reset, false);
+  assert.deepEqual(same.data.logs, []);
+
+  // 2. 重启后客户端 since > logSeq：必须触发 reset: true 并返回当前全量日志
+  const ahead = await getJson(`/api/logs?since=${nextSeq + 50}&gen=${generation}`);
+  assert.equal(ahead.status, 200);
+  assert.equal(ahead.data.reset, true);
+  assert.deepEqual(ahead.data.logs, initial.data.logs);
+
+  // 3. generation 失配（如旧进程 gen=1）：必须触发 reset: true
+  const staleGen = await getJson(`/api/logs?since=0&gen=1`);
+  assert.equal(staleGen.status, 200);
+  assert.equal(staleGen.data.reset, true);
 });

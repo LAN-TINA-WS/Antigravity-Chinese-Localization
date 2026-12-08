@@ -1202,6 +1202,7 @@ function openSettings(scroll = true) {
 
 /* Logs */
 let clearedLogCount = 0, lastServerLogCount = 0, pollInterval = null, isServiceConnected = true, lastLogsHash = '';
+let lastLogSeq = null, lastLogGen = null, isLogConsolePlaceholder = true, currentPollMs = 2500;
 function appendLog(text) {
   const line = document.createElement('div');
   line.className = 'console-line';
@@ -1210,6 +1211,9 @@ function appendLog(text) {
   else if (text.includes('===') || text.includes('等待')) line.classList.add('info');
   line.textContent = text;
   consoleEl.appendChild(line);
+  while (consoleEl.children.length > 500 && consoleEl.firstChild) {
+    consoleEl.removeChild(consoleEl.firstChild);
+  }
   consoleEl.scrollTop = consoleEl.scrollHeight;
 }
 function copyLogs() {
@@ -1230,22 +1234,66 @@ function fallbackCopyText(text) {
 function clearLogs() {
   clearedLogCount = lastServerLogCount;
   lastLogsHash = '[]';
+  isLogConsolePlaceholder = true;
   consoleEl.replaceChildren();
   appendLog('[系统] 控制台已清空。等待后续操作...');
   showToast('控制台日志已清空', 'info');
 }
 function startPolling(ms = 2500) {
-  if (pollInterval) clearInterval(pollInterval);
+  currentPollMs = ms;
+  if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }
+  if (document.hidden || document.visibilityState === 'hidden') return;
   pollInterval = setInterval(fetchLogs, ms);
 }
 function setFastPolling(enabled) { startPolling(enabled ? 600 : 2500); }
 
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || document.visibilityState === 'hidden') {
+    if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }
+  } else {
+    startPolling(currentPollMs);
+    fetchLogs();
+    updateStatus();
+  }
+});
+
 async function fetchLogs() {
   try {
-    const res = await fetch(`${API_BASE}/api/logs`, { headers: buildApiHeaders({}, 'GET') });
+    const qs = lastLogSeq !== null
+      ? `?since=${encodeURIComponent(lastLogSeq)}&gen=${encodeURIComponent(lastLogGen ?? '')}`
+      : '';
+    const res = await fetch(`${API_BASE}/api/logs${qs}`, { headers: buildApiHeaders({}, 'GET') });
     if (!res.ok) throw new Error();
     const data = await res.json();
     const serverLogs = Array.isArray(data.logs) ? data.logs : [];
+
+    if (typeof data.nextSeq === 'number') {
+      const needsReset = Boolean(data.reset) || lastLogSeq === null || data.generation !== lastLogGen;
+      if (needsReset) {
+        consoleEl.replaceChildren();
+        if (serverLogs.length === 0) {
+          isLogConsolePlaceholder = true;
+          appendLog('[系统] 本地服务在线，等待后续操作...');
+          $('#activity-last').textContent = '本地服务在线，等待后续操作';
+        } else {
+          isLogConsolePlaceholder = false;
+          serverLogs.forEach(appendLog);
+          $('#activity-last').textContent = serverLogs[serverLogs.length - 1];
+        }
+      } else if (serverLogs.length > 0) {
+        if (isLogConsolePlaceholder) {
+          consoleEl.replaceChildren();
+          isLogConsolePlaceholder = false;
+        }
+        serverLogs.forEach(appendLog);
+        $('#activity-last').textContent = serverLogs[serverLogs.length - 1];
+      }
+      lastLogSeq = data.nextSeq;
+      lastLogGen = data.generation;
+      if (!isServiceConnected) { isServiceConnected = true; updateStatus(); }
+      return;
+    }
+
     if (serverLogs.length < clearedLogCount) clearedLogCount = 0;
     lastServerLogCount = serverLogs.length;
     const visibleLogs = serverLogs.slice(clearedLogCount);
