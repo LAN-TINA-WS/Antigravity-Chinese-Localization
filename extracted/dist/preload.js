@@ -13379,6 +13379,317 @@ if (!isRemoteWindow) {
     return false;
   }
 
+  const FILE_PATH_BREADCRUMB_NAV_LABELS = new Set([
+    'file path breadcrumbs',
+    '文件路径面包屑'
+  ]);
+  const FOLDER_SVG_PATH_PREFIXES = [
+    'M172.31-180Q142-180 121-201t-21-51.31V-707.69Q100-738 121-759t51.31-21H391.92l80,80H787.69',
+    'M172.31-180Q142-180 121-201t-21-51.31V-707.69Q100-738 121-759t51.31-21H362q14.46,0 27.81,5.62'
+  ];
+  const DESCRIPTION_SVG_PATH_PREFIX = 'M330-250H630v-60H330v60Zm0-160H630v-60H330v60ZM252.31-100';
+  const REMOTE_OR_FILE_URI_RE = /^(?:file|vscode-remote):\/\//i;
+  const ABS_FS_PATH_RE = /^(?:\/|[a-zA-Z]:[\\/]|\\\\)/;
+  const BRAIN_ARTIFACT_URI_RE = /\/(?:jetski|antigravity)(?:-[^/]+)?\/brain\/(?!.*\/(?:scratch|\.system_generated|\.tempmediaStorage|browser_sandbox|\.git|\.jj)(?:\/|$))/i;
+
+  function getFirstElementChild(el) {
+    if (!el) return null;
+    if (el.firstElementChild !== undefined) return el.firstElementChild;
+    if (!el.childNodes) return null;
+    for (let i = 0; i < el.childNodes.length; i++) {
+      const ch = el.childNodes[i];
+      if (ch && ch.nodeType === Node.ELEMENT_NODE) return ch;
+    }
+    return null;
+  }
+
+  function getOnlyElementChild(el) {
+    if (!el || !el.childNodes) return null;
+    let found = null;
+    for (let i = 0; i < el.childNodes.length; i++) {
+      const ch = el.childNodes[i];
+      if (!ch) continue;
+      if (ch.nodeType === Node.TEXT_NODE) {
+        if ((ch.nodeValue || '').trim()) return null;
+      } else if (ch.nodeType === Node.ELEMENT_NODE) {
+        if (found) return null;
+        found = ch;
+      }
+    }
+    return found;
+  }
+
+  function getMaterialFileOrFolderSvgKind(el, requireStroke1, requireSize16) {
+    if (!el || el.nodeType !== Node.ELEMENT_NODE || (el.tagName || '').toUpperCase() !== 'SVG') {
+      return null;
+    }
+    if (requireStroke1 && (!el.classList || !el.classList.contains('stroke-1'))) {
+      return null;
+    }
+    if (requireSize16 && (!el.getAttribute || el.getAttribute('width') !== '16' || el.getAttribute('height') !== '16')) {
+      return null;
+    }
+    const pathEl = getOnlyElementChild(el);
+    if (!pathEl || (pathEl.tagName || '').toUpperCase() !== 'PATH' || !pathEl.getAttribute) {
+      return null;
+    }
+    const d = pathEl.getAttribute('d') || '';
+    for (let i = 0; i < FOLDER_SVG_PATH_PREFIXES.length; i++) {
+      if (d.startsWith(FOLDER_SVG_PATH_PREFIXES[i])) return 'folder';
+    }
+    if (d.startsWith(DESCRIPTION_SVG_PATH_PREFIX)) return 'description';
+    return null;
+  }
+
+  function isJJThemedImgDiv(el) {
+    if (!el || el.nodeType !== Node.ELEMENT_NODE || (el.tagName || '').toUpperCase() !== 'DIV') {
+      return false;
+    }
+    if (!el.classList || !el.classList.contains('flex') || !el.classList.contains('shrink-0')) {
+      return false;
+    }
+    const img = getOnlyElementChild(el);
+    if (!img || (img.tagName || '').toUpperCase() !== 'IMG' || !img.getAttribute) {
+      return false;
+    }
+    const src = img.getAttribute('src') || '';
+    if (!src) return false;
+    const isKnownGoogleIpynb = src.includes('googlesymbols/ipy_notebook/');
+    const isDefaultSymbols = src.includes('/symbols-icons/');
+    const hasDraggableFalse = (el.getAttribute && el.getAttribute('draggable') === 'false') || img.getAttribute('draggable') === 'false';
+    if (!hasDraggableFalse && !isDefaultSymbols && !isKnownGoogleIpynb) {
+      return false;
+    }
+    const has16x16 = img.getAttribute('width') === '16' && img.getAttribute('height') === '16';
+    return has16x16 || isDefaultSymbols || isKnownGoogleIpynb;
+  }
+
+  function isJJFileIconElement(el) {
+    return isJJThemedImgDiv(el) || getMaterialFileOrFolderSvgKind(el, true, true) !== null;
+  }
+
+  function isAzBareFileImg(el) {
+    if (!el || el.nodeType !== Node.ELEMENT_NODE || (el.tagName || '').toUpperCase() !== 'IMG' || !el.getAttribute) {
+      return false;
+    }
+    return el.getAttribute('draggable') === 'false' && el.getAttribute('alt') === '';
+  }
+
+  function isNtbTruncatedPathDiv(el) {
+    if (!el || el.nodeType !== Node.ELEMENT_NODE || (el.tagName || '').toUpperCase() !== 'DIV') {
+      return false;
+    }
+    return Boolean(
+      (el.classList && el.classList.contains('overflow-hidden') && el.classList.contains('whitespace-nowrap')) ||
+      (el.style && el.style.direction === 'rtl')
+    );
+  }
+
+  // 1) 文件树节点名称（Vbd：侧栏文件树、吸顶目录行、面包屑选择器弹窗）：仅跳过紧邻 file-tree-node-icon 后的 .whitespace-nowrap.truncate <div>
+  function isFileTreeNodeLabelSelf(cur) {
+    if (!cur || cur.nodeType !== Node.ELEMENT_NODE || (cur.tagName || '').toUpperCase() !== 'DIV') {
+      return false;
+    }
+    if (!cur.classList || !cur.classList.contains('whitespace-nowrap') || !cur.classList.contains('truncate')) {
+      return false;
+    }
+    const prev = getPreviousElementSibling(cur);
+    return Boolean(prev && prev.getAttribute && prev.getAttribute('data-testid') === 'file-tree-node-icon');
+  }
+
+  // 2) 目录视图（npd directoryView）条目名称：紧随 <div class="shrink-0 h-4 w-4 ..."><JJ/></div> 后的 .whitespace-nowrap.truncate <div>
+  function isDirectoryViewItemLabelSelf(cur) {
+    if (!cur || cur.nodeType !== Node.ELEMENT_NODE || (cur.tagName || '').toUpperCase() !== 'DIV') {
+      return false;
+    }
+    if (!cur.classList || !cur.classList.contains('whitespace-nowrap') || !cur.classList.contains('truncate')) {
+      return false;
+    }
+    const prev = getPreviousElementSibling(cur);
+    if (!prev || !prev.classList || !prev.classList.contains('shrink-0') || !prev.classList.contains('h-4') || !prev.classList.contains('w-4')) {
+      return false;
+    }
+    return isJJFileIconElement(getOnlyElementChild(prev));
+  }
+
+  function isFilePathBreadcrumbNav(el) {
+    if (!el || el.nodeType !== Node.ELEMENT_NODE || (el.tagName || '').toUpperCase() !== 'NAV' || !el.getAttribute) {
+      return false;
+    }
+    const aria = (el.getAttribute('aria-label') || '').trim().toLowerCase();
+    return FILE_PATH_BREADCRUMB_NAV_LABELS.has(aria);
+  }
+
+  // 3) 文件路径面包屑段（dcd/ccd：<nav aria-label="File path breadcrumbs"> 内带 data-uri 的段容器）
+  function isFilePathBreadcrumbSegmentSelf(cur) {
+    if (!cur || cur.nodeType !== Node.ELEMENT_NODE || !hasAttr(cur, 'data-uri')) {
+      return false;
+    }
+    let anc = cur.parentElement;
+    let hop = 0;
+    while (anc && anc !== document.body && hop < 4) {
+      if (isFilePathBreadcrumbNav(anc)) return true;
+      anc = anc.parentElement;
+      hop++;
+    }
+    return false;
+  }
+
+  // 4) FileTitle（E2）中的真实文件名与相对目录路径（<Ntb>）：严格区分 <JJ> 与 <AZ>/dA(stroke-[1.5])，放行 Fcd 产物 overrideLabel
+  function isFileTitlePathOrNameSelf(cur) {
+    if (!cur || cur.nodeType !== Node.ELEMENT_NODE || !cur.parentElement || !hasAttr(cur.parentElement, 'data-file-uri')) {
+      return false;
+    }
+    const tag = (cur.tagName || '').toUpperCase();
+    if (tag === 'DIV') {
+      if (!isNtbTruncatedPathDiv(cur)) return false;
+      const prev = getPreviousElementSibling(cur);
+      return Boolean(prev && prev.getAttribute && prev.getAttribute('data-testid') === 'file-title-name');
+    }
+    if (tag === 'SPAN' && cur.getAttribute && cur.getAttribute('data-testid') === 'file-title-name') {
+      return isJJFileIconElement(getPreviousElementSibling(cur));
+    }
+    return false;
+  }
+
+  // 5) 侧栏顶部标签页（wtd/Gsd）：仅保护 file__ / directory__ 前缀标签按钮，放行 overview/fileExplorer/review/terminal/artifact__
+  function isFileOrDirectoryTabButtonSelf(cur) {
+    if (!cur || cur.nodeType !== Node.ELEMENT_NODE || (cur.tagName || '').toUpperCase() !== 'BUTTON' || !cur.getAttribute) {
+      return false;
+    }
+    const tabId = cur.getAttribute('data-tab-id') || '';
+    return tabId.startsWith('file__') || tabId.startsWith('directory__');
+  }
+
+  // 6) 回滚确认弹窗文件列表（xhd .group/file-summary）：仅跳过 <JJ> 旁第一个文件名 <span>，保留 Create/Delete/Modified 与 View Diff 汉化
+  function isRevertFileSummaryNameSelf(cur) {
+    if (!cur || cur.nodeType !== Node.ELEMENT_NODE || (cur.tagName || '').toUpperCase() !== 'SPAN') {
+      return false;
+    }
+    const parent = cur.parentElement;
+    if (
+      !parent ||
+      (parent.tagName || '').toUpperCase() !== 'SPAN' ||
+      !parent.classList ||
+      !parent.classList.contains('flex') ||
+      !parent.classList.contains('items-baseline')
+    ) {
+      return false;
+    }
+    if (getFirstElementChild(parent) !== cur) return false;
+    if (!isJJFileIconElement(getPreviousElementSibling(parent))) return false;
+    const row = parent.parentElement && parent.parentElement.parentElement;
+    return Boolean(row && row.classList && row.classList.contains('group/file-summary'));
+  }
+
+  // 7) FastPick（GNc）中的文件搜索（cNc/$Lc）与文件夹选择器（TNc）：严格区分 XLc 产物（<MB><svg>）与 $Mc 命令
+  function isFastPickFileOrFolderContentSelf(cur) {
+    if (!cur || cur.nodeType !== Node.ELEMENT_NODE || (cur.tagName || '').toUpperCase() !== 'DIV') {
+      return false;
+    }
+    if (!cur.classList || !cur.classList.contains('flex-col')) return false;
+    const itemEl = cur.parentElement && cur.parentElement.parentElement;
+    if (!itemEl || !itemEl.getAttribute) return false;
+    const tid = itemEl.getAttribute('data-testid') || '';
+    if (!tid.startsWith('fastpick-item-')) return false;
+    const itemId = itemEl.getAttribute('data-item-id') || '';
+    const prevIcon = getPreviousElementSibling(cur);
+    if (!prevIcon) return false;
+    if (REMOTE_OR_FILE_URI_RE.test(itemId) && isAzBareFileImg(prevIcon)) {
+      return true;
+    }
+    if (ABS_FS_PATH_RE.test(itemId) && getMaterialFileOrFolderSvgKind(prevIcon, false, true) !== null) {
+      return true;
+    }
+    return false;
+  }
+
+  function extractInlinePillIconElement(pillEl) {
+    const first = getFirstElementChild(pillEl);
+    if (!first || (first.tagName || '').toUpperCase() !== 'SPAN') return null;
+    const direct = getOnlyElementChild(first);
+    if (direct) {
+      if (isJJThemedImgDiv(direct) || getMaterialFileOrFolderSvgKind(direct, true, true) !== null) {
+        return direct;
+      }
+      if ((direct.tagName || '').toUpperCase() === 'SPAN') {
+        const nested = getOnlyElementChild(direct);
+        if (nested) return nested;
+      }
+    }
+    const innerIconSpan = getFirstElementChild(first);
+    if (
+      innerIconSpan &&
+      (innerIconSpan.tagName || '').toUpperCase() === 'SPAN' &&
+      innerIconSpan.classList &&
+      innerIconSpan.classList.contains('inline-block')
+    ) {
+      return getOnlyElementChild(innerIconSpan);
+    }
+    return null;
+  }
+
+  // 8) 行内文件/目录胶囊（UK/ixb）：保护本地文件与目录胶囊，放行 brain 产物（Implementation Plan）与 Task Log/外链
+  function isLocalFileOrDirectoryInlinePillSelf(cur) {
+    if (!cur || cur.nodeType !== Node.ELEMENT_NODE || !hasAttr(cur, 'data-uri') || !cur.getAttribute) {
+      return false;
+    }
+    if (cur.getAttribute('data-quotable-inline') !== 'true') return false;
+    const uri = (cur.getAttribute('data-uri') || '').trim();
+    if (!uri || /^https?:\/\//i.test(uri)) return false;
+    const iconEl = extractInlinePillIconElement(cur);
+    if (!iconEl) return false;
+    if (isJJThemedImgDiv(iconEl)) return true;
+    const svgKind = getMaterialFileOrFolderSvgKind(iconEl, true, true);
+    if (svgKind === 'folder') return true;
+    if (svgKind === 'description') return !BRAIN_ARTIFACT_URI_RE.test(uri);
+    return false;
+  }
+
+  // 9) 工作区信任弹窗目录列表（VKc）
+  function isWorkspaceTrustFolderSelf(cur) {
+    return Boolean(cur && cur.nodeType === Node.ELEMENT_NODE && cur.getAttribute && cur.getAttribute('data-testid') === 'workspace-trust-folder');
+  }
+
+  // 10) 终端当前工作目录（xrd terminal-cwd-* 与 kmc running-row <Ntb>）
+  function isTerminalCwdSelf(cur) {
+    if (!cur || cur.nodeType !== Node.ELEMENT_NODE) return false;
+    if (cur.getAttribute && (cur.getAttribute('data-testid') || '').startsWith('terminal-cwd-')) {
+      return true;
+    }
+    if (isNtbTruncatedPathDiv(cur)) {
+      const row = cur.parentElement && cur.parentElement.parentElement;
+      return Boolean(row && row.getAttribute && row.getAttribute('data-testid') === 'running-row');
+    }
+    return false;
+  }
+
+  function isProtectedFileOrDirectorySelf(cur) {
+    return (
+      isFileTreeNodeLabelSelf(cur) ||
+      isDirectoryViewItemLabelSelf(cur) ||
+      isFilePathBreadcrumbSegmentSelf(cur) ||
+      isFileTitlePathOrNameSelf(cur) ||
+      isFileOrDirectoryTabButtonSelf(cur) ||
+      isRevertFileSummaryNameSelf(cur) ||
+      isFastPickFileOrFolderContentSelf(cur) ||
+      isLocalFileOrDirectoryInlinePillSelf(cur) ||
+      isWorkspaceTrustFolderSelf(cur) ||
+      isTerminalCwdSelf(cur)
+    );
+  }
+
+  function isProtectedFileOrDirectoryElement(el) {
+    let cur = el;
+    let depth = 0;
+    while (cur && cur !== document.body && depth < 7) {
+      if (isProtectedFileOrDirectorySelf(cur)) return true;
+      cur = cur.parentElement;
+      depth++;
+    }
+    return false;
+  }
+
   // 仅判断当前元素自身（供 isNonComposerProtectedSelf 在外层祖先遍历中 O(1) 调用，避免 O(D^2) 嵌套爬树）
   function isProtectedProjectNameSelf(el) {
     return (
@@ -13536,7 +13847,7 @@ if (!isRemoteWindow) {
 
     // 其他项目名展示位（对话悬浮卡片/副标题/搜索结果的 data-project-glyph 紧邻标签、设置页侧栏项目列表与详情大标题、顶部项目面包屑）：
     // 同样在 isActionPill 与 skipCache 之前瞬时拦截，防止 Developer/Run/Done 等项目名被误译
-    if (isProtectedProjectNameElement(element)) {
+    if (isProtectedProjectNameElement(element) || isProtectedFileOrDirectoryElement(element)) {
       return true;
     }
 
@@ -14437,7 +14748,7 @@ if (!isRemoteWindow) {
     if (CODE_OR_LITERAL_TAGS.has(curTag) || curTag === 'SCRIPT' || curTag === 'STYLE' || curTag === 'NOSCRIPT' || isFontIconElement(cur) || isSwarmProtectedElement(cur) || isProtectedMarkdownElement(cur)) {
       return true;
     }
-    if (isUserProjectHeader(cur) || isProtectedProjectNameSelf(cur)) {
+    if (isUserProjectHeader(cur) || isProtectedProjectNameSelf(cur) || isProtectedFileOrDirectorySelf(cur)) {
       return true;
     }
     if (cur.getAttribute && (
