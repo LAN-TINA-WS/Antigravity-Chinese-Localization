@@ -46,7 +46,11 @@ class SettingsService {
     }
     async getSetting(key) {
         const items = await this.storageManager.getItems();
-        return items[key] === 'true';
+        const val = items[key];
+        if (val === undefined || val === null) {
+            return exports.DEFAULTS.get(key) ?? false;
+        }
+        return val === 'true';
     }
     onSettingChanged(key, listener) {
         return this.storageManager.onDidChange((changes) => {

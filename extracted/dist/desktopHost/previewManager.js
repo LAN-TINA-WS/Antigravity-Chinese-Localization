@@ -21,6 +21,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.PreviewManager = exports.PREVIEW_HOLD_FRAMES = exports.PREVIEW_RETRY_MS = exports.CROWDED_LONG_EDGE_PX = exports.PREVIEW_BUDGET_TIERS = exports.MAX_PREVIEW_STREAMS = void 0;
 exports.previewBudget = previewBudget;
 exports.previewPolicyKey = previewPolicyKey;
+exports.isBenignNoWindowPreviewRefusal = isBenignNoWindowPreviewRefusal;
 const frames_1 = require("./frames");
 const protocol_1 = require("./protocol");
 /** The default number of streams (and video slots). */
@@ -88,6 +89,9 @@ function previewPolicyKey(args) {
     }
     return JSON.stringify(key);
 }
+function positiveWindowId(v) {
+    return typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : 0;
+}
 class PreviewManager {
     constructor(helper, sink, opts = {}) {
         this.helper = helper;
@@ -116,6 +120,11 @@ class PreviewManager {
          * (set on start and after a minimized spell, cleared by a live frame).
          */
         this.holdLeft = new Map();
+        /**
+         * Stream id -> actual captured window id reported by the helper (e.g. a
+         * parent window kept when a transient child popup is requested).
+         */
+        this.streamWindowIds = new Map();
         /** Stream key -> host time before which it is not started again. */
         this.retryAfter = new Map();
         /** The last refusal logged per stream key (logged again only if it changes). */
@@ -347,7 +356,15 @@ class PreviewManager {
             const s = this.streams.get(d.key);
             const wid = d.target.windowId ?? 0;
             if (s && s.mode === 'window' && wid && wid !== s.targetWindowId) {
-                await this.retargetStream(s, wid);
+                if (this.streamWindowIds.get(s.streamId) === wid) {
+                    // Already streaming this window (e.g. returning from a transient
+                    // child popup that stayed on its parent window, or first op matching
+                    // the helper's default preview_start window): skip no-op retarget.
+                    s.targetWindowId = wid;
+                }
+                else {
+                    await this.retargetStream(s, wid);
+                }
             }
         }
         // A tier step down (more streams) applies before the new starts, so the
@@ -487,11 +504,15 @@ class PreviewManager {
         if (!r.ok || typeof r['stream_id'] !== 'string' || !r['stream_id']) {
             this.retryAfter.set(d.key, this.now() + exports.PREVIEW_RETRY_MS);
             // Retried every PREVIEW_RETRY_MS: log a refusal once, until it changes
-            // or a start succeeds.
+            // or a start succeeds. Quiet expected zero-window states (e.g. a bound
+            // background app whose window hasn't opened yet or just closed) while
+            // keeping identical retry and dedup state.
             const why = `${r.error_code ?? ''} ${r.error ?? ''}`;
             if (this.lastRefusal.get(d.key) !== why) {
                 this.lastRefusal.set(d.key, why);
-                this.log(`[DesktopHost] preview_start ${d.key} refused: ${why}`);
+                if (!isBenignNoWindowPreviewRefusal(r)) {
+                    this.log(`[DesktopHost] preview_start ${d.key} refused: ${why}`);
+                }
             }
             return;
         }
@@ -532,6 +553,12 @@ class PreviewManager {
         this.streams.set(d.key, s);
         this.policies.set(d.key, d.policyJson);
         this.holdLeft.set(s.streamId, exports.PREVIEW_HOLD_FRAMES);
+        if (s.mode === 'window') {
+            const actualWid = positiveWindowId(w?.windowId) || positiveWindowId(s.targetWindowId);
+            if (actualWid) {
+                this.streamWindowIds.set(s.streamId, actualWid);
+            }
+        }
         this.applyUserControl();
         this.emitStreams();
         // Its first IDR may have arrived before it was registered (and been
@@ -598,6 +625,7 @@ class PreviewManager {
         }
     }
     async retargetStream(s, windowId) {
+        const prevWindow = s.window;
         // Asked once per target change, whatever the reply (no retry storm).
         s.targetWindowId = windowId;
         // The old window's bounds no longer describe what the stream shows.
@@ -607,8 +635,23 @@ class PreviewManager {
             return; // stopped meanwhile
         }
         if (!r.ok) {
+            this.streamWindowIds.delete(s.streamId);
             const bug = /window_app_mismatch/.test(r.error ?? '') ? 'BUG ' : '';
             this.log(`[DesktopHost] ${bug}preview_retarget ${s.key} refused: ${r.error_code ?? ''} ${r.error ?? ''}`);
+            return;
+        }
+        const w = (0, frames_1.frameWindowOf)(r['window']);
+        const resolvedWid = positiveWindowId(r['window_id']) ||
+            positiveWindowId(w?.windowId) ||
+            windowId;
+        this.streamWindowIds.set(s.streamId, resolvedWid);
+        if (r['kept_current'] === true) {
+            // Transient child/auxiliary popup resolved back to the already-streaming
+            // parent window: keep live state, gate, userControl, and geometry intact.
+            const kept = s.window ?? w ?? prevWindow;
+            if (kept) {
+                s.window = kept;
+            }
             return;
         }
         // The helper resets user control on a retarget (P3-SEC-UC-1): turn it
@@ -626,7 +669,6 @@ class PreviewManager {
             delete s.redactReason;
         }
         // The new window's bounds, as on a start (until its first frame record).
-        const w = (0, frames_1.frameWindowOf)(r['window']);
         if (w) {
             s.window = w;
         }
@@ -636,6 +678,7 @@ class PreviewManager {
     async stopStream(s) {
         this.streams.delete(s.key);
         this.policies.delete(s.key);
+        this.streamWindowIds.delete(s.streamId);
         this.emitStreams();
         await this.helper.call('preview_stop', { stream_id: s.streamId }, STOP_TIMEOUT_MS);
     }
@@ -693,9 +736,16 @@ class PreviewManager {
             delete s.redactReason;
         }
         if (r.window) {
-            changed =
-                changed || JSON.stringify(r.window) !== JSON.stringify(s.window);
+            // Keep bounds fresh for sendMeta without triggering a `{t: 'streams'}`
+            // broadcast (streamsMessage carries no geometry and triggers keyframe
+            // storms on AUIT during live drags/resizes).
             s.window = r.window;
+            if (s.mode === 'window') {
+                const wid = positiveWindowId(r.window.windowId);
+                if (wid) {
+                    this.streamWindowIds.set(s.streamId, wid);
+                }
+            }
         }
         if (changed) {
             this.emitStreams();
@@ -747,6 +797,11 @@ class PreviewManager {
                 this.holdLeft.delete(id);
             }
         }
+        for (const id of [...this.streamWindowIds.keys()]) {
+            if (!live.has(id)) {
+                this.streamWindowIds.delete(id);
+            }
+        }
         try {
             this.sink.onStreams(this.current());
         }
@@ -756,3 +811,13 @@ class PreviewManager {
     }
 }
 exports.PreviewManager = PreviewManager;
+/**
+ * Expected zero-window helper reply (`"<App> has no window to preview"`).
+ * Kept out of the refusal log to avoid benign noise for windowless bound apps;
+ * real refusals (policy, mismatch, missing specific `window_id`, TCC) still log.
+ */
+function isBenignNoWindowPreviewRefusal(r) {
+    return (r.error_code === 'ACTION_FAILED' &&
+        typeof r.error === 'string' &&
+        /\bhas no window to preview\s*$/i.test(r.error));
+}

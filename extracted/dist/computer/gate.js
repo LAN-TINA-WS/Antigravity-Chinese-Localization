@@ -28,7 +28,7 @@
  * Node-only, no Electron (callers pass `app.isPackaged`).
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.CUA_AX_DIFF_FLAG = exports.CUA_BG_INPUT_FLAG = exports.WINDOWS_HELPER_ENV_ALLOWLIST = exports.HELPER_ENV_ALLOWLIST = exports.MAX_PREVIEW_SLOTS = exports.MIN_PREVIEW_SLOTS = exports.DEFAULT_PREVIEW_SLOTS = exports.MAX_PREVIEW_SLOTS_KEY = exports.STOP_ALL_SHORTCUT_KEY = exports.CUA_TRAY_FLAG = exports.CUSTOM_FLAG_OVERRIDES_KEY = exports.CUA_FLAG = void 0;
+exports.CUA_FG_SCREEN_INDICATOR_FLAG = exports.CUA_FG_STAGE_MODE_FLAG = exports.CUA_AX_DIFF_FLAG = exports.CUA_BG_PERMISSIVE_FLAG = exports.CUA_BG_PASSTHROUGH_FLAG = exports.CUA_BG_INPUT_FLAG = exports.WINDOWS_HELPER_ENV_ALLOWLIST = exports.HELPER_ENV_ALLOWLIST = exports.MAX_PREVIEW_SLOTS = exports.MIN_PREVIEW_SLOTS = exports.DEFAULT_PREVIEW_SLOTS = exports.MAX_PREVIEW_SLOTS_KEY = exports.STOP_ALL_SHORTCUT_KEY = exports.CUA_TRAY_FLAG = exports.CUSTOM_FLAG_OVERRIDES_KEY = exports.CUA_FLAG = void 0;
 exports.cuaFlagFor = cuaFlagFor;
 exports.cuaFlagOverride = cuaFlagOverride;
 exports.customFlagOverride = customFlagOverride;
@@ -40,8 +40,19 @@ exports.isComputerUseEnabled = isComputerUseEnabled;
 exports.cuaEnv = cuaEnv;
 exports.helperEnv = helperEnv;
 exports.isCuaBgInputEnabled = isCuaBgInputEnabled;
+exports.isCuaBgPassthroughEnabled = isCuaBgPassthroughEnabled;
+exports.isCuaBgPermissiveEnabled = isCuaBgPermissiveEnabled;
 exports.isCuaAxDiffEnabled = isCuaAxDiffEnabled;
+exports.isCuaFgStageModeEnabled = isCuaFgStageModeEnabled;
+exports.isCuaFgScreenIndicatorEnabled = isCuaFgScreenIndicatorEnabled;
 const constants_1 = require("../constants");
+Object.defineProperty(exports, "CUA_AX_DIFF_FLAG", { enumerable: true, get: function () { return constants_1.CUA_AX_DIFF_FLAG; } });
+Object.defineProperty(exports, "CUA_BG_INPUT_FLAG", { enumerable: true, get: function () { return constants_1.CUA_BG_INPUT_FLAG; } });
+Object.defineProperty(exports, "CUA_BG_PASSTHROUGH_FLAG", { enumerable: true, get: function () { return constants_1.CUA_BG_PASSTHROUGH_FLAG; } });
+Object.defineProperty(exports, "CUA_BG_PERMISSIVE_FLAG", { enumerable: true, get: function () { return constants_1.CUA_BG_PERMISSIVE_FLAG; } });
+Object.defineProperty(exports, "CUA_FG_STAGE_MODE_FLAG", { enumerable: true, get: function () { return constants_1.CUA_FG_STAGE_MODE_FLAG; } });
+Object.defineProperty(exports, "CUA_FG_SCREEN_INDICATOR_FLAG", { enumerable: true, get: function () { return constants_1.CUA_FG_SCREEN_INDICATOR_FLAG; } });
+Object.defineProperty(exports, "CUA_TRAY_FLAG", { enumerable: true, get: function () { return constants_1.CUA_TRAY_FLAG; } });
 const protocol_1 = require("../desktopHost/protocol");
 /** The macOS flag (the default of the functions below). */
 exports.CUA_FLAG = constants_1.CUA_MACOS_FLAG;
@@ -81,16 +92,42 @@ function customFlagOverride(items, flag) {
     }
 }
 /**
- * The computer-use section of the menu bar status item (P0-2): only with the
- * `enable-agy-hub-cua-tray` custom flag override `true`, or AGY_CUA_TRAY=1
- * in an unpackaged build. Default off. Read once at startup.
+ * Reads an Insiders default-on CUA sub-flag (`insiders = true` -> default on,
+ * `false` -> default off on Stable unless explicitly enabled):
+ * 1. Explicit boolean `customFlagOverrides[flag]` (`true` / `false`);
+ * 2. Unpackaged env override `<envName>=0|1`;
+ * 3. Synced Mendel kill switch `'false'` / `false` -> `false` (`'true'` does not
+ *    override channel gating, so Stable stays default-off even when the server
+ *    emits `default_value = true`);
+ * 4. Channel default (`insiders`: `true` on Insiders, `false` on Stable).
  */
-exports.CUA_TRAY_FLAG = 'enable-agy-hub-cua-tray';
-function isCuaTrayEnabled(items, env, packaged) {
-    if (!packaged && env.AGY_CUA_TRAY === '1') {
-        return true;
+function defaultOnCuaSubFlag(items, env, packaged, flag, envName, insiders = false) {
+    const override = customFlagOverride(items, flag);
+    if (override !== undefined) {
+        return override;
     }
-    return customFlagOverride(items, exports.CUA_TRAY_FLAG) === true;
+    if (!packaged) {
+        if (env[envName] === '0') {
+            return false;
+        }
+        if (env[envName] === '1') {
+            return true;
+        }
+    }
+    const saved = items?.[flag];
+    if (saved === false || saved === 'false') {
+        return false;
+    }
+    return insiders;
+}
+/**
+ * The computer-use section of the menu bar status item (P0-2): default on for
+ * Insiders (Mendel `disabled: true` / cached `'false'`, boolean custom flag
+ * override `false`, or unpackaged `AGY_CUA_TRAY=0` disables it). Refreshed
+ * live via `refreshComputerSubFlags()`.
+ */
+function isCuaTrayEnabled(items, env, packaged, insiders = false) {
+    return defaultOnCuaSubFlag(items, env, packaged, constants_1.CUA_TRAY_FLAG, 'AGY_CUA_TRAY', insiders);
 }
 /**
  * The accelerator of the global Stop all shortcut (P0-2): the
@@ -237,57 +274,117 @@ function helperEnv(env, packaged, platform = 'darwin') {
     return out;
 }
 /**
- * P0-3B AX snapshot diffs (ComputerHello.ax_diff): a default-off canary,
- * on only with the `enable-agy-hub-cua-ax-diff` custom flag override set to
- * true (Hub Developer Settings), or AGY_CUA_AX_DIFF=1 in an unpackaged build.
- * Read once at startup. The LS has no flag of its own: it diffs only for an
- * actuator whose Hello advertises ax_diff.
- */
-/**
  * Background input (the helper's SkyLightBridge.swift: background click / key /
- * window_bg_pointer posted through private window server SPI): a default-off
- * canary, on only with the `enable-agy-hub-cua-bg-input` custom flag override
- * set to true (Hub Developer Settings), or AGY_CUA_BG_INPUT=1 in an unpackaged
- * build. Read once at startup. Gates ComputerHello.background_keys and
- * ComputerHello.background_window_pointer.
+ * window_bg_pointer posted through private window server SPI): default on for
+ * Insiders (Mendel `disabled: true` / cached `'false'`, boolean custom flag
+ * override `false`, or unpackaged `AGY_CUA_BG_INPUT=0` disables it). Gates
+ * `ComputerHello.background_keys` and `ComputerHello.background_window_pointer`.
  */
-exports.CUA_BG_INPUT_FLAG = 'enable-agy-hub-cua-bg-input';
-function isCuaBgInputEnabled(items, env, packaged) {
-    if (!packaged && env.AGY_CUA_BG_INPUT === '1') {
-        return true;
-    }
-    const raw = items?.[exports.CUSTOM_FLAG_OVERRIDES_KEY];
-    if (typeof raw !== 'string' || !raw) {
-        return false;
-    }
-    try {
-        const o = JSON.parse(raw);
-        return (!!o &&
-            typeof o === 'object' &&
-            !Array.isArray(o) &&
-            o[exports.CUA_BG_INPUT_FLAG] === true);
-    }
-    catch {
-        return false;
-    }
+function isCuaBgInputEnabled(items, env, packaged, insiders = false) {
+    return defaultOnCuaSubFlag(items, env, packaged, constants_1.CUA_BG_INPUT_FLAG, 'AGY_CUA_BG_INPUT', insiders);
 }
-exports.CUA_AX_DIFF_FLAG = 'enable-agy-hub-cua-ax-diff';
-function isCuaAxDiffEnabled(items, env, packaged) {
-    if (!packaged && env.AGY_CUA_AX_DIFF === '1') {
-        return true;
+/**
+ * Whether background-locked apps let user mouse/keyboard input pass through
+ * (`enable-agy-hub-cua-bg-passthrough`, default `true`). Precedence:
+ * 1. Boolean `customFlagOverrides[CUA_BG_PASSTHROUGH_FLAG]`
+ * 2. Unpackaged env override `AGY_CUA_BG_PASSTHROUGH=0|1`
+ * 3. Synced Mendel value `'false'` -> false; otherwise `true`.
+ */
+function isCuaBgPassthroughEnabled(items, env = process.env, packaged = true) {
+    const override = customFlagOverride(items, constants_1.CUA_BG_PASSTHROUGH_FLAG);
+    if (override !== undefined) {
+        return override;
     }
-    const raw = items?.[exports.CUSTOM_FLAG_OVERRIDES_KEY];
-    if (typeof raw !== 'string' || !raw) {
+    if (!packaged) {
+        if (env.AGY_CUA_BG_PASSTHROUGH === '0') {
+            return false;
+        }
+        if (env.AGY_CUA_BG_PASSTHROUGH === '1') {
+            return true;
+        }
+    }
+    const saved = items?.[constants_1.CUA_BG_PASSTHROUGH_FLAG];
+    if (saved === false || saved === 'false') {
         return false;
     }
-    try {
-        const o = JSON.parse(raw);
-        return (!!o &&
-            typeof o === 'object' &&
-            !Array.isArray(o) &&
-            o[exports.CUA_AX_DIFF_FLAG] === true);
+    return true;
+}
+/**
+ * Whether permissive background computer use is enabled
+ * (`enable-agy-hub-cua-bg-permissive`, default `false`). Precedence:
+ * 1. Boolean `customFlagOverrides[CUA_BG_PERMISSIVE_FLAG]`
+ * 2. Unpackaged env override `AGY_CUA_BG_PERMISSIVE=0|1`
+ * 3. Synced Mendel value `'true'` -> `true`; otherwise `false`.
+ */
+function isCuaBgPermissiveEnabled(items, env = process.env, packaged = true) {
+    const override = customFlagOverride(items, constants_1.CUA_BG_PERMISSIVE_FLAG);
+    if (override !== undefined) {
+        return override;
     }
-    catch {
-        return false;
+    if (!packaged) {
+        if (env.AGY_CUA_BG_PERMISSIVE === '0') {
+            return false;
+        }
+        if (env.AGY_CUA_BG_PERMISSIVE === '1') {
+            return true;
+        }
     }
+    const saved = items?.[constants_1.CUA_BG_PERMISSIVE_FLAG];
+    return saved === true || saved === 'true';
+}
+/**
+ * P0-3B AX snapshot diffs (`ComputerHello.ax_diff`): default on for Insiders
+ * (Mendel `disabled: true` / cached `'false'`, boolean custom flag override
+ * `false`, or unpackaged `AGY_CUA_AX_DIFF=0` disables it). The LS has no flag
+ * of its own: it diffs only for an actuator whose Hello advertises `ax_diff`.
+ */
+function isCuaAxDiffEnabled(items, env, packaged, insiders = false) {
+    return defaultOnCuaSubFlag(items, env, packaged, constants_1.CUA_AX_DIFF_FLAG, 'AGY_CUA_AX_DIFF', insiders);
+}
+/**
+ * Whether Foreground Side-by-Side Stage Mode is enabled
+ * (`enable-agy-hub-cua-fg-stage-mode`, default `false`). Precedence:
+ * 1. Boolean `customFlagOverrides[CUA_FG_STAGE_MODE_FLAG]`
+ * 2. Unpackaged env override `AGY_CUA_FG_STAGE_MODE=0|1`
+ * 3. Cached Mendel value `'true'` -> true; otherwise `false`.
+ */
+function isCuaFgStageModeEnabled(items, env = process.env, packaged = true) {
+    const override = customFlagOverride(items, constants_1.CUA_FG_STAGE_MODE_FLAG);
+    if (override !== undefined) {
+        return override;
+    }
+    if (!packaged) {
+        if (env.AGY_CUA_FG_STAGE_MODE === '0') {
+            return false;
+        }
+        if (env.AGY_CUA_FG_STAGE_MODE === '1') {
+            return true;
+        }
+    }
+    const saved = items?.[constants_1.CUA_FG_STAGE_MODE_FLAG];
+    return saved === true || saved === 'true';
+}
+/**
+ * Whether active foreground execution displays a full-screen perimeter glow +
+ * floating HUD banner (`enable-agy-hub-cua-fg-screen-indicator`, default
+ * `false`). Precedence:
+ * 1. Boolean `customFlagOverrides[CUA_FG_SCREEN_INDICATOR_FLAG]`
+ * 2. Unpackaged env override `AGY_CUA_FG_SCREEN_INDICATOR=0|1`
+ * 3. Cached Mendel value `'true'` -> true; otherwise `false`.
+ */
+function isCuaFgScreenIndicatorEnabled(items, env = process.env, packaged = true) {
+    const override = customFlagOverride(items, constants_1.CUA_FG_SCREEN_INDICATOR_FLAG);
+    if (override !== undefined) {
+        return override;
+    }
+    if (!packaged) {
+        if (env.AGY_CUA_FG_SCREEN_INDICATOR === '0') {
+            return false;
+        }
+        if (env.AGY_CUA_FG_SCREEN_INDICATOR === '1') {
+            return true;
+        }
+    }
+    const saved = items?.[constants_1.CUA_FG_SCREEN_INDICATOR_FLAG];
+    return saved === true || saved === 'true';
 }

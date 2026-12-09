@@ -160,7 +160,7 @@ check(
     desktopTrayJs.includes("working: '正在处理'") &&
     desktopTrayJs.includes("label: '在 Antigravity 中查看'") &&
     desktopTrayJs.includes("label: r.status === 'needs_confirmation' ? '拒绝并停止' : '停止'") &&
-    desktopTrayJs.includes("label: '停止全部智能体'") &&
+    (desktopTrayJs.includes("label: '停止全部桌面智能体'") || desktopTrayJs.includes("label: '停止全部智能体'")) &&
     desktopTrayJs.includes("|| '智能体'"),
   true
 );

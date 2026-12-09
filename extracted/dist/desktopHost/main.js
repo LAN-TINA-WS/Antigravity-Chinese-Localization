@@ -137,10 +137,29 @@ async function runHeadless(cfg) {
         helperPath: cfg.helperPath,
         helperArgs: cfg.hubArgs,
         scriptPath: fs.existsSync(cfg.scriptPath) ? cfg.scriptPath : undefined,
+        fgStage: {
+            enabled: () => process.env.AGY_CUA_FG_STAGE_MODE === '1',
+        },
         actuatorId: (0, config_1.persistedActuatorId)(path.join(cfg.stateDir, 'desktop_endpoint_id')),
         preview: cfg.preview
             ? { rtcPath: cfg.rtcPath, maxSlots: cfg.previewSlots }
             : undefined,
+        fgScreenIndicator: {
+            enabled: () => process.env.AGY_CUA_FG_SCREEN_INDICATOR === '1',
+        },
+        bgPassthrough: {
+            enabled: () => process.env.AGY_CUA_BG_PASSTHROUGH !== '0',
+        },
+        ...(process.platform === 'darwin'
+            ? {
+                bgInput: {
+                    enabled: () => process.env.AGY_CUA_BG_INPUT === '1',
+                },
+                bgPermissive: {
+                    enabled: () => process.env.AGY_CUA_BG_PERMISSIVE === '1',
+                },
+            }
+            : {}),
         remoteView: cfg.remoteView
             ? {
                 desktopLabel: os.hostname(),

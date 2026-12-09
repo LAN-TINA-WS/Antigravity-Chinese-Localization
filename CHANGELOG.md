@@ -4,6 +4,26 @@
 
 ---
 
+<a id="v2390-2026-12-08"></a>
+## v2.39.0 (2026-12-08) — 全面适配官方 2.39.0 大版本：会话派生、新版置顶侧栏、Settings Search 中文联想、个人 Gemini API 密钥、合并权限预设、5 小时滚动限流、全界面防误译与 Material 3 控制中心
+
+### 1. 官方 v2.39.0 主进程与二进制 Fuses 全量审计与适配
+- **Electron Fuses 校验与 `icon.ico` 外置打包对齐**：核验官方 `Antigravity.exe`（`Electron/44.9.1`）Fuse 开关保持允许安全补丁；同步全新 `v2.39.0` 原版 `app.asar`（新增 `dist/computer/fgStage.js` 与 `icon.ico`、`55` 个 `dist/` 模块变更）至 `extracted/`；更新 `localize.js` 的 `packAsar` 在存在 `icon.ico` 时自动附加 `--unpack icon.ico`，避免 184 KB 多分辨率图标被重复打进包内。
+- **修复 3 处主进程托盘锚点失效（兼容 v2.38.0 / v2.39.0）**：适配 `dist/tray.js` 抽离的 `formatRunningAgentsLabel(count)` 与新增的 `offset + position` 异步 WSL 菜单插入逻辑；适配 `dist/computer/desktopTrayController.js` 顶层操作更名（`Stop all desktop agents` -> `停止全部桌面智能体`）；扩展菜单与右键菜单映射补齐 `Fork`（派生）、`Snooze`（稍后提醒）、`Auto Pin`、`Word Wrap` 等 27 项原生菜单文案。
+
+### 2. DOM 翻译引擎 P0 回归修复、全界面防误译与 Settings Search 升级
+- **退役旧版侧栏拖拽坐标劫持**：官方 `v2.39.0` 已重写变高 `slotOffsets` 拖拽测量并引入 `Pinned` 工作区分区，移除旧版 `Element.prototype.getBoundingClientRect` 覆写彻底避免置顶与未置顶项目拖放错位。
+- **修复 5 处上游文案/结构变化回归**：修复 `context-usage-panel` 单节点 `N% used`（`42% 已使用`）与任意短窗口限额（`7d limit` / `24h limit`）；修复 API Key 重启提示由 `after restarting` 改为 `after relaunching`；扩展配额复合解析器完整支持 `5-hour usage limit` 单/双/三段组合；兼容 `Always isn't offered` 新增牛津逗号与单节点形态以及 `Open {app} to review and allow this action.` 新桌面审批文案。
+- **10 类文件目录名保护（PR #144 修复 Issue #140 `@liominsb`）+ v2.39.0 新防误译护盾**：整合 PR #144 全面保护文件树、目录视图、路径面包屑、文件标题、文件标签页、FastPick 文件项与终端 CWD；进一步扩展保护 `v2.39.0` 新增的 HTML 产物划词评论卡片（`comment-card-text` / `pill-comment-anchor-text`）、新版动态终端标签与底栏（`bottom-terminal-panel-row-*` / `.agy-aux-tab-title`）、自定义会话分组（`conversation-group-header`）、分支与工作树名称、`Forked from` 父对话标题、Diff `For Turn` 原始提问及远程搜索高亮摘要（零热路径 `.textContent` 拼接），同时精准放行 `project-header-offline`（` · 离线`）正常汉化。
+- **修复左上角菜单 `Check for Updates` 漏译与组合句兄弟节点防毒化**：收紧 `Version` 动态正则仅匹配合法版本号，并在 `tryCombinedSentenceTranslation` 锚点拼句阶段强制要求存在非空静态文本节点、拒绝 `menu`/`group`/`list` 集合容器与 `DIV`/`P`/`menuitem`/`presentation` 等块级/菜单项参与无缝拼接，彻底消除菜单分组及同类并排卡片堆栈将后续英文兄弟项写入 `translatedNodes` 导致永久跳过的问题。
+- **Settings Search 通用面包屑与中文联想一键改搜**：新增通用 `Screen › Section` 面包屑拆分翻译规则一次性补齐 15+ 组多词设置路径；兼容 `v2.39.0` 单节点 `settings-search-empty`，扩充 80+ 中文设置关键词映射并在空状态非破坏性挂载一键改搜英文胶囊。
+
+### 3. Web UI v2.39.0 全量词条与控制中心升级（整合 PR #136/#137/#143/#144）
+- **Wave 1–3 全量覆盖**：补齐会话派生（Conversation Forking）、新版侧栏与 `Customize Sidebar`、合并后的 `Request Review` 权限预设（`Run commands in sandbox; ask before sensitive operations.`）与细粒度插件审批、个人 Gemini API 密钥、5 小时滚动限流、预付 AI 点数耗尽与按量付费未启用横幅、`{tier} for {org}` 许可卡片与 Unified Plan Picker、远程桌面工具与实时浏览器串流、HTML 产物评论与自动换行、自动化运行状态与冲突提示、自定义 URL 远程 MCP、桌面控制视图（Computer Use）、PixelBots（`Agent emotes` / `Aurora` / `Ember` / `Ice`）、收件箱稍后提醒（Snooze）、Notebook 执行步骤及团队智能体话题路由全套静态词条与 `$`-安全线性动态规则。
+- **控制中心 Material 3 改版与质量门禁**：整合 PR #136/#137/#143（`@liominsb`），启用 Google Material 3 界面、GitHub API 限流降级通道、纯二态且始终跟随系统深浅色的主题切换，并将启动入口更名为 `打开汉化控制中心.bat`。词典扩充至 **`6,226` 键（`0` 重复、`0` 大小写冲突）**，`app.asar.ready` 体积 **`9,266,012` 字节（`8.84 MiB`）**，全工程 **87/87 组 TDD 回归测试 100% ALL GREEN**。
+
+---
+
 <a id="v23801-2026-12-06"></a>
 ## v2.38.0.1 (2026-12-06) — 社区 PR 协同精修、上下文窗口「剩余」修正、MCP 搜索空态、引导页与会话无障碍标签全补齐
 

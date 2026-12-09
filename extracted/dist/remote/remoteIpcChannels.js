@@ -34,6 +34,7 @@ exports.REMOTE_IPC_CHANNELS = new Set([
     'window:zoom-out',
     'window:reset-zoom',
     'shell:open-external',
+    'app:relaunch',
     // extensions: refreshes the host's own plugin:// map (remoteSidecars.ts)
     'extensions:send-authorities',
     // desktopMic, read-only: the OS mic status, and its fixed settings page

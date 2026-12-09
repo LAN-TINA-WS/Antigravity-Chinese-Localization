@@ -27,8 +27,8 @@ const {
   findAvailablePatch,
 } = require('./auto-restore');
 
-const CURRENT_VERSION = '2.38.0';
-const RELEASE_VERSION = '2.38.0.1'; // 补丁发版追踪号；CURRENT_VERSION 保持与目标客户端及 app.asar.ready 一致
+const CURRENT_VERSION = '2.39.0';
+const RELEASE_VERSION = '2.39.0'; // 补丁发版追踪号；CURRENT_VERSION 保持与目标客户端及 app.asar.ready 一致
 
 function compareVersions(v1, v2) {
   const parse = (v) => {
@@ -211,7 +211,11 @@ function runAsarCli(asarArgs) {
 }
 
 function packAsar(extractDir, outputPath) {
-  runAsarCli(['pack', extractDir, outputPath, '--unpack-dir', '**/chrome-devtools-mcp/**']);
+  const args = ['pack', extractDir, outputPath, '--unpack-dir', '**/chrome-devtools-mcp/**'];
+  if (fs.existsSync(path.join(extractDir, 'icon.ico'))) {
+    args.push('--unpack', 'icon.ico');
+  }
+  runAsarCli(args);
 }
 
 // Check if Antigravity processes are running (delegates to unified strict process checker)
@@ -722,6 +726,33 @@ const menuTranslationMap = {
   'Application Menu': '应用菜单',
   'For Me': '仅自己使用',
   'For My Team': '团队共享',
+  // 2.39.0 新增会话派生、稍后提醒、新版侧栏与自动换行原生右键菜单项
+  'Fork': '派生',
+  'Fork Conversation': '派生对话',
+  'Fork in Current Folder': '在当前文件夹中派生',
+  'Fork in New Git Worktree': '在新的 Git 工作树中派生',
+  'Snooze': '稍后提醒',
+  'Snooze conversation': '稍后提醒此对话',
+  'Wake now': '立即唤醒',
+  'In 1 hour': '1 小时后',
+  'In 3 hours': '3 小时后',
+  'Tomorrow': '明天',
+  'Next week': '下周',
+  'Auto Pin': '自动置顶',
+  'Show Automations': '显示自动化',
+  'Show Plugins': '显示插件',
+  'Pin Entire Project': '置顶整个项目',
+  'Pin Entire Workspace': '置顶整个工作区',
+  'Unpin Project': '取消置顶项目',
+  'Unpin Workspace': '取消置顶工作区',
+  'Add to Chat': '添加到对话',
+  'Open parent': '打开原对话',
+  'Back to split view': '返回分屏视图',
+  'Expand full view': '展开完整视图',
+  'Close split view': '关闭分屏视图',
+  'Disable Word Wrap': '关闭自动换行',
+  'Enable Word Wrap': '开启自动换行',
+  'Toggle Word Wrap': '切换自动换行',
 };
 function translateMenu(menuItem) {
   if (typeof menuItem.label === 'string' && Object.prototype.hasOwnProperty.call(menuTranslationMap, menuItem.label)) {
@@ -759,37 +790,67 @@ function translateMenu(menuItem) {
     `if (typeof translateMenu === 'function') { menu.items.forEach(translateMenu); } electron_1.Menu.setApplicationMenu(menu);`
   );
 
-  // 4. Localize dist/tray.js (Native System Tray + Async WSL/Reopen items)
+  // 4. Localize dist/tray.js (Native System Tray + Async WSL/Reopen items, compatible with v2.38.0 & v2.39.0)
   const trayPath = path.join(targetExtractDir, 'dist', 'tray.js');
-  replaceInFile(
-    trayPath,
-    `countItem.label =
+  if (fs.existsSync(trayPath)) {
+    const trayContent = fs.readFileSync(trayPath, 'utf-8');
+    if (trayContent.includes('function formatRunningAgentsLabel(count)')) {
+      replaceInFile(
+        trayPath,
+        `function formatRunningAgentsLabel(count) {
+    return ((count > 0 ? \`\${count}\` : 'No') +
+        ' agent' +
+        (count === 1 ? '' : 's') +
+        ' running');
+}`,
+        `function formatRunningAgentsLabel(count) {
+    return count > 0 ? \`\${count} 个智能体运行中\` : '没有智能体在运行';
+}`
+      );
+    } else {
+      replaceInFile(
+        trayPath,
+        `countItem.label =
                 (count > 0 ? \`\${count}\` : 'No') +
                     ' agent' +
                     (count === 1 ? '' : 's') +
                     ' running';`,
-    `countItem.label = count > 0 ? \`\${count} 个智能体运行中\` : '没有智能体在运行';`
-  );
-  replaceInFile(
-    trayPath,
-    `contextMenu = electron_1.Menu.buildFromTemplate(actions);`,
-    `const translatedActions = actions.map(action => {
+        `countItem.label = count > 0 ? \`\${count} 个智能体运行中\` : '没有智能体在运行';`
+      );
+    }
+    replaceInFile(
+      trayPath,
+      `contextMenu = electron_1.Menu.buildFromTemplate(actions);`,
+      `const translatedActions = actions.map(action => {
         if (action.label === 'No agents running') action.label = '没有智能体在运行';
         if (action.label && action.label.startsWith('Open ')) action.label = '打开 Antigravity';
         if (action.label === 'Quit') action.label = '退出';
         return action;
     });
     contextMenu = electron_1.Menu.buildFromTemplate(translatedActions);`
-  );
-  replaceInFile(
-    trayPath,
-    '    contextMenu.insert(Math.min(position, contextMenu.items.length), new electron_1.MenuItem(options));',
-    `    if (options && typeof options === 'object') {
+    );
+    if (trayContent.includes('Math.min(offset + position, contextMenu.items.length)')) {
+      replaceInFile(
+        trayPath,
+        '    contextMenu.insert(Math.min(offset + position, contextMenu.items.length), new electron_1.MenuItem(options));',
+        `    if (options && typeof options === 'object') {
+        if (options.label === 'Connect to WSL') options = { ...options, label: '连接到 WSL' };
+        else if (options.label === 'Reopen Locally') options = { ...options, label: '在本地重新打开' };
+    }
+    contextMenu.insert(Math.min(offset + position, contextMenu.items.length), new electron_1.MenuItem(options));`
+      );
+    } else {
+      replaceInFile(
+        trayPath,
+        '    contextMenu.insert(Math.min(position, contextMenu.items.length), new electron_1.MenuItem(options));',
+        `    if (options && typeof options === 'object') {
         if (options.label === 'Connect to WSL') options = { ...options, label: '连接到 WSL' };
         else if (options.label === 'Reopen Locally') options = { ...options, label: '在本地重新打开' };
     }
     contextMenu.insert(Math.min(position, contextMenu.items.length), new electron_1.MenuItem(options));`
-  );
+      );
+    }
+  }
 
   // 5. Localize dist/loadingOverlay.js (Legacy splash text guard + v2.37.0 custom window control button tooltips/aria-labels)
   const loadingOverlayPath = path.join(targetExtractDir, 'dist', 'loadingOverlay.js');
@@ -1073,6 +1134,33 @@ const contextMenuTranslationMap = {
   'Application Menu': '应用菜单',
   'For Me': '仅自己使用',
   'For My Team': '团队共享',
+  // 2.39.0 新增会话派生、稍后提醒、新版侧栏与自动换行原生右键菜单项
+  'Fork': '派生',
+  'Fork Conversation': '派生对话',
+  'Fork in Current Folder': '在当前文件夹中派生',
+  'Fork in New Git Worktree': '在新的 Git 工作树中派生',
+  'Snooze': '稍后提醒',
+  'Snooze conversation': '稍后提醒此对话',
+  'Wake now': '立即唤醒',
+  'In 1 hour': '1 小时后',
+  'In 3 hours': '3 小时后',
+  'Tomorrow': '明天',
+  'Next week': '下周',
+  'Auto Pin': '自动置顶',
+  'Show Automations': '显示自动化',
+  'Show Plugins': '显示插件',
+  'Pin Entire Project': '置顶整个项目',
+  'Pin Entire Workspace': '置顶整个工作区',
+  'Unpin Project': '取消置顶项目',
+  'Unpin Workspace': '取消置顶工作区',
+  'Add to Chat': '添加到对话',
+  'Open parent': '打开原对话',
+  'Back to split view': '返回分屏视图',
+  'Expand full view': '展开完整视图',
+  'Close split view': '关闭分屏视图',
+  'Disable Word Wrap': '关闭自动换行',
+  'Enable Word Wrap': '开启自动换行',
+  'Toggle Word Wrap': '切换自动换行',
 };
 function translateContextLabel(lbl) {
   if (!lbl) return '';
@@ -2132,11 +2220,28 @@ function describeSshConfigProblem(file, { what, why, fix }) {
         click: () => a.stop(r.actorId),
     });`
     );
-    replaceInFile(
-      desktopTrayCtrlPath,
-      `        { id: exports.TRAY_STOP_ALL_ID, label: 'Stop all agents', click: () => a.stopAll() },`,
-      `        { id: exports.TRAY_STOP_ALL_ID, label: '停止全部智能体', click: () => a.stopAll() },`
-    );
+    const desktopTrayContent = fs.readFileSync(desktopTrayCtrlPath, 'utf-8');
+    if (desktopTrayContent.includes("label: 'Stop all desktop agents'") || desktopTrayContent.includes("label: '停止全部桌面智能体'")) {
+      replaceInFile(
+        desktopTrayCtrlPath,
+        `        {
+            id: exports.TRAY_STOP_ALL_ID,
+            label: 'Stop all desktop agents',
+            click: () => a.stopAll(),
+        },`,
+        `        {
+            id: exports.TRAY_STOP_ALL_ID,
+            label: '停止全部桌面智能体',
+            click: () => a.stopAll(),
+        },`
+      );
+    } else {
+      replaceInFile(
+        desktopTrayCtrlPath,
+        `        { id: exports.TRAY_STOP_ALL_ID, label: 'Stop all agents', click: () => a.stopAll() },`,
+        `        { id: exports.TRAY_STOP_ALL_ID, label: '停止全部智能体', click: () => a.stopAll() },`
+      );
+    }
   }
 
   // 26. Patch dist/utils.js (为 Swarm 等 plugin:// 跨域侧栏子框架复用 preload DOM 汉化引擎)

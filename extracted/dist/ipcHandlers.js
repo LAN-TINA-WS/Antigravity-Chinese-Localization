@@ -73,6 +73,7 @@ const guestNetworkController_1 = require("./guestNetworkController");
 const guestWebMcpController_1 = require("./guestWebMcpController");
 const windowBackends_1 = require("./remote/windowBackends");
 const remoteWindowSecurity_1 = require("./remote/remoteWindowSecurity");
+const signInReturn_1 = require("./remote/signInReturn");
 function isMainFramePromptCaller(event) {
     const s = event?.sender;
     return Boolean(s &&
@@ -644,6 +645,38 @@ function registerIpcHandlers(storageManager, deps = {}) {
     electron_1.ipcMain.handle('window:zoom-in', (event) => zoom(event, 'in'));
     electron_1.ipcMain.handle('window:zoom-out', (event) => zoom(event, 'out'));
     electron_1.ipcMain.handle('window:reset-zoom', (event) => zoom(event, 'reset'));
+    let relaunching = false;
+    electron_1.ipcMain.handle('app:relaunch', async (event) => {
+        const isRemoteAuthorized = Boolean((0, windowBackends_1.remoteBackendOf)(event?.sender)) &&
+            !event.sender?.isDestroyed?.() &&
+            Boolean(event.senderFrame) &&
+            event.senderFrame === event.sender.mainFrame;
+        if (!(0, utils_1.isLocalHubTopFrame)(event) && !isRemoteAuthorized) {
+            return;
+        }
+        if ((0, remoteWindowSecurity_1.isRemoteContents)(event.sender)) {
+            await deps.restartRemoteServer?.(event.sender);
+            return;
+        }
+        if (relaunching) {
+            return;
+        }
+        relaunching = true;
+        (0, utils_1.setShowQuitConfirmation)(false);
+        const protocol = (0, signInReturn_1.protocolSchemeFor)(electron_1.app.getName());
+        const args = process.argv.slice(1).filter((a) => {
+            const lower = a.toLowerCase();
+            if (lower.startsWith('antigravity://') ||
+                lower.startsWith('antigravity-insiders://') ||
+                (protocol && lower.startsWith(`${protocol}://`)) ||
+                a.startsWith('--ssh-host=')) {
+                return false;
+            }
+            return true;
+        });
+        electron_1.app.relaunch({ args });
+        electron_1.app.quit();
+    });
     // Auto-updater manual check
     localOnly('updater:check-for-updates', () => {
         (0, updater_1.checkForUpdates)(true);
@@ -763,6 +796,26 @@ function registerIpcHandlers(storageManager, deps = {}) {
             return false;
         }
         return (0, webviewBrowser_1.resolveTrackedWebviewDownload)(senderId, downloadId, approve);
+    });
+    localOnly('webview:download-image', (event, webContentsId, url) => {
+        let senderId;
+        try {
+            senderId = assertTopLevelSenderId(event, 'webview:download-image');
+        }
+        catch {
+            return false;
+        }
+        if (typeof webContentsId !== 'number' ||
+            !Number.isInteger(webContentsId) ||
+            webContentsId <= 0 ||
+            typeof url !== 'string') {
+            return false;
+        }
+        const wc = electron_1.webContents.fromId(webContentsId);
+        if (!wc || !(0, webviewBrowser_1.isOwnedBrowserGuestWebContents)(wc, senderId)) {
+            return false;
+        }
+        return (0, webviewBrowser_1.downloadWebviewImage)(wc, url);
     });
     localOnly('dialog:select-download-dir', async (event, defaultPath) => {
         assertTopLevelSenderId(event, 'dialog:select-download-dir');
@@ -1376,6 +1429,33 @@ const contextMenuTranslationMap = {
   'Application Menu': '应用菜单',
   'For Me': '仅自己使用',
   'For My Team': '团队共享',
+  // 2.39.0 新增会话派生、稍后提醒、新版侧栏与自动换行原生右键菜单项
+  'Fork': '派生',
+  'Fork Conversation': '派生对话',
+  'Fork in Current Folder': '在当前文件夹中派生',
+  'Fork in New Git Worktree': '在新的 Git 工作树中派生',
+  'Snooze': '稍后提醒',
+  'Snooze conversation': '稍后提醒此对话',
+  'Wake now': '立即唤醒',
+  'In 1 hour': '1 小时后',
+  'In 3 hours': '3 小时后',
+  'Tomorrow': '明天',
+  'Next week': '下周',
+  'Auto Pin': '自动置顶',
+  'Show Automations': '显示自动化',
+  'Show Plugins': '显示插件',
+  'Pin Entire Project': '置顶整个项目',
+  'Pin Entire Workspace': '置顶整个工作区',
+  'Unpin Project': '取消置顶项目',
+  'Unpin Workspace': '取消置顶工作区',
+  'Add to Chat': '添加到对话',
+  'Open parent': '打开原对话',
+  'Back to split view': '返回分屏视图',
+  'Expand full view': '展开完整视图',
+  'Close split view': '关闭分屏视图',
+  'Disable Word Wrap': '关闭自动换行',
+  'Enable Word Wrap': '开启自动换行',
+  'Toggle Word Wrap': '切换自动换行',
 };
 function translateContextLabel(lbl) {
   if (!lbl) return '';

@@ -3,7 +3,7 @@
  * @fileoverview Computer use in the macOS menu bar (P0-2): while any agent is
  * using the computer, the Hub's status item shows how many (or `⚠ N` for
  * agents waiting on the user) and its menu gets a computer-use section:
- * `Stop all agents` first, then the agents (attention first; flat rows for
+ * `Stop all desktop agents` first, then the agents (attention first; flat rows for
  * up to three, a submenu each for four or more) with Review in Hub and Stop.
  *
  * Attention (an agent waiting on a permission or confirmation card) comes
@@ -17,7 +17,7 @@
  * Invariants (security review P0-2, items 11 to 15):
  * - Nothing here approves anything: `Review in Hub` only brings the Hub
  *   forward. An agent waiting on a confirmation gets `Deny & Stop` (a Stop).
- * - `Stop all agents` is a fixed top-level item with a fixed label; agent
+ * - `Stop all desktop agents` is a fixed top-level item with a fixed label; agent
  *   and app names are sanitized, capped and only ever shown inside a fixed
  *   row format, so a label can't pose as it.
  * - Every action is keyed by actor id and idempotent: a repeated click while
@@ -160,7 +160,11 @@ function rowItems(r, a) {
  */
 function trayMenuTemplate(rows, a) {
     const out = [
-        { id: exports.TRAY_STOP_ALL_ID, label: '停止全部智能体', click: () => a.stopAll() },
+        {
+            id: exports.TRAY_STOP_ALL_ID,
+            label: '停止全部桌面智能体',
+            click: () => a.stopAll(),
+        },
     ];
     if (rows.length <= exports.TRAY_FLAT_ROWS_MAX) {
         for (const r of rows) {

@@ -55,7 +55,10 @@ function assertWindowsOptions(o) {
         o.confirmation ? 'sensitive-action confirmation' : '',
         o.appPolicy ? 'app policies' : '',
         o.bgInput ? 'background input' : '',
+        o.bgPermissive ? 'permissive background input' : '',
         o.axDiff ? 'AX snapshot diffs' : '',
+        o.fgStage ? 'foreground stage mode' : '',
+        o.fgScreenIndicator ? 'foreground screen indicator' : '',
     ].filter(Boolean);
     if (unsupported.length) {
         throw new Error(`the Windows desktop host does not support ${unsupported.join(', ')}`);
@@ -124,6 +127,7 @@ function focusEventLine(m) {
 const TYPING_OPS = new Set([
     'ax_set_value',
     'ax_key',
+    'ax_type',
     'type',
     'key',
 ]);
@@ -179,8 +183,8 @@ function typingActivity(m, agents, opts) {
 }
 /**
  * Kinds accepted by AUIT liveview `model.ts` `INTENTS` for pre-action
- * `cursor_start` (cl/1033440212). Excludes `ax_set_value` (progressive typing
- * chunks + 2-pt insertion carets stay unphased) and `drag` (`from -> to` stays
+ * `cursor_start` (cl/1033440212) and live `cursor_step` updates. Excludes
+ * `ax_set_value` (progressive typing chunks + 2-pt insertion carets stay
  * unphased).
  */
 const CURSOR_START_KINDS = new Set([
@@ -194,6 +198,7 @@ const CURSOR_START_KINDS = new Set([
     'ax_scroll',
     'scroll',
     'move',
+    'drag',
     'pointer',
 ]);
 /** Caps mirroring AUIT `model.ts` `MAX_TRAVEL_MS` / `MAX_PRESS_MS`. */
@@ -233,7 +238,8 @@ function isDisplayStreamForCursorStart(actorId, rawAppId, streams, previewTarget
  * - Drops stopped or paused agents (matching `ComputerActuatorHandler`'s
  *   `phase: 'end'` suppression).
  * - Maps helper `"window_click"` to `"click"` (matching `phase: 'end'`).
- * - Excludes `"ax_set_value"` and `"drag"` (kept unphased).
+ * - Excludes `"ax_set_value"` (kept unphased).
+ * - Includes `"drag"` (`cursor_start` at `from`, followed by `cursor_step` updates).
  * - Foreground `cursor_start` without an `app_id` — or when the actor is on a
  *   `display`-mode stream — emits `kind: 'pointer'` with `appId` omitted so
  *   AUIT matches `stream.actorId` and never inherits a stale previous `appId`
@@ -329,6 +335,7 @@ function startDesktopHost(o) {
             idleProbe: o.idleProbe,
             onHelperGrants: o.onHelperGrants,
             ...(o.bgInput ? { bgInput: o.bgInput.enabled, log } : {}),
+            ...(o.bgPermissive ? { bgPermissive: o.bgPermissive.enabled, log } : {}),
         });
     /**
      * The agents' targets (the preview and the app lock): only the Mac surface
@@ -449,17 +456,65 @@ function startDesktopHost(o) {
      * the user stopped, paused or took over. Declared before the registration,
      * whose first state push already syncs it.
      */
+    const bgPassthrough = o.bgPassthrough;
+    const fgStage = o.fgStage;
+    const fgScreenIndicator = o.fgScreenIndicator;
     const appLock = new appLock_1.AppLockSync(
     // Only the Mac helper has app locks: on Windows nothing is sent.
-    macHelperOnly, () => (0, appLock_1.appLocksFor)({
+    macHelperOnly, (bgPassthrough) => (0, appLock_1.appLocksFor)({
         targets: previews?.previewTargets() ?? [],
         agents: latest?.agents ?? [],
         connected: latest?.connected ?? false,
         paused: latest?.paused ?? false,
         userStopped,
         userControl: (id) => takeovers.has(id),
+        bgPassthrough: bgPassthrough ?? true,
         nowMs: Date.now(),
-    }), log);
+    }), log, {
+        ...(bgPassthrough ? { bgPassthrough: () => bgPassthrough.enabled() } : {}),
+        ...(fgStage
+            ? {
+                fgStage: () => {
+                    const enabled = fgStage.enabled();
+                    return {
+                        enabled,
+                        controller: fgStage.controller,
+                        state: (0, appLock_1.fgStageFor)({
+                            enabled,
+                            targets: previews?.previewTargets() ?? [],
+                            agents: latest?.agents ?? [],
+                            agentMode: latest?.mode,
+                            connected: latest?.connected ?? false,
+                            paused: latest?.paused ?? false,
+                            userStopped,
+                            userControl: (id) => takeovers.has(id),
+                        }),
+                    };
+                },
+            }
+            : {}),
+        ...(fgScreenIndicator
+            ? {
+                fgIndicator: () => {
+                    const enabled = fgScreenIndicator.enabled();
+                    return {
+                        enabled,
+                        state: (0, appLock_1.fgScreenIndicatorFor)({
+                            enabled,
+                            targets: previews?.previewTargets() ?? [],
+                            agents: latest?.agents ?? [],
+                            agentMode: latest?.mode,
+                            appName: latest?.appName,
+                            connected: latest?.connected ?? false,
+                            paused: latest?.paused ?? false,
+                            userStopped,
+                            userControl: (id) => takeovers.has(id),
+                        }),
+                    };
+                },
+            }
+            : {}),
+    });
     const handBack = async (actorId) => {
         // Pause / Resume / Hand back removed: Take over terminates the subagent.
         log(`[DesktopHost] handBack(${actorId}) ignored (Take over stops the agent; prompt the main agent to resume)`);
@@ -692,6 +747,7 @@ function startDesktopHost(o) {
         }
     };
     helper.onEvent('cursor_start', (m) => forwardCursorPhase(m, 'start'));
+    helper.onEvent('cursor_step', (m) => forwardCursorPhase(m, 'end'));
     helper.onEvent('cursor_end', (m) => forwardCursorPhase(m, 'end'));
     // The app lock: the set follows the agents' targets; a (re)started helper
     // holds none, so it gets the set again. Take over on a lock panel is the
@@ -701,6 +757,9 @@ function startDesktopHost(o) {
     helper.onReady(() => {
         appLock.resend();
         cursorColors.resend();
+    });
+    helper.onEvent('fg_stage_skipped', () => {
+        appLock.markFgStageSkipped();
     });
     helper.onEvent('app_lock_takeover', (m) => {
         (0, appLock_1.handleAppLockTakeover)(m, {
@@ -757,6 +816,7 @@ function startDesktopHost(o) {
         resume,
         revokeViewerDevice: (id) => viewer?.revokeDevice(id) ?? false,
         setScreenLocked: (l) => sender?.setScreenLocked(l),
+        syncAppLocks: () => appLock.sync(),
         stop: async () => {
             if (stopped) {
                 return;

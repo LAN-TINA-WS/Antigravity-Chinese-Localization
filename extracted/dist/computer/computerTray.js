@@ -6,7 +6,7 @@
  * agent starts waiting on the user while no Hub window is focused, and an
  * optional global Stop all shortcut.
  *
- * Off unless `enable-agy-hub-cua-tray` is on (gate.ts). Stop and Stop all go
+ * Default on for Insiders (`enable-agy-hub-cua-tray: false` opts out; gate.ts). Stop and Stop all go
  * through the same host paths as the Agents pane (DesktopHost.stopAll /
  * stopAgent, the global USER_STOP path), so they don't depend on the
  * renderer.

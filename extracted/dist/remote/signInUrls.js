@@ -22,6 +22,8 @@ const LS_GOOGLE_SCOPES = [
     'https://www.googleapis.com/auth/cclog',
     'https://www.googleapis.com/auth/experimentsandconfigs',
 ];
+/** Single scope of Unified Google Login (code_assist_client/unified_token.go). */
+const LS_UNIFIED_SCOPES = ['https://www.googleapis.com/auth/flexible-api'];
 /** The LS's clients (language_server/code_assist_client, auth_client). */
 const SIGN_IN_CLIENTS = [
     {
@@ -29,15 +31,17 @@ const SIGN_IN_CLIENTS = [
         origin: 'https://accounts.google.com',
         paths: ['/o/oauth2/auth', '/o/oauth2/v2/auth'],
         clientId: '1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com',
-        scopes: [...LS_GOOGLE_SCOPES, 'https://www.googleapis.com/auth/aicode'],
+        scopeSets: [
+            [...LS_GOOGLE_SCOPES, 'https://www.googleapis.com/auth/aicode'],
+        ],
         prompt: 'consent',
     },
     {
-        // Google Cloud (business) accounts.
+        // Google Cloud (business) accounts and Unified Google Login (flexible-api).
         origin: 'https://accounts.google.com',
         paths: ['/o/oauth2/auth', '/o/oauth2/v2/auth'],
         clientId: '884354919052-36trc1jjb3tguiac32ov6cod268c5blh.apps.googleusercontent.com',
-        scopes: LS_GOOGLE_SCOPES,
+        scopeSets: [LS_GOOGLE_SCOPES, LS_UNIFIED_SCOPES],
         prompt: 'consent',
     },
     {
@@ -48,12 +52,14 @@ const SIGN_IN_CLIENTS = [
         paths: ['/authorize'],
         // The LS's BusinessWIFOAuthClientID, verbatim: the 9-character group is real.
         clientId: 'a2a6f0e3e-3ff0-462b-869a-47277df4c806',
-        scopes: [
-            'https://www.googleapis.com/auth/cloud-platform',
-            'openid',
-            'email',
-            'profile',
-            'offline_access',
+        scopeSets: [
+            [
+                'https://www.googleapis.com/auth/cloud-platform',
+                'openid',
+                'email',
+                'profile',
+                'offline_access',
+            ],
         ],
         prompt: undefined,
     },
@@ -112,7 +118,8 @@ function classifyOpenUrl(url) {
     const promptOk = client.prompt === undefined
         ? !params.has('prompt') && WIF_PROVIDER_NAME.test(provider ?? '')
         : params.get('prompt') === client.prompt && provider === undefined;
-    if (!promptOk || !hasExactScopes(params.get('scope'), client.scopes)) {
+    if (!promptOk ||
+        !client.scopeSets.some((expected) => hasExactScopes(params.get('scope'), expected))) {
         return undefined;
     }
     const state = params.get('state');

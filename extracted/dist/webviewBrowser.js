@@ -1,12 +1,16 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.MAX_INLINE_PDF_DOWNLOAD_BYTES = exports.APPROVED_REDOWNLOAD_TOKEN_TTL_MS = exports.HUMAN_DOWNLOAD_AFTER_RELEASE_ACTIVATION_WINDOW_MS = exports.EXTERNAL_LAUNCH_DEDUPE_WINDOW_MS = exports.MIN_EXTERNAL_LAUNCH_INTERVAL_MS = exports.POPUP_USER_ACTIVATION_WINDOW_MS = exports.MIN_POPUP_INTERVAL_MS = exports.MAX_CONCURRENT_POPUPS_PER_WEBVIEW = exports.MAX_PENDING_APPROVALS_PER_GUEST = exports.MAX_DOWNLOAD_URL_CHAIN_ENTRY_LENGTH = exports.MAX_DOWNLOAD_URL_CHAIN_ENTRIES = exports.WEBVIEW_DOWNLOAD_PROGRESS_CHANNEL = exports.WEBVIEW_FAVICON_UPDATED_CHANNEL = exports.WEBVIEW_OPEN_NEW_TAB_CHANNEL = exports.AGENT_DOWNLOAD_APPROVAL_TIMEOUT_MS = void 0;
+exports.MAX_INLINE_PDF_DOWNLOAD_BYTES = exports.APPROVED_REDOWNLOAD_TOKEN_TTL_MS = exports.HUMAN_IMAGE_DOWNLOAD_TTL_MS = exports.MAX_DATA_IMAGE_URL_LENGTH = exports.HUMAN_DOWNLOAD_AFTER_RELEASE_ACTIVATION_WINDOW_MS = exports.EXTERNAL_LAUNCH_DEDUPE_WINDOW_MS = exports.MIN_EXTERNAL_LAUNCH_INTERVAL_MS = exports.POPUP_USER_ACTIVATION_WINDOW_MS = exports.MIN_POPUP_INTERVAL_MS = exports.MAX_CONCURRENT_POPUPS_PER_WEBVIEW = exports.MAX_PENDING_APPROVALS_PER_GUEST = exports.MAX_DOWNLOAD_URL_CHAIN_ENTRY_LENGTH = exports.MAX_DOWNLOAD_URL_CHAIN_ENTRIES = exports.WEBVIEW_DOWNLOAD_PROGRESS_CHANNEL = exports.WEBVIEW_FAVICON_UPDATED_CHANNEL = exports.WEBVIEW_OPEN_NEW_TAB_CHANNEL = exports.AGENT_DOWNLOAD_APPROVAL_TIMEOUT_MS = void 0;
 exports.isExternalOnlyAuthUrl = isExternalOnlyAuthUrl;
 exports.isOAuthPopupUrl = isOAuthPopupUrl;
 exports.validateWebviewNavigationUrl = validateWebviewNavigationUrl;
 exports.isPopupWindowRequest = isPopupWindowRequest;
 exports.parsePopupWindowDimensions = parsePopupWindowDimensions;
 exports.clearWebviewFaviconCacheForTesting = clearWebviewFaviconCacheForTesting;
+exports.isAllowedBrowserImageDownloadUrl = isAllowedBrowserImageDownloadUrl;
+exports.buildImageDownloadReferer = buildImageDownloadReferer;
+exports.normalizeHumanImageAttributionUrl = normalizeHumanImageAttributionUrl;
+exports.downloadWebviewImage = downloadWebviewImage;
 exports.stripGuestElectronUserAgentToken = stripGuestElectronUserAgentToken;
 exports.isOwnedBrowserGuestWebContents = isOwnedBrowserGuestWebContents;
 exports.clearTrackedWebviewDownloadsForTesting = clearTrackedWebviewDownloadsForTesting;
@@ -852,6 +856,213 @@ const configuredWebviewLastInputActivationMsById = new Map();
 exports.HUMAN_DOWNLOAD_AFTER_RELEASE_ACTIVATION_WINDOW_MS = 10000;
 const configuredDownloadSessions = new WeakSet();
 const inFlightInlinePdfDownloads = new Map();
+/** Maximum string length accepted for inline `data:image/` save requests. */
+exports.MAX_DATA_IMAGE_URL_LENGTH = 20 * 1024 * 1024;
+/** TTL for attributing a human `downloadURL` call to its `will-download` event. */
+exports.HUMAN_IMAGE_DOWNLOAD_TTL_MS = 30000;
+const MAX_IN_FLIGHT_HUMAN_IMAGE_DOWNLOADS = 32;
+const DATA_IMAGE_URL_PREFIX_RE = /^data:image\/[a-z0-9.+-]+(?:;[^,]*)?,/i;
+const inFlightHumanImageDownloads = [];
+function removeInFlightHumanImageDownload(entry) {
+    const idx = inFlightHumanImageDownloads.indexOf(entry);
+    if (idx >= 0) {
+        inFlightHumanImageDownloads.splice(idx, 1);
+    }
+    if (entry.timer !== undefined) {
+        clearTimeout(entry.timer);
+        entry.timer = undefined;
+    }
+    const dispose = entry.disposeDestroy;
+    entry.disposeDestroy = undefined;
+    dispose?.();
+}
+/**
+ * Validates that `rawUrl` is a safe image URL that a human context-menu
+ * "Save Image" action may download (`http:`, `https:`, `data:image/` up to
+ * {@link MAX_DATA_IMAGE_URL_LENGTH}, or `blob:http(s):`).
+ */
+function isAllowedBrowserImageDownloadUrl(rawUrl) {
+    if (typeof rawUrl !== 'string') {
+        return false;
+    }
+    const trimmed = rawUrl.trim();
+    if (!trimmed || trimmed.includes('\0')) {
+        return false;
+    }
+    if (/^data:/i.test(trimmed)) {
+        if (trimmed.length > exports.MAX_DATA_IMAGE_URL_LENGTH) {
+            return false;
+        }
+        const commaIdx = trimmed.indexOf(',');
+        if (commaIdx < 0) {
+            return false;
+        }
+        const header = trimmed.slice(0, commaIdx + 1).replace(/[\t\r\n]+/g, '');
+        return DATA_IMAGE_URL_PREFIX_RE.test(header);
+    }
+    let parsed;
+    try {
+        parsed = new URL(trimmed);
+    }
+    catch {
+        return false;
+    }
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return Boolean(parsed.hostname);
+    }
+    if (parsed.protocol === 'blob:') {
+        try {
+            const inner = new URL(trimmed.slice('blob:'.length));
+            return ((inner.protocol === 'http:' || inner.protocol === 'https:') &&
+                Boolean(inner.hostname));
+        }
+        catch {
+            return false;
+        }
+    }
+    return false;
+}
+/**
+ * Builds a `strict-origin` `Referer` header for HTTP(S) image fetches (omitted
+ * on HTTPS-to-HTTP downgrades and on `data:` / `blob:` URLs) so CDN hotlink
+ * checks pass without leaking query strings from the hosting page URL.
+ */
+function buildImageDownloadReferer(imageUrl, pageUrl) {
+    if (typeof pageUrl !== 'string' || !pageUrl.trim()) {
+        return undefined;
+    }
+    let target;
+    let page;
+    try {
+        target = new URL(imageUrl);
+        page = new URL(pageUrl.trim());
+    }
+    catch {
+        return undefined;
+    }
+    if ((target.protocol !== 'http:' && target.protocol !== 'https:') ||
+        (page.protocol !== 'http:' && page.protocol !== 'https:') ||
+        !page.hostname) {
+        return undefined;
+    }
+    if (page.protocol === 'https:' && target.protocol === 'http:') {
+        return undefined;
+    }
+    return `${page.origin}/`;
+}
+/**
+ * Canonicalizes a URL for human image download attribution so Chromium `GURL`
+ * normalization (lowercased scheme/host, stripped `#fragment`, and stripped
+ * ASCII `\t`/`\r`/`\n` in `data:` URIs) still matches `will-download`. Hashes
+ * `data:` URIs with SHA-256 so stalled downloads never hold multi-MB inline
+ * strings in memory until TTL.
+ */
+function normalizeHumanImageAttributionUrl(rawUrl) {
+    const trimmed = rawUrl.trim();
+    if (/^data:/i.test(trimmed)) {
+        const stripped = trimmed.replace(/[\t\r\n]+/g, '');
+        const canonical = `data:${stripped.slice('data:'.length)}`;
+        return `data-sha256:${(0, crypto_1.createHash)('sha256').update(canonical).digest('hex')}`;
+    }
+    if (/^https?:/i.test(trimmed)) {
+        try {
+            const parsed = new URL(trimmed);
+            parsed.hash = '';
+            return parsed.href;
+        }
+        catch {
+            return trimmed;
+        }
+    }
+    return trimmed;
+}
+function consumeInFlightHumanImageDownload(guestSession, rawWcId, openerWcId, 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+item) {
+    if (inFlightHumanImageDownloads.length === 0) {
+        return undefined;
+    }
+    const rawUrls = collectItemCandidateUrls(item);
+    if (rawUrls.size === 0) {
+        return undefined;
+    }
+    const urls = new Set();
+    for (const u of rawUrls) {
+        urls.add(normalizeHumanImageAttributionUrl(u));
+    }
+    for (const entry of inFlightHumanImageDownloads) {
+        const sameGuest = entry.webContentsId === rawWcId ||
+            entry.webContentsId === openerWcId ||
+            (rawWcId <= 0 && openerWcId <= 0);
+        if (entry.guestSession === guestSession &&
+            sameGuest &&
+            urls.has(entry.targetUrl)) {
+            removeInFlightHumanImageDownload(entry);
+            return entry;
+        }
+    }
+    return undefined;
+}
+/**
+ * Starts a human-initiated image download from an owned built-in browser guest
+ * (`<webview>` or `WebContentsView`), recording a short-lived attribution entry
+ * so Electron's `will-download` event (which passes `webContents === null` for
+ * `downloadURL`) routes progress to the owning window's Downloads drawer.
+ */
+function downloadWebviewImage(wc, rawUrl) {
+    if (!wc ||
+        wc.isDestroyed?.() ||
+        typeof wc.downloadURL !== 'function' ||
+        !wc.session ||
+        !isAllowedBrowserImageDownloadUrl(rawUrl)) {
+        return false;
+    }
+    const trimmedUrl = rawUrl.trim();
+    if (isAgentAssociatedGuest(wc.id)) {
+        return false;
+    }
+    const host = hostByGuestContents.get(wc) ?? wc.hostWebContents;
+    if (!host || host.isDestroyed()) {
+        return false;
+    }
+    // Ensure the per-partition download router is attached (idempotent).
+    ensureSessionDownloadListener(wc.session);
+    while (inFlightHumanImageDownloads.length >= MAX_IN_FLIGHT_HUMAN_IMAGE_DOWNLOADS) {
+        const oldest = inFlightHumanImageDownloads[0];
+        if (!oldest) {
+            break;
+        }
+        removeInFlightHumanImageDownload(oldest);
+    }
+    const entry = {
+        guestSession: wc.session,
+        targetUrl: normalizeHumanImageAttributionUrl(trimmedUrl),
+        webContentsId: wc.id,
+        ownerGuestWc: wc,
+        ownerHost: host,
+    };
+    const cleanup = () => {
+        removeInFlightHumanImageDownload(entry);
+    };
+    entry.timer = setTimeout(cleanup, exports.HUMAN_IMAGE_DOWNLOAD_TTL_MS);
+    entry.timer.unref?.();
+    entry.disposeDestroy = onContentsDestroyed(wc, cleanup);
+    inFlightHumanImageDownloads.push(entry);
+    const referer = buildImageDownloadReferer(trimmedUrl, wc.getURL?.());
+    try {
+        if (referer) {
+            wc.downloadURL(trimmedUrl, { headers: { Referer: referer } });
+        }
+        else {
+            wc.downloadURL(trimmedUrl);
+        }
+        return true;
+    }
+    catch {
+        removeInFlightHumanImageDownload(entry);
+        return false;
+    }
+}
 const hostByGuestContents = new WeakMap();
 const configuredUserAgentSessions = new WeakSet();
 /**
@@ -1119,6 +1330,13 @@ function clearTrackedWebviewDownloadsForTesting() {
     trackedDownloadsById.clear();
     pendingApprovalCountByGuestWcId.clear();
     approvedRedownloadTokens.clear();
+    while (inFlightHumanImageDownloads.length > 0) {
+        const entry = inFlightHumanImageDownloads[0];
+        if (!entry) {
+            break;
+        }
+        removeInFlightHumanImageDownload(entry);
+    }
     (0, webviewDownloadRouting_1.clearAgentControlTombstonesForTesting)();
     (0, webviewDownloadRouting_1.clearAgentControlledGuestsForTesting)();
     droppedInlinePdfUrlTombstones.clear();
@@ -1623,6 +1841,9 @@ function ensureSessionDownloadListener(guestSession) {
         const liveRawArmedDir = rawWcId > 0 ? (0, webviewDownloadRouting_1.getArmedGuestDownloadDirectory)(rawWcId) : undefined;
         const liveOpenerArmedDir = openerWcId > 0 ? (0, webviewDownloadRouting_1.getArmedGuestDownloadDirectory)(openerWcId) : undefined;
         const inlinePdfMatch = consumeInFlightInlinePdfArmedDir(guestSession, rawWcId, openerWcId, item);
+        const humanImageMatch = inlinePdfMatch
+            ? undefined
+            : consumeInFlightHumanImageDownload(guestSession, rawWcId, openerWcId, item);
         const isArmedGuestOrOpener = Boolean(liveRawArmedDir || liveOpenerArmedDir || inlinePdfMatch);
         const isConfiguredTopLevelGuest = Boolean(wc &&
             typeof wc === 'object' &&
@@ -1633,26 +1854,37 @@ function ensureSessionDownloadListener(guestSession) {
                     (Boolean(liveOpenerArmedDir) ||
                         inlinePdfMatch?.armedOwnerWcId === openerWcId)))
             ? openerWcId
-            : rawWcId || openerWcId || inlinePdfMatch?.armedOwnerWcId || 0;
+            : rawWcId ||
+                openerWcId ||
+                inlinePdfMatch?.armedOwnerWcId ||
+                humanImageMatch?.webContentsId ||
+                0;
         const inlineOwnerWc = inlinePdfMatch?.ownerGuestWc &&
             !inlinePdfMatch.ownerGuestWc.isDestroyed?.()
             ? inlinePdfMatch.ownerGuestWc
+            : undefined;
+        const humanImageOwnerHost = humanImageMatch?.ownerHost && !humanImageMatch.ownerHost.isDestroyed?.()
+            ? humanImageMatch.ownerHost
             : undefined;
         const host = (wc && typeof wc === 'object' ? hostByGuestContents.get(wc) : null) ??
             (isWcAlive ? wc.hostWebContents : undefined) ??
             (openerWc ? hostByGuestContents.get(openerWc) : null) ??
             openerWc?.hostWebContents ??
             (inlineOwnerWc ? hostByGuestContents.get(inlineOwnerWc) : null) ??
-            inlineOwnerWc?.hostWebContents;
+            inlineOwnerWc?.hostWebContents ??
+            humanImageOwnerHost;
         const closeInitialDownloadPopup = (0, webviewDownloadRouting_1.prepareChildPopupDownloadCleanup)(wc);
         const id = `dl-${(0, crypto_1.randomUUID)()}`;
         const buildPayload = (state, savePath, agent) => {
-            const url = item?.getURL?.() ?? '';
+            const rawUrl = item?.getURL?.() ?? '';
+            const url = typeof rawUrl === 'string'
+                ? rawUrl.slice(0, exports.MAX_DOWNLOAD_URL_CHAIN_ENTRY_LENGTH)
+                : '';
             const payload = {
                 id,
                 webContentsId,
                 url,
-                urlChain: getDownloadUrlChain(item, url),
+                urlChain: getDownloadUrlChain(item, rawUrl),
                 filename: item?.getFilename?.() ?? '',
                 receivedBytes: item?.getReceivedBytes?.() ?? 0,
                 totalBytes: item?.getTotalBytes?.() ?? 0,
@@ -1690,6 +1922,8 @@ function ensureSessionDownloadListener(guestSession) {
         if (!isArmedGuestOrOpener &&
             (isAgentAssociatedGuest(rawWcId) ||
                 isAgentAssociatedGuest(openerWcId) ||
+                (humanImageMatch !== undefined &&
+                    isAgentAssociatedGuest(humanImageMatch.webContentsId)) ||
                 (rawWcId <= 0 &&
                     openerWcId <= 0 &&
                     consumeDroppedInlinePdfTombstone(guestSession, item)))) {
@@ -1721,6 +1955,7 @@ function ensureSessionDownloadListener(guestSession) {
                 openerWebContentsId: openerWcId,
                 fallbackArmedDir: inlinePdfMatch?.capturedArmedDir,
                 rawFilename: item?.getFilename?.(),
+                mimeType: item?.getMimeType?.(),
             });
             // Agent downloads never write executables or active local markup to disk.
             const isBlockedAgentFormat = target?.isAgentDownload === true &&
@@ -1822,7 +2057,9 @@ function ensureSessionDownloadListener(guestSession) {
                     const payload = {
                         id,
                         webContentsId,
-                        url: snapshot.url,
+                        url: typeof snapshot.url === 'string'
+                            ? snapshot.url.slice(0, exports.MAX_DOWNLOAD_URL_CHAIN_ENTRY_LENGTH)
+                            : '',
                         urlChain: snapshot.urlChain,
                         filename: snapshot.filename,
                         receivedBytes: activeItem?.getReceivedBytes?.() ?? 0,

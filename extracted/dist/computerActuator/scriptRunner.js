@@ -79,7 +79,7 @@ exports.STDERR_HEAD_BYTES = 2 * 1024;
 /** Cap for `message` and `stack` of a script error, in UTF-8 bytes. */
 exports.MAX_SCRIPT_ERROR_TEXT_BYTES = 2 * 1024;
 /** Default wall-clock limit for one script. */
-exports.DEFAULT_SCRIPT_TIMEOUT_MS = 30000;
+exports.DEFAULT_SCRIPT_TIMEOUT_MS = 60000;
 /** Upper bound for the wall-clock limit (SM-4). */
 exports.MAX_SCRIPT_TIMEOUT_MS = 120000;
 /** RSS watchdog poll interval (P1-1). */

@@ -67,6 +67,8 @@ class FakeComputerDriver {
         this.sensitiveGate = true;
         /** Background keys (describe's backgroundKeys, AX_KEY). */
         this.backgroundKeys = false;
+        /** Background Unicode typing (describe's backgroundType, AX_TYPE). */
+        this.backgroundType = false;
         /** The ladder: describe's unsupportedReasons and foregroundStep. */
         this.unsupportedReasons = false;
         this.foregroundStep = false;
@@ -76,6 +78,8 @@ class FakeComputerDriver {
         this.backgroundWindowPointer = false;
         /** Foreground batch restores (describe's fgRestore, fgRestore()). */
         this.fgRestoreOn = false;
+        /** DRAG intermediate waypoints (describe's dragWaypoints). */
+        this.dragWaypoints = false;
         /** What fgRestore answers (the default: restored). */
         this.fgRestoreResult = {
             app: 'com.apple.TextEdit',
@@ -111,11 +115,13 @@ class FakeComputerDriver {
             appConfinementVersion: this.confinement,
             sensitiveGate: this.sensitiveGate,
             ...(this.backgroundKeys ? { backgroundKeys: true } : {}),
+            ...(this.backgroundType ? { backgroundType: true } : {}),
             ...(this.unsupportedReasons ? { unsupportedReasons: true } : {}),
             ...(this.foregroundStep ? { foregroundStep: true } : {}),
             ...(this.windowCoordinates ? { windowCoordinates: true } : {}),
             ...(this.backgroundWindowPointer ? { backgroundWindowPointer: true } : {}),
             ...(this.fgRestoreOn ? { fgRestore: true } : {}),
+            ...(this.dragWaypoints ? { dragWaypoints: true } : {}),
         };
     }
     async capture(o) {
@@ -458,8 +464,27 @@ class FakeBackgroundComputerDriver extends FakeComputerDriver {
     async axKey(ref, keys, o) {
         this.noteActor('ax_key', o);
         this.checkGate('ax_key', o);
-        await this.run('ax_key', { ref, keys, policy: o.policy });
+        const args = { ref, keys, policy: o.policy };
+        if (o.app !== undefined) {
+            args['app'] = o.app;
+        }
+        if (o.windowId !== undefined) {
+            args['windowId'] = o.windowId;
+        }
+        await this.run('ax_key', args);
         return this.target();
+    }
+    async axType(text, o) {
+        this.noteActor('ax_type', o);
+        this.checkGate('ax_type', o);
+        await this.run('ax_type', {
+            text,
+            ...(o.ref ? { ref: o.ref } : {}),
+            ...(o.app ? { app: o.app } : {}),
+            ...(o.windowId ? { windowId: o.windowId } : {}),
+            policy: o.policy,
+        });
+        return o.ref ? this.target() : { appId: this.resolve(o.app ?? '') };
     }
     async axScroll(ref, delta, o) {
         this.noteActor('ax_scroll', o);

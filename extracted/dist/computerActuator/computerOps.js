@@ -10,7 +10,7 @@
  * Platform-free: no DOM, React, Electron or Node built-ins (deps_test.ts).
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.MAX_ACTOR_LABEL_BYTES = exports.AGENT_COLOR_COUNT = exports.ERR_TEXT = exports.MAX_BROWSER_PAGES = exports.MAX_SCROLL_LINES = exports.MAX_TEXT_RUNES = exports.MAX_ACTIONS = exports.MAX_SETTLE_MS = exports.MAX_WAIT_MS = exports.MAX_LONG_EDGE_PX = exports.MIN_LONG_EDGE_PX = exports.DEFAULT_LONG_EDGE_PX = exports.MAX_VERSION_BYTES = exports.MAX_FOCUSED_BYTES = exports.MAX_TITLE_BYTES = exports.AX_SNAPSHOT_TRUNCATED_NOTICE = exports.MAX_AX_SNAPSHOT_BYTES = exports.BACKGROUND_CONFINEMENT_VERSION = exports.FOREGROUND_CONFINEMENT_VERSION = exports.HANDLER_CONFINEMENT_VERSION = exports.COMPUTER_ACTUATOR_TYPE_VERSION = exports.COMPUTER_ACTUATOR_TYPE = void 0;
+exports.MAX_ACTOR_LABEL_BYTES = exports.AGENT_COLOR_COUNT = exports.ERR_TEXT = exports.MAX_BROWSER_PAGES = exports.MAX_DRAG_VIA_POINTS = exports.MAX_SCROLL_LINES = exports.MAX_AX_TYPE_RUNES = exports.MAX_TEXT_RUNES = exports.MAX_ACTIONS = exports.MAX_SETTLE_MS = exports.MAX_WAIT_MS = exports.MAX_LONG_EDGE_PX = exports.MIN_LONG_EDGE_PX = exports.DEFAULT_LONG_EDGE_PX = exports.MAX_VERSION_BYTES = exports.MAX_FOCUSED_BYTES = exports.MAX_TITLE_BYTES = exports.AX_SNAPSHOT_TRUNCATED_NOTICE = exports.MAX_AX_SNAPSHOT_BYTES = exports.BACKGROUND_CONFINEMENT_VERSION = exports.FOREGROUND_CONFINEMENT_VERSION = exports.HANDLER_CONFINEMENT_VERSION = exports.COMPUTER_ACTUATOR_TYPE_VERSION = exports.COMPUTER_ACTUATOR_TYPE = void 0;
 exports.truncateUtf8 = truncateUtf8;
 exports.truncateSnapshot = truncateSnapshot;
 exports.clamp = clamp;
@@ -24,6 +24,9 @@ exports.healthKey = healthKey;
 exports.isPointerAction = isPointerAction;
 exports.geometryChanged = geometryChanged;
 exports.toDriverPolicy = toDriverPolicy;
+exports.axTypeTextError = axTypeTextError;
+exports.axKeyActionArgsError = axKeyActionArgsError;
+exports.axTypeActionArgsError = axTypeActionArgsError;
 exports.isBackgroundWindowPointerAction = isBackgroundWindowPointerAction;
 exports.isForegroundAction = isForegroundAction;
 exports.isBackgroundAction = isBackgroundAction;
@@ -83,8 +86,12 @@ exports.MAX_SETTLE_MS = 5000;
 exports.MAX_ACTIONS = 20;
 /** Longest TYPE text, in characters. */
 exports.MAX_TEXT_RUNES = 2000;
+/** Longest AX_TYPE text, in Unicode scalar runes (matches LS parseAXTypeText). */
+exports.MAX_AX_TYPE_RUNES = 1500;
 /** Largest scroll per action, in lines per axis. */
 exports.MAX_SCROLL_LINES = 20;
+/** Most intermediate waypoints on a single DRAG action. */
+exports.MAX_DRAG_VIA_POINTS = 32;
 /** Most browser page reports in one result. */
 exports.MAX_BROWSER_PAGES = 16;
 // LINT.ThenChange(
@@ -303,6 +310,86 @@ function toDriverPolicy(allowedAppIds, urlPolicy) {
     return policy;
 }
 /**
+ * Validates `text` for AX_TYPE: non-empty valid Unicode scalars, at most
+ * {@link MAX_AX_TYPE_RUNES} runes, and no ASCII/Unicode control characters
+ * (including `\n`, `\r`, `\t`). Undefined when valid.
+ */
+function axTypeTextError(text) {
+    if (!text) {
+        return 'ax_type requires non-empty text';
+    }
+    let count = 0;
+    for (const ch of text) {
+        count++;
+        if (count > exports.MAX_AX_TYPE_RUNES) {
+            return `text has more than ${exports.MAX_AX_TYPE_RUNES} characters (max ${exports.MAX_AX_TYPE_RUNES} per ax_type action)`;
+        }
+        const cp = ch.codePointAt(0);
+        if (cp === undefined || (cp >= 0xd800 && cp <= 0xdfff)) {
+            return 'ax_type text must contain valid Unicode scalars';
+        }
+        if (cp < 0x20 || cp === 0x7f || (cp >= 0x80 && cp <= 0x9f)) {
+            return 'ax_type text must not contain control characters (such as \\n, \\r, or \\t); use ax_key for return, tab, or escape';
+        }
+    }
+    return undefined;
+}
+/**
+ * Validates hybrid targeting for AX_KEY (`ref` XOR `app`, optional `windowId`
+ * only with `app`, optional `visualHint` only with `ref`, non-empty `keys`).
+ */
+function axKeyActionArgsError(a) {
+    if (a.keys.trim() === '') {
+        return "ax_key requires non-empty 'keys'";
+    }
+    const hasRef = a.ref.trim() !== '';
+    const hasApp = a.app.trim() !== '';
+    if (hasRef && hasApp) {
+        return "ax_key accepts either 'ref' or 'app', not both";
+    }
+    if (!hasRef && !hasApp) {
+        return "ax_key requires 'ref' or 'app'";
+    }
+    if (a.windowId < 0) {
+        return "ax_key requires non-negative 'window_id'";
+    }
+    if (hasRef && a.windowId !== 0) {
+        return "ax_key does not take 'window_id' when 'ref' is set";
+    }
+    if (!hasRef && a.visualHint) {
+        return "'visual_hint' is only valid when 'ref' is set";
+    }
+    return undefined;
+}
+/**
+ * Validates hybrid targeting + text for AX_TYPE (`ref` XOR `app`, optional
+ * `windowId` only with `app`, optional `visualHint` only with `ref`).
+ */
+function axTypeActionArgsError(a) {
+    const textErr = axTypeTextError(a.text);
+    if (textErr) {
+        return textErr;
+    }
+    const hasRef = a.ref.trim() !== '';
+    const hasApp = a.app.trim() !== '';
+    if (hasRef && hasApp) {
+        return "ax_type accepts either 'ref' or 'app', not both";
+    }
+    if (!hasRef && !hasApp) {
+        return "ax_type requires 'ref' or 'app'";
+    }
+    if (a.windowId < 0) {
+        return "ax_type requires non-negative 'window_id'";
+    }
+    if (hasRef && a.windowId !== 0) {
+        return "ax_type does not take 'window_id' when 'ref' is set";
+    }
+    if (!hasRef && a.visualHint) {
+        return "'visual_hint' is only valid when 'ref' is set";
+    }
+    return undefined;
+}
+/**
  * Whether `a` is a window-scoped pointer action eligible for background-first
  * routing when `ComputerHello.background_window_pointer` is active.
  */
@@ -346,6 +433,7 @@ function isBackgroundAction(a, bgWindowPointer = false) {
         case computer_payload_pb_1.ComputerActionType.AX_SELECT:
         case computer_payload_pb_1.ComputerActionType.AX_SCROLL:
         case computer_payload_pb_1.ComputerActionType.AX_KEY:
+        case computer_payload_pb_1.ComputerActionType.AX_TYPE:
         case computer_payload_pb_1.ComputerActionType.WINDOW_SCREENSHOT:
             return true;
         default:
@@ -467,6 +555,14 @@ function driverCallFor(a) {
                     y: a.yPoints,
                     toX: a.toXPoints,
                     toY: a.toYPoints,
+                    ...(a.viaPoints.length
+                        ? {
+                            viaPoints: a.viaPoints.map((pt) => ({
+                                x: pt.xPoints,
+                                y: pt.yPoints,
+                            })),
+                        }
+                        : {}),
                     ...mods,
                 },
             };
@@ -518,8 +614,36 @@ function driverCallFor(a) {
                 deltaXLines: clamp(a.scrollDx, -exports.MAX_SCROLL_LINES, exports.MAX_SCROLL_LINES),
                 deltaYLines: clamp(a.scrollDy, -exports.MAX_SCROLL_LINES, exports.MAX_SCROLL_LINES),
             };
-        case computer_payload_pb_1.ComputerActionType.AX_KEY:
-            return { kind: 'axKey', ref: a.ref, keys: a.keys };
+        case computer_payload_pb_1.ComputerActionType.AX_KEY: {
+            const call = {
+                kind: 'axKey',
+                ref: a.ref,
+                keys: a.keys,
+            };
+            if (a.app) {
+                call.appId = a.app;
+            }
+            if (a.windowId) {
+                call.windowId = a.windowId;
+            }
+            return call;
+        }
+        case computer_payload_pb_1.ComputerActionType.AX_TYPE: {
+            const call = {
+                kind: 'axType',
+                text: a.text,
+            };
+            if (a.ref) {
+                call.ref = a.ref;
+            }
+            if (a.app) {
+                call.appId = a.app;
+            }
+            if (a.windowId) {
+                call.windowId = a.windowId;
+            }
+            return call;
+        }
         case computer_payload_pb_1.ComputerActionType.WINDOW_SCREENSHOT: {
             const call = {
                 kind: 'windowScreenshot',

@@ -103,6 +103,7 @@ const ALL_METHODS = new Set([
     'axSelect',
     'axScroll',
     'axKey',
+    'axType',
     'windowScreenshot',
     'sleep',
     'requestConfirmation',
@@ -116,6 +117,7 @@ const GATED_METHODS = new Set([
     'axSetValue',
     'axSelect',
     'axKey',
+    'axType',
     'clickRef',
     'click',
     'doubleClick',
@@ -225,6 +227,8 @@ function scriptCode(method, code, message) {
             return 'APP_NEEDS_PERMISSION';
         case 'KEY_DENIED':
             return 'SYSTEM_HOTKEY_DENIED';
+        case 'INVALID_ARGS':
+            return 'INVALID_ARGUMENT';
         case 'URL_BLOCKED':
         case 'URL_NEEDS_PERMISSION':
             return 'URL_POLICY_BLOCKED';
@@ -251,7 +255,8 @@ function scriptCode(method, code, message) {
                 method === 'axSetValue' ||
                 method === 'axSelect' ||
                 method === 'axScroll' ||
-                method === 'axKey') {
+                method === 'axKey' ||
+                method === 'axType') {
                 if (/ignored the selection|nothing changed/i.test(message)) {
                     return 'SELECTION_UNCHANGED';
                 }
@@ -481,9 +486,25 @@ class ScriptRpcMediator {
             this.end(call, '', 'ACTION_NOT_SUPPORTED');
             return this.catchable('ACTION_NOT_SUPPORTED', 'ACTION_NOT_SUPPORTED: background keys are not available on this computer');
         }
+        if (method === 'axType' &&
+            (typeof this.opts.backgroundType === 'function'
+                ? !this.opts.backgroundType()
+                : this.opts.backgroundType !== true)) {
+            this.end(call, '', 'ACTION_NOT_SUPPORTED');
+            return this.catchable('ACTION_NOT_SUPPORTED', 'ACTION_NOT_SUPPORTED: background typing is not available on this computer');
+        }
         if (p['windowPoints'] === true && this.opts.windowCoordinates !== true) {
             this.end(call, '', 'ACTION_NOT_SUPPORTED');
             return this.catchable('ACTION_NOT_SUPPORTED', 'ACTION_NOT_SUPPORTED: window-scoped coordinates are not available on this computer');
+        }
+        if (method === 'drag' &&
+            Array.isArray(p['via']) &&
+            p['via'].length > 0 &&
+            (typeof this.opts.dragWaypoints === 'function'
+                ? !this.opts.dragWaypoints()
+                : this.opts.dragWaypoints === false)) {
+            this.end(call, '', 'ACTION_NOT_SUPPORTED');
+            return this.catchable('ACTION_NOT_SUPPORTED', 'ACTION_NOT_SUPPORTED: drag waypoints are not available on this computer');
         }
         const bgWinPointerAllowed = p['windowPoints'] === true &&
             BG_WINDOW_POINTER_METHODS.has(method) &&
@@ -638,10 +659,18 @@ class ScriptRpcMediator {
             if (method === 'clickRef') {
                 meta.clickRef = true;
             }
+            if (built.fromRef) {
+                meta.fromRef = built.fromRef;
+            }
+            if (built.toRef) {
+                meta.toRef = built.toRef;
+            }
             if (approval) {
                 meta.requireApproval = approval;
             }
-            out = await this.opts.exec(built.action, meta.clickRef || meta.requireApproval ? meta : undefined);
+            out = await this.opts.exec(built.action, meta.clickRef || meta.fromRef || meta.toRef || meta.requireApproval
+                ? meta
+                : undefined);
         }
         catch (err) {
             this.end(call, built.app, 'ACTION_FAILED');
@@ -747,6 +776,9 @@ class ScriptRpcMediator {
         // window_coordinates): x/y (and toX/toY) are 0..1000 over the agent's
         // latest window screenshot of the window, converted here against that
         // screenshot's size, which the surface checks the window still has.
+        if (p['via'] !== undefined && method !== 'drag') {
+            throw new Invalid('via is only allowed on drag');
+        }
         let shot;
         let winAppId = '';
         if (p['windowPoints'] === true) {
@@ -768,7 +800,18 @@ class ScriptRpcMediator {
                 ? undefined
                 : int(p['windowId'], 'windowId', 1, 0xffffffff);
             shot = this.opts.windowShot?.(winAppId, wid);
-            if (!shot) {
+            const pureRefDrag = method === 'drag' &&
+                p['fromRef'] !== undefined &&
+                p['fromRef'] !== null &&
+                p['toRef'] !== undefined &&
+                p['toRef'] !== null &&
+                p['x'] === undefined &&
+                p['y'] === undefined &&
+                p['toX'] === undefined &&
+                p['toY'] === undefined &&
+                p['via'] === undefined &&
+                wid !== undefined;
+            if (!shot && !pureRefDrag) {
                 throw new NoWindowShot(wid === undefined
                     ? `no window screenshot of ${winAppId} yet; take app.screenshot() first`
                     : `no window screenshot of window ${wid} of ${winAppId}; take app.screenshot({windowId: ${wid}}) first`);
@@ -776,6 +819,9 @@ class ScriptRpcMediator {
         }
         /** A 0..1000 window coordinate in window points (inside the window). */
         const wpt = (v, what, size) => Math.min((num(v, what, 0, 1000) / 1000) * size, Math.max(size - 0.5, 0));
+        const explicitWinId = p['windowPoints'] === true && !shot && typeof p['windowId'] === 'number'
+            ? int(p['windowId'], 'windowId', 1, 0xffffffff)
+            : undefined;
         const win = shot
             ? {
                 windowId: shot.windowId,
@@ -783,7 +829,14 @@ class ScriptRpcMediator {
                 expectedWindowWidthPoints: shot.widthPoints,
                 expectedWindowHeightPoints: shot.heightPoints,
             }
-            : undefined;
+            : explicitWinId !== undefined
+                ? {
+                    windowId: explicitWinId,
+                    app: winAppId,
+                    expectedWindowWidthPoints: 0,
+                    expectedWindowHeightPoints: 0,
+                }
+                : undefined;
         const px = (key) => shot
             ? wpt(p[key], key, key.toLowerCase().endsWith('x')
                 ? shot.widthPoints
@@ -907,10 +960,46 @@ class ScriptRpcMediator {
                 };
             }
             case 'drag': {
-                const x = px('x');
-                const y = px('y');
-                const toX = px('toX');
-                const toY = px('toY');
+                const fromRef = optStr(p['fromRef'], 'fromRef', REF_RE);
+                const toRef = optStr(p['toRef'], 'toRef', REF_RE);
+                if ((fromRef || toRef) && p['windowPoints'] !== true) {
+                    throw new Invalid('fromRef and toRef require window-scoped app.drag');
+                }
+                if (fromRef && (p['x'] !== undefined || p['y'] !== undefined)) {
+                    throw new Invalid('fromRef cannot be combined with x or y');
+                }
+                if (toRef && (p['toX'] !== undefined || p['toY'] !== undefined)) {
+                    throw new Invalid('toRef cannot be combined with toX or toY');
+                }
+                const x = fromRef ? 0 : px('x');
+                const y = fromRef ? 0 : px('y');
+                const toX = toRef ? 0 : px('toX');
+                const toY = toRef ? 0 : px('toY');
+                const rawVia = p['via'];
+                let viaPoints = [];
+                if (rawVia !== undefined) {
+                    if (!Array.isArray(rawVia)) {
+                        throw new Invalid('via must be an array of [x, y] pairs');
+                    }
+                    if (rawVia.length > computerOps_1.MAX_DRAG_VIA_POINTS) {
+                        throw new Invalid(`via may have at most ${computerOps_1.MAX_DRAG_VIA_POINTS} points`);
+                    }
+                    viaPoints = rawVia.map((pt, i) => {
+                        if (!Array.isArray(pt) || pt.length !== 2) {
+                            throw new Invalid(`via[${i}] must be a [x, y] pair`);
+                        }
+                        return {
+                            xPoints: shot
+                                ? wpt(pt[0], `via[${i}][0]`, shot.widthPoints)
+                                : num(pt[0], `via[${i}][0]`, -100000, 100000),
+                            yPoints: shot
+                                ? wpt(pt[1], `via[${i}][1]`, shot.heightPoints)
+                                : num(pt[1], `via[${i}][1]`, -100000, 100000),
+                        };
+                    });
+                }
+                const fromTag = fromRef ?? `${Math.round(x)},${Math.round(y)}`;
+                const toTag = toRef ?? `${Math.round(toX)},${Math.round(toY)}`;
                 return {
                     action: mk({
                         type: T.DRAG,
@@ -919,11 +1008,14 @@ class ScriptRpcMediator {
                         yPoints: y,
                         toXPoints: toX,
                         toYPoints: toY,
+                        viaPoints,
                         modifiers: mods(p['modifiers']),
                         ...win,
                     }),
                     app: winApp,
-                    target: `${winTag}${Math.round(x)},${Math.round(y)}->${Math.round(toX)},${Math.round(toY)}`,
+                    target: `${winTag}${fromTag}->${toTag}${viaPoints.length ? `(${viaPoints.length}via)` : ''}`,
+                    ...(fromRef ? { fromRef } : {}),
+                    ...(toRef ? { toRef } : {}),
                 };
             }
             case 'scroll': {
@@ -956,9 +1048,70 @@ class ScriptRpcMediator {
                 };
             }
             case 'axKey': {
-                const ref = str(p['ref'], 'ref', REF_RE);
+                const hasRef = p['ref'] !== undefined && p['ref'] !== null;
+                const hasApp = p['app'] !== undefined && p['app'] !== null;
+                if (hasRef && hasApp) {
+                    throw new Invalid("axKey accepts either 'ref' or 'app', not both");
+                }
+                if (hasRef && p['windowId'] !== undefined && p['windowId'] !== null) {
+                    throw new Invalid("axKey does not take 'windowId' when 'ref' is set");
+                }
                 const keys = str(p['keys'], 'keys', /^[A-Za-z0-9+_ ,.;'`\-=/\\[\]]{1,64}$/);
-                return { action: mk({ type: T.AX_KEY, ref, keys }), app: '', target: ref };
+                if (hasRef || !hasApp) {
+                    const ref = str(p['ref'], 'ref', REF_RE);
+                    const action = mk({ type: T.AX_KEY, ref, keys });
+                    const argErr = (0, computerOps_1.axKeyActionArgsError)(action);
+                    if (argErr) {
+                        throw new Invalid(argErr);
+                    }
+                    return { action, app: '', target: ref };
+                }
+                const app = str(p['app'], 'app', APP_RE);
+                const windowId = p['windowId'] === undefined
+                    ? 0
+                    : int(p['windowId'], 'windowId', 0, 0xffffffff);
+                const action = mk({ type: T.AX_KEY, app, windowId, keys });
+                const argErr = (0, computerOps_1.axKeyActionArgsError)(action);
+                if (argErr) {
+                    throw new Invalid(argErr);
+                }
+                return { action, app, target: windowId > 0 ? `w${windowId}` : app };
+            }
+            case 'axType': {
+                const hasRef = p['ref'] !== undefined && p['ref'] !== null;
+                const hasApp = p['app'] !== undefined && p['app'] !== null;
+                if (hasRef && hasApp) {
+                    throw new Invalid("axType accepts either 'ref' or 'app', not both");
+                }
+                if (hasRef && p['windowId'] !== undefined && p['windowId'] !== null) {
+                    throw new Invalid("axType does not take 'windowId' when 'ref' is set");
+                }
+                const text = str(p['text'], 'text');
+                const textErr = (0, computerOps_1.axTypeTextError)(text);
+                if (textErr) {
+                    throw new Invalid(textErr);
+                }
+                if (hasRef) {
+                    const ref = str(p['ref'], 'ref', REF_RE);
+                    const action = mk({ type: T.AX_TYPE, ref, text });
+                    const argErr = (0, computerOps_1.axTypeActionArgsError)(action);
+                    if (argErr) {
+                        throw new Invalid(argErr);
+                    }
+                    // Never typed text in the ledger (SM-3).
+                    return { action, app: '', target: ref };
+                }
+                const app = str(p['app'], 'app', APP_RE);
+                const windowId = p['windowId'] === undefined
+                    ? 0
+                    : int(p['windowId'], 'windowId', 0, 0xffffffff);
+                const action = mk({ type: T.AX_TYPE, app, windowId, text });
+                const argErr = (0, computerOps_1.axTypeActionArgsError)(action);
+                if (argErr) {
+                    throw new Invalid(argErr);
+                }
+                // Never typed text in the ledger (SM-3).
+                return { action, app, target: windowId > 0 ? `w${windowId}` : app };
             }
             case 'keyCombo': {
                 const keys = str(p['keys'], 'keys', /^[A-Za-z0-9+_ ,.;'`\-=/\\[\]]{1,64}$/);
@@ -1030,6 +1183,7 @@ class ScriptRpcMediator {
             case 'axSelect':
             case 'axScroll':
             case 'axKey':
+            case 'axType':
             case 'clickRef':
                 return { appId: app, ...(bounds ? { bounds } : {}) };
             default:

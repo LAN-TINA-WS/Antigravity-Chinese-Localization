@@ -25,7 +25,9 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.AppLockSync = exports.APP_LOCK_SYSTEM_UI = exports.MAX_APP_LOCKS = exports.APP_LOCK_HEARTBEAT_MS = exports.APP_LOCK_TTL_MS = void 0;
+exports.fgScreenIndicatorFor = fgScreenIndicatorFor;
 exports.appLocksFor = appLocksFor;
+exports.fgStageFor = fgStageFor;
 exports.handleAppLockTakeover = handleAppLockTakeover;
 exports.appLockTakeoverOf = appLockTakeoverOf;
 const overlay_1 = require("../computer/overlay");
@@ -53,6 +55,72 @@ exports.APP_LOCK_SYSTEM_UI = new Set([
     'com.apple.screencaptureui',
     'com.apple.TextInputMenuAgent',
 ].map((b) => b.toLowerCase()));
+function looksLikeBundleId(name, bundleId) {
+    if (bundleId && name.toLowerCase() === bundleId.toLowerCase()) {
+        return true;
+    }
+    return /^[a-z0-9-]+(\.[a-z0-9-]+){2,}$/i.test(name);
+}
+/**
+ * Computes whether the full-screen foreground indicator should show and which
+ * foreground app / actors it represents. Returns `{active: false}` unless
+ * `enabled` is true and at least one non-stopped/paused/taken-over agent holds
+ * active foreground screen control.
+ */
+function fgScreenIndicatorFor(input) {
+    if (!input.enabled ||
+        input.connected === false ||
+        input.paused ||
+        input.userStopped) {
+        return { active: false };
+    }
+    const fgAgents = input.agents.filter((a) => {
+        if (a.stopped || a.paused || input.userControl(a.actor.id)) {
+            return false;
+        }
+        if (a.foregroundSession !== undefined) {
+            return a.foregroundSession;
+        }
+        if (a.foreground !== undefined) {
+            return a.foreground;
+        }
+        return a.mode === 'foreground' && input.agentMode !== 'background';
+    });
+    if (fgAgents.length === 0) {
+        return { active: false };
+    }
+    const sorted = [...fgAgents].sort((a, b) => (b.lastActivityMs ?? 0) - (a.lastActivityMs ?? 0));
+    const primary = sorted[0];
+    let bundleId = primary?.lockedApps?.[0];
+    if (!bundleId && input.targets?.length) {
+        const fgIds = new Set(sorted.map((a) => a.actor.id));
+        const fgTargets = input.targets
+            .filter((t) => t.mode === 'window' && Boolean(t.appId))
+            .filter((t) => fgIds.has(t.actorId))
+            .sort((a, b) => b.atMs - a.atMs);
+        bundleId =
+            fgTargets.find((t) => t.actorId === primary.actor.id)?.appId ??
+                fgTargets[0]?.appId;
+    }
+    const rawPrimaryName = (primary?.appName || '').trim();
+    const fallbackName = (input.appName || '').trim();
+    let appName;
+    if (rawPrimaryName && !looksLikeBundleId(rawPrimaryName, bundleId)) {
+        appName = rawPrimaryName;
+    }
+    else if (fallbackName && !looksLikeBundleId(fallbackName, bundleId)) {
+        appName = fallbackName;
+    }
+    else {
+        appName = rawPrimaryName || fallbackName;
+    }
+    return {
+        active: true,
+        ...(appName ? { app_name: appName } : {}),
+        ...(bundleId ? { bundle_id: bundleId } : {}),
+        actor_ids: sorted.map((a) => a.actor.id),
+    };
+}
 /**
  * The apps to lock, sorted by bundle id: one entry per app with the agents
  * working in it (most recent first); the label and color are the most recent
@@ -100,19 +168,69 @@ function appLocksFor(i) {
         }
         byApp.set(key, e);
     }
+    const bgPassthrough = i.bgPassthrough ?? true;
     return [...byApp.values()]
         .sort((x, y) => y.atMs - x.atMs)
         .slice(0, exports.MAX_APP_LOCKS)
         .map((e) => {
         const first = e.agents[0].actor;
+        const foreground = !bgPassthrough ||
+            e.agents.some((a) => a.foreground === true ||
+                (a.foreground === undefined && a.mode === 'foreground'));
         return {
             app: e.app,
             actor_ids: e.agents.map((a) => a.actor.id),
             label: (0, overlay_1.overlayLabel)(first.label ?? ''),
             color: (0, overlay_1.overlayColorHex)((0, overlay_1.overlayColorIndex)(first.id, first.colorIndex)),
+            foreground,
         };
     })
         .sort((x, y) => (x.app < y.app ? -1 : x.app > y.app ? 1 : 0));
+}
+/**
+ * Computes whether Foreground Side-by-Side Stage Mode should be active and
+ * which foreground app / actors it represents.
+ */
+function fgStageFor(input) {
+    if (!input.enabled ||
+        input.connected === false ||
+        input.paused ||
+        input.userStopped) {
+        return { active: false };
+    }
+    const fgAgents = input.agents.filter((a) => {
+        if (a.stopped || a.paused || input.userControl(a.actor.id)) {
+            return false;
+        }
+        if (a.foregroundSession !== undefined) {
+            return a.foregroundSession;
+        }
+        if (a.foreground !== undefined) {
+            return a.foreground;
+        }
+        return a.mode === 'foreground' && input.agentMode !== 'background';
+    });
+    if (fgAgents.length === 0) {
+        return { active: false };
+    }
+    const sorted = [...fgAgents].sort((a, b) => (b.lastActivityMs ?? 0) - (a.lastActivityMs ?? 0));
+    const primary = sorted[0];
+    let bundleId = primary?.lockedApps?.[0];
+    if (!bundleId && input.targets?.length) {
+        const fgIds = new Set(sorted.map((a) => a.actor.id));
+        const fgTargets = input.targets
+            .filter((t) => t.mode === 'window' && Boolean(t.appId))
+            .filter((t) => fgIds.has(t.actorId))
+            .sort((a, b) => b.atMs - a.atMs);
+        bundleId =
+            fgTargets.find((t) => t.actorId === primary.actor.id)?.appId ??
+                fgTargets[0]?.appId;
+    }
+    return {
+        active: true,
+        ...(bundleId ? { bundle_id: bundleId } : {}),
+        actor_ids: sorted.map((a) => a.actor.id),
+    };
 }
 /**
  * Keeps the helper's lock set equal to `compute()`: sends it when it
@@ -121,27 +239,101 @@ function appLocksFor(i) {
  * helper's crash watchdog {@link APP_LOCK_TTL_MS} alive).
  */
 class AppLockSync {
-    constructor(helper, compute, log = () => { }) {
+    constructor(helper, compute, log = () => { }, optsOrBgPassthrough = {}) {
         this.helper = helper;
         this.compute = compute;
         this.log = log;
         this.lastKey = '[]';
         this.stopped = false;
+        this.fgStageSkipped = false;
+        if (typeof optsOrBgPassthrough === 'function') {
+            this.opts = {};
+            this.bgPassthrough = optsOrBgPassthrough;
+        }
+        else {
+            this.opts = optsOrBgPassthrough;
+            this.bgPassthrough = optsOrBgPassthrough.bgPassthrough;
+        }
+    }
+    /**
+     * Marks the active Stage Mode session skipped (e.g. controlled app window is
+     * native full-screen) and restores Hub bounds cleanly.
+     */
+    markFgStageSkipped() {
+        this.fgStageSkipped = true;
+        this.sync(true);
+    }
+    exitControllers(current) {
+        current?.exit();
+        if (this.lastStageController && this.lastStageController !== current) {
+            this.lastStageController.exit();
+        }
+        this.lastStageController = undefined;
     }
     /** Recomputes the set; sends it if it changed (or `force`). */
     sync(force = false) {
         if (this.stopped) {
             return;
         }
+        const bgPassthrough = this.bgPassthrough ? this.bgPassthrough() : true;
         let locks;
         try {
-            locks = this.compute();
+            locks = this.compute(bgPassthrough);
         }
         catch (err) {
             this.log(`[DesktopHost] app lock: compute failed: ${String(err)}`);
             locks = [];
         }
-        const key = JSON.stringify(locks);
+        const rawStage = this.opts.fgStage?.();
+        let stagePayload;
+        if (rawStage?.enabled) {
+            if (rawStage.state.active && !this.fgStageSkipped) {
+                if (this.lastStageController &&
+                    this.lastStageController !== rawStage.controller) {
+                    this.lastStageController.exit();
+                }
+                if (rawStage.controller) {
+                    this.lastStageController = rawStage.controller;
+                }
+                const ctl = rawStage.controller?.enter();
+                if (ctl?.hubFullscreen) {
+                    stagePayload = { ...rawStage.state, hub_fullscreen: true };
+                }
+                else {
+                    stagePayload = {
+                        ...rawStage.state,
+                        ...(ctl?.hubRight !== undefined ? { hub_right: ctl.hubRight } : {}),
+                    };
+                }
+            }
+            else {
+                if (!rawStage.state.active) {
+                    this.fgStageSkipped = false;
+                }
+                this.exitControllers(rawStage.controller);
+                stagePayload = { active: false };
+            }
+        }
+        else {
+            this.fgStageSkipped = false;
+            this.exitControllers(rawStage?.controller);
+        }
+        const stageKey = rawStage?.enabled ? stagePayload : undefined;
+        const ind = this.opts.fgIndicator?.();
+        const indicatorKey = ind?.enabled ? ind.state : undefined;
+        const keyPayload = { locks };
+        if (stageKey) {
+            keyPayload['fg_stage'] = stageKey;
+        }
+        if (!bgPassthrough) {
+            keyPayload['bg_passthrough'] = false;
+        }
+        if (indicatorKey) {
+            keyPayload['fg_indicator'] = indicatorKey;
+        }
+        const key = stageKey || indicatorKey || !bgPassthrough
+            ? JSON.stringify(keyPayload)
+            : JSON.stringify(locks);
         if (force || key !== this.lastKey) {
             if (key !== this.lastKey) {
                 const apps = locks.length
@@ -150,16 +342,30 @@ class AppLockSync {
                 this.log(`[DesktopHost] app lock: ${locks.length} app(s)${apps}`);
             }
             this.lastKey = key;
-            this.helper.notify('app_lock_set', { locks, ttl_ms: exports.APP_LOCK_TTL_MS });
+            this.helper.notify('app_lock_set', {
+                locks,
+                ttl_ms: exports.APP_LOCK_TTL_MS,
+                ...(rawStage?.enabled
+                    ? { fg_stage_mode: true, fg_stage: stagePayload }
+                    : {}),
+                ...(bgPassthrough ? {} : { bg_passthrough: false }),
+                ...(ind?.enabled
+                    ? { fg_screen_indicator: true, fg_indicator: ind.state }
+                    : {}),
+            });
         }
-        if (locks.length > 0 && !this.timer) {
+        const stageKeepAlive = Boolean(rawStage?.enabled && stagePayload?.active && !stagePayload.hub_fullscreen);
+        const keepAlive = locks.length > 0 ||
+            stageKeepAlive ||
+            Boolean(ind?.enabled && ind.state.active);
+        if (keepAlive && !this.timer) {
             // Heartbeat keeps the helper's APP_LOCK_TTL_MS crash watchdog armed.
             this.timer = setInterval(() => {
                 this.sync(true);
             }, exports.APP_LOCK_HEARTBEAT_MS);
             this.timer.unref?.();
         }
-        else if (locks.length === 0 && this.timer) {
+        else if (!keepAlive && this.timer) {
             clearInterval(this.timer);
             this.timer = undefined;
         }
@@ -178,6 +384,9 @@ class AppLockSync {
             clearInterval(this.timer);
             this.timer = undefined;
         }
+        this.lastStageController?.exit();
+        this.lastStageController = undefined;
+        this.opts.fgStage?.().controller?.exit();
         if (this.lastKey !== '[]') {
             this.helper.notify('app_lock_set', { locks: [], ttl_ms: exports.APP_LOCK_TTL_MS });
         }
@@ -203,7 +412,7 @@ function handleAppLockTakeover(m, d) {
     }
     d.log(`[DesktopHost] app lock takeover (${t.reason}): ${t.actorIds.length} agent(s)`);
     t.actorIds.forEach((id) => d.takeOver(id));
-    if (t.reason !== 'user_esc') {
+    if (t.reason !== 'user_esc' && t.bundleId) {
         d.focusApp(t.bundleId); // Esc only fires when the locked app is already frontmost
     }
     return true;
@@ -211,17 +420,21 @@ function handleAppLockTakeover(m, d) {
 /**
  * The agents a helper `app_lock_takeover` event names that are running
  * agents of the lease (only those are taken over), and its bundle id.
+ * Foreground HUD takeovers (`reason: 'fg_hud_button'`) may omit `bundle_id`
+ * when acting unlocked across apps and take over every named running actor.
  */
 function appLockTakeoverOf(m, agents) {
     const bundleId = typeof m['bundle_id'] === 'string' ? m['bundle_id'] : '';
     const ids = Array.isArray(m['actor_ids']) ? m['actor_ids'] : [];
     const running = new Set(agents.filter((a) => !a.stopped && !a.paused).map((a) => a.actor.id));
     const actorIds = ids.filter((x) => typeof x === 'string' && running.has(x));
-    if (!bundleId || actorIds.length === 0) {
+    const reason = m['reason'] === 'user_esc'
+        ? 'user_esc'
+        : m['reason'] === 'fg_hud_button'
+            ? 'fg_hud_button'
+            : 'button';
+    if (actorIds.length === 0 || (!bundleId && reason !== 'fg_hud_button')) {
         return undefined;
     }
-    // 'button' (Take over pill) or 'user_esc' (Esc while the locked app is
-    // frontmost in background mode). Activating a locked app never takes over.
-    const reason = m['reason'] === 'user_esc' ? 'user_esc' : 'button';
     return { bundleId, actorIds: [...new Set(actorIds)], reason };
 }

@@ -4,6 +4,26 @@ This document tracks all version releases, core architecture adaptations, and fe
 
 ---
 
+<a id="v2390-2026-12-08"></a>
+## v2.39.0 (2026-12-08) — Official v2.39.0 Sync: Conversation Forking, Redesigned Pinned Sidebar, Settings Search Assist, Personal Gemini API Keys, Consolidated Permissions, 5-Hour Limits, File/Dir Protection & Material 3 Control Center
+
+### 1. Official v2.39.0 Main-Process & Electron Fuse Audit
+- **Fuse Verification & Unpacked `icon.ico` Parity**: Verified `Antigravity.exe` (`Electron/44.9.1`) fuses remain patch-friendly (`EnableEmbeddedAsarIntegrityValidation = 0`); synced clean official `v2.39.0` `app.asar` (`+1` `dist/computer/fgStage.js`, `+1` `icon.ico`, `55` changed `dist/` modules) into `extracted/`; updated `localize.js` `packAsar` to pass `--unpack icon.ico` automatically when present.
+- **Fixed 3 Broken Main-Process Tray Anchors (v2.38.0 & v2.39.0 Compatible)**: Adapted `dist/tray.js` (`formatRunningAgentsLabel(count)` and `offset + position` async WSL insertion) and `dist/computer/desktopTrayController.js` (`Stop all desktop agents` → `停止全部桌面智能体`); expanded native menu & context-menu maps with 27 new `v2.39.0` entries (`Fork`, `Snooze`, `Auto Pin`, `Word Wrap`, etc.).
+
+### 2. DOM Engine P0 Fixes, Multi-Surface Protection & Settings Search Enhancements
+- **Retired Legacy Sidebar Drag Hijack**: Official `v2.39.0` rewrote variable `slotOffsets` drag measurement and introduced `Pinned` workspaces; retired the old `Element.prototype.getBoundingClientRect` override so pinned and unpinned drag-and-drop remain accurate.
+- **Fixed 5 Upstream Copy/DOM Regressions**: Restored single-node `context-usage-panel` `N% used` (`42% 已使用`) and generic timed quota windows (`7d limit` / `24h limit`); updated API Key relaunch regex (`after restarting|relaunching`); extended the composite quota parser for `5-hour usage limit` 1/2/3-part variants; handled `Always isn't offered` Oxford comma & single-node collapse plus `Open {app} to review and allow this action.`.
+- **10-Surface File/Directory Protection (PR #144 Fixes #140 by `@liominsb`) + v2.39.0 Content Shields**: Integrated PR #144 across file trees, directory views, path breadcrumbs, file titles, file tabs, FastPick items, and terminal CWD; extended zero-`textContent` protection to `v2.39.0` HTML artifact comment cards (`comment-card-text` / `pill-comment-anchor-text`), live terminal tabs/panels (`bottom-terminal-panel-row-*` / `.agy-aux-tab-title`), custom conversation groups (`conversation-group-header`), branch/worktree labels, `Forked from` parent titles, Diff `For Turn` prompts, and remote search snippets, while selectively allowing `project-header-offline` (` · 离线`).
+- **Fixed `app-logo-menu` `Check for Updates` Skip & Sibling-Stack Anti-Poisoning**: Tightened the `Version` regex to match valid version strings only, and hardened `tryCombinedSentenceTranslation` anchor stitching to require at least one non-empty static text node while rejecting collection roles (`menu`/`group`/`list`) and block/item elements (`DIV`/`P`/`menuitem`/`presentation`), preventing sibling stacks from being concatenated and permanently cached as untranslated anchors in `translatedNodes`.
+- **Settings Search Breadcrumbs & Chinese Quick-Chips**: Added generic `Screen › Section` breadcrumb translation covering 15+ multi-word paths; supported `v2.39.0` single-node `settings-search-empty`, expanded 80+ Chinese-to-English mappings, and added non-destructive one-click English search chips on empty state.
+
+### 3. Full v2.39.0 Web UI Coverage & Control Center Upgrades (PR #136/#137/#143/#144)
+- **Complete Wave 1–3 Coverage**: Localized Conversation Forking, Redesigned Sidebar & `Customize Sidebar`, consolidated `Request Review` permission preset & granular plugin approvals, Personal Gemini API Keys, 5-hour rolling limits, prepaid credit exhaustion & disabled overage banners, `{tier} for {org}` Workspace license cards & Unified Plan Picker, Remote Desktop tools & streamed browser preview, HTML artifact commenting & Word Wrap, automation status & conflict banners, Custom Remote MCP by URL, Computer Use View, PixelBots (`Agent emotes` / `Aurora` / `Ember` / `Ice`), Inbox Snooze, Notebook execution steps, and Team Agent thread routing with `$`-safe linear dynamic rules.
+- **Material 3 Control Center & Verification**: Integrated PR #136/#137/#143 (`@liominsb`) bringing Google Material 3 layout, GitHub API rate-limit fallback, non-persistent OS-following 2-state theme toggle, and `打开汉化控制中心.bat`. Dictionary expanded to **`6,226` keys (`0` duplicates, `0` case conflicts)**, slim `app.asar.ready` weighs **`9,266,012` bytes (`8.84 MiB`)**, and **87/87 TDD test suites pass 100% ALL GREEN**.
+
+---
+
 <a id="v23801-2026-12-06"></a>
 ## v2.38.0.1 (2026-12-06) — Community PR Refinements, Context Window "Free → 剩余" Fix, MCP Empty Search, Onboarding & Conversation Accessibility
 

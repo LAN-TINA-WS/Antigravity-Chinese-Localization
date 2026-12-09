@@ -35,6 +35,7 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.MENDEL_EMPTY_RETRY_DELAY_MS = exports.MENDEL_POLL_INTERVAL_MS = exports.MENDEL_POLL_TIMEOUT_MS = void 0;
 exports.parseMendelBoolFlag = parseMendelBoolFlag;
+exports.parseMendelKillSwitchFlag = parseMendelKillSwitchFlag;
 exports.evaluateRemoteControlBrowserStreamEnabled = evaluateRemoteControlBrowserStreamEnabled;
 exports.startMendelFlagSync = startMendelFlagSync;
 const https = __importStar(require("node:https"));
@@ -71,6 +72,32 @@ function parseMendelBoolFlag(body, flagKey) {
     return experiments.some((entry) => isRecord(entry) &&
         entry.keyString === flagKey &&
         (entry.disabled === undefined || entry.disabled === false));
+}
+/**
+ * Evaluates a default-on (kill-switch) boolean flag against a decoded
+ * `GetMendelFlags` response payload. Returns `undefined` when the snapshot is
+ * empty OR when `flagKey` is omitted (so older servers never flip a default-true
+ * flag off); returns `false` when present with `disabled === true`, and `true`
+ * when present and not disabled.
+ */
+function parseMendelKillSwitchFlag(body, flagKey) {
+    const config = isRecord(body) ? body.experimentConfig : undefined;
+    const experiments = isRecord(config) ? config.experiments : undefined;
+    if (!Array.isArray(experiments) || experiments.length === 0) {
+        return undefined;
+    }
+    let sawFlag = false;
+    let enabled = false;
+    for (const entry of experiments) {
+        if (!isRecord(entry) || entry.keyString !== flagKey) {
+            continue;
+        }
+        sawFlag = true;
+        if (entry.disabled === undefined || entry.disabled === false) {
+            enabled = true;
+        }
+    }
+    return sawFlag ? enabled : undefined;
 }
 /**
  * Evaluates whether the Remote Control built-in browser stream actuator is
@@ -259,14 +286,26 @@ function startMendelFlagSync(options) {
         // Same snapshot, so undefined exactly when wcv / rc are.
         const cuaEnabled = parseMendelBoolFlag(body, constants_1.CUA_MACOS_FLAG);
         const cuaWindowsEnabled = parseMendelBoolFlag(body, constants_1.CUA_WINDOWS_FLAG);
+        const bgPermissiveEnabled = parseMendelBoolFlag(body, constants_1.CUA_BG_PERMISSIVE_FLAG);
+        const cuaFgStageModeEnabled = parseMendelBoolFlag(body, constants_1.CUA_FG_STAGE_MODE_FLAG);
         const customControlsEnabled = parseMendelBoolFlag(body, constants_1.CUSTOM_WINDOW_CONTROLS_FLAG);
         const cookieImportEnabled = parseMendelBoolFlag(body, constants_1.CHROME_COOKIE_IMPORT_FLAG);
+        const fgScreenIndicatorEnabled = parseMendelBoolFlag(body, constants_1.CUA_FG_SCREEN_INDICATOR_FLAG);
+        const killSwitches = [
+            constants_1.CUA_BG_PASSTHROUGH_FLAG,
+            constants_1.CUA_BG_INPUT_FLAG,
+            constants_1.CUA_AX_DIFF_FLAG,
+            constants_1.CUA_TRAY_FLAG,
+        ].map((flag) => [flag, parseMendelKillSwitchFlag(body, flag)]);
         if (wcvEnabled === undefined ||
             rcEnabled === undefined ||
             cuaEnabled === undefined ||
             cuaWindowsEnabled === undefined ||
+            bgPermissiveEnabled === undefined ||
+            cuaFgStageModeEnabled === undefined ||
             customControlsEnabled === undefined ||
-            cookieImportEnabled === undefined) {
+            cookieImportEnabled === undefined ||
+            fgScreenIndicatorEnabled === undefined) {
             if (retryOnEmpty && retryTimer === undefined && activePort > 0) {
                 retryTimer = setTimeout(() => {
                     retryTimer = undefined;
@@ -302,6 +341,9 @@ function startMendelFlagSync(options) {
             for (const [flag, enabled] of [
                 [constants_1.CUA_MACOS_FLAG, cuaEnabled],
                 [constants_1.CUA_WINDOWS_FLAG, cuaWindowsEnabled],
+                [constants_1.CUA_BG_PERMISSIVE_FLAG, bgPermissiveEnabled],
+                [constants_1.CUA_FG_STAGE_MODE_FLAG, cuaFgStageModeEnabled],
+                [constants_1.CUA_FG_SCREEN_INDICATOR_FLAG, fgScreenIndicatorEnabled],
             ]) {
                 const saved = currentItems[flag];
                 if (enabled ? saved !== 'true' : saved !== undefined && saved !== 'false') {
@@ -313,6 +355,15 @@ function startMendelFlagSync(options) {
             const nextCustomControlsVal = customControlsEnabled ? 'true' : 'false';
             if (currentItems[constants_1.CUSTOM_WINDOW_CONTROLS_FLAG] !== nextCustomControlsVal) {
                 updates[constants_1.CUSTOM_WINDOW_CONTROLS_FLAG] = nextCustomControlsVal;
+            }
+            for (const [flag, enabled] of killSwitches) {
+                if (enabled === undefined) {
+                    continue;
+                }
+                const nextVal = enabled ? 'true' : 'false';
+                if (currentItems[flag] !== nextVal) {
+                    updates[flag] = nextVal;
+                }
             }
             if (Object.keys(updates).length === 0) {
                 return;

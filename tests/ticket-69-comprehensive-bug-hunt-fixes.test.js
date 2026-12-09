@@ -157,7 +157,7 @@ function mockEl(tag, children = [], attrs = {}, classes = []) {
   // -------------------------------------------------------------------------
   const domSrc = fs.readFileSync(path.join(ROOT, 'src', 'dom-translator.js'), 'utf8');
   check('dom-translator.js 包含 webFrame.executeJavaScript 主世界桥接', domSrc.includes('getElectronWebFrame') && domSrc.includes('installMainWorldLifecycleHooks') && domSrc.includes('installSidebarProjectDragFixInWorld'), true);
-  check('拖拽补丁排除 status-* 与 location-* 分组并支持 2D translate 与 toJSON 修正', domSrc.includes("dropId.startsWith('status-')") && domSrc.includes("dropId.startsWith('location-')") && domSrc.includes('translate(?:3d)?') && domSrc.includes('toJSON: () => ({ x, y, width, height, top: y, right, bottom, left })'), true);
+  check('v2.39.0+ 已退役旧版 getBoundingClientRect 坐标劫持以避免破坏原生 Pinned/变高侧栏拖拽', !domSrc.includes('Element.prototype.getBoundingClientRect ='), true);
 
   // -------------------------------------------------------------------------
   // 3. P0-3 & P1-4: 组合句防静默丢字、双锚点空格保留、锚点不被 translateNode 覆盖、React 局部更新

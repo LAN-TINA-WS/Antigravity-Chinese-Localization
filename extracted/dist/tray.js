@@ -34,6 +34,7 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.createTray = createTray;
+exports.destroyTray = destroyTray;
 exports.insertTrayMenuItem = insertTrayMenuItem;
 exports.updateTrayAgentCount = updateTrayAgentCount;
 exports.setTrayComputerSection = setTrayComputerSection;
@@ -48,18 +49,25 @@ let contextMenu = null;
 let computerSection = [];
 /** The title set before the tray existed (applied by createTray). */
 let pendingTitle = '';
+let lastAgentCount = null;
+function formatRunningAgentsLabel(count) {
+    return count > 0 ? `${count} 个智能体运行中` : '没有智能体在运行';
+}
 /**
  * Creates a system tray icon with a context menu to focus a window or quit the app.
  *
  * For macOS it uses a template image to automatically handle light/dark mode.
- * Other platforms use the normal app icon.
+ * Windows uses the multi-DPI `.ico` mark and Linux uses the PNG app icon.
  */
 function createTray(actions, onClick) {
+    destroyTray();
     // On macOS use a template image (auto-inverts for dark/light menu bar).
     // Otherwise use a full-color icon since template images are unsupported
     // and a solid-black glyph can be invisible on dark panels.
-    const iconFile = (0, utils_1.isMacOS)() ? 'trayTemplate.png' : 'icon.png';
-    const icon = electron_1.nativeImage.createFromPath(path.join(__dirname, '..', iconFile));
+    const iconPath = (0, utils_1.isMacOS)()
+        ? path.join(__dirname, '..', 'trayTemplate.png')
+        : (0, utils_1.getAppIconPath)();
+    const icon = electron_1.nativeImage.createFromPath(iconPath);
     if ((0, utils_1.isMacOS)()) {
         icon.setTemplateImage(true);
     }
@@ -75,6 +83,12 @@ function createTray(actions, onClick) {
     if (computerSection.length > 0) {
         contextMenu = withSection(contextMenu, computerSection, 0);
     }
+    if (lastAgentCount !== null) {
+        const countItem = contextMenu.items?.find((item) => item.id === 'running-agents');
+        if (countItem) {
+            countItem.label = formatRunningAgentsLabel(lastAgentCount);
+        }
+    }
     tray.setContextMenu(contextMenu);
     if (pendingTitle && (0, utils_1.isMacOS)()) {
         tray.setTitle(pendingTitle);
@@ -84,6 +98,16 @@ function createTray(actions, onClick) {
     }
 }
 /**
+ * Destroys the system tray icon if one is currently active.
+ */
+function destroyTray() {
+    if (tray) {
+        tray.destroy();
+        tray = null;
+    }
+    contextMenu = null;
+}
+/**
  * Inserts an item into the existing tray context menu at `position`.
  * Used for items only known asynchronously (e.g. the WSL distro list).
  */
@@ -91,11 +115,12 @@ function insertTrayMenuItem(position, options) {
     if (!tray || !contextMenu) {
         return;
     }
+    const offset = computerSection.length > 0 ? computerSection.length + 1 : 0;
     if (options && typeof options === 'object') {
         if (options.label === 'Connect to WSL') options = { ...options, label: '连接到 WSL' };
         else if (options.label === 'Reopen Locally') options = { ...options, label: '在本地重新打开' };
     }
-    contextMenu.insert(Math.min(position, contextMenu.items.length), new electron_1.MenuItem(options));
+    contextMenu.insert(Math.min(offset + position, contextMenu.items.length), new electron_1.MenuItem(options));
     // Re-set the menu so the tray picks up the change.
     tray.setContextMenu(contextMenu);
 }
@@ -103,10 +128,11 @@ function insertTrayMenuItem(position, options) {
  * Updates the active agents count in the tray menu.
  */
 function updateTrayAgentCount(count) {
+    lastAgentCount = count;
     if (tray && contextMenu) {
         const countItem = contextMenu.items.find((item) => item.id === 'running-agents');
         if (countItem) {
-            countItem.label = count > 0 ? `${count} 个智能体运行中` : '没有智能体在运行';
+            countItem.label = formatRunningAgentsLabel(count);
             tray.setContextMenu(contextMenu);
         }
     }

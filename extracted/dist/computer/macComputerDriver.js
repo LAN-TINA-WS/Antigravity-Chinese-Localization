@@ -11,6 +11,7 @@ exports.gateArgs = gateArgs;
 exports.gatedOf = gatedOf;
 exports.mouseOp = mouseOp;
 exports.typeTimeoutMs = typeTimeoutMs;
+exports.axTypeTimeoutMs = axTypeTimeoutMs;
 exports.windowPointerInBackground = windowPointerInBackground;
 exports.windowBgPointerFallsBack = windowBgPointerFallsBack;
 exports.windowClickInBackground = windowClickInBackground;
@@ -151,6 +152,7 @@ function mouseOutcomeOf(r, background) {
     const windowBounds = boundsOf(r['window_bounds']);
     const bgAmbiguous = r['bg_ambiguous'] === true;
     const repeatSuppressed = r['repeat_suppressed'] === true;
+    const cursorStreamed = r['cursor_streamed'] === true;
     if (!point &&
         !fromPoint &&
         !appId &&
@@ -158,7 +160,8 @@ function mouseOutcomeOf(r, background) {
         !windowBounds &&
         !background &&
         !bgAmbiguous &&
-        !repeatSuppressed) {
+        !repeatSuppressed &&
+        !cursorStreamed) {
         return undefined;
     }
     return {
@@ -170,6 +173,7 @@ function mouseOutcomeOf(r, background) {
         ...(background ? { background: true } : {}),
         ...(bgAmbiguous ? { bgAmbiguous: true } : {}),
         ...(repeatSuppressed ? { repeatSuppressed: true } : {}),
+        ...(cursorStreamed ? { cursorStreamed: true } : {}),
     };
 }
 /** A helper `bounds` reply (global points), if well formed. */
@@ -351,6 +355,11 @@ function mouseOpOf(a) {
                     y: a.y,
                     to_x: a.toX,
                     to_y: a.toY,
+                    ...(a.window && a.fromRef ? { from_ref: a.fromRef } : {}),
+                    ...(a.window && a.toRef ? { to_ref: a.toRef } : {}),
+                    ...(a.viaPoints?.length
+                        ? { via: a.viaPoints.map((pt) => [pt.x, pt.y]) }
+                        : {}),
                     modifiers: [...(a.modifiers ?? [])],
                 },
             };
@@ -374,6 +383,13 @@ function typeTimeoutMs(text) {
     return (INPUT_TIMEOUT_MS +
         60 * [...text].length +
         300 * (text.match(/[\n\r\t]/g)?.length ?? 0));
+}
+/**
+ * Background typing timeout: 10 s base + 40 ms per Unicode scalar rune so max
+ * 1500-rune payloads finish comfortably before timeout.
+ */
+function axTypeTimeoutMs(text) {
+    return AX_ACTION_TIMEOUT_MS + 40 * [...text].length;
 }
 const UNSUPPORTED_REASONS = new Set([
     'NO_AX_ACTION',
@@ -639,6 +655,7 @@ const WINDOW_OPS = new Set([
     'ax_select',
     'ax_scroll',
     'ax_key',
+    'ax_type',
     'window_screenshot',
     'click_ref',
     'window_click',
@@ -743,6 +760,8 @@ class MacComputerSurfaceDriver {
             sensitiveGate: this.gateSupported,
             // Background keys: the flag on, the helper's key path ok, not degraded.
             ...(bgOn && p.bg_keys === 'ok' ? { backgroundKeys: true } : {}),
+            // Background Unicode typing: the flag on, the helper's type path ok.
+            ...(bgOn && p.bg_type === 'ok' ? { backgroundType: true } : {}),
             // Background window pointer: flag on, window_coordinates supported,
             // helper's background pointer path ok, not degraded.
             ...(bgOn &&
@@ -760,6 +779,7 @@ class MacComputerSurfaceDriver {
                 : {}),
             ...(Number(p.foreground_step ?? 0) >= 1 ? { foregroundStep: true } : {}),
             ...(this.fgRestoreSupported ? { fgRestore: true } : {}),
+            ...(Number(p.drag_waypoints ?? 0) >= 1 ? { dragWaypoints: true } : {}),
         };
     }
     onCapabilityChange(listener) {
@@ -796,7 +816,7 @@ class MacComputerSurfaceDriver {
         if (o.backgroundOnly === true) {
             if (!windowPointerInBackground(action) || !this.bgInputArgs().bg_input) {
                 const degraded = this.bgInputDegraded;
-                throw new driver_1.ComputerDriverError('ACTION_FAILED', `ACTION_FAILED: background ${op} unavailable (${degraded ? 'bridge degraded' : 'background input disabled or unsupported'}); use a foreground step instead.`, {
+                throw new driver_1.ComputerDriverError('ACTION_FAILED', `ACTION_FAILED: background ${op} unavailable (${degraded ? 'bridge degraded' : 'background input disabled or unsupported'}); try accessibility actions or a distinct background route.`, {
                     reason: 'ACTION_NOT_SUPPORTED',
                     unsupported: {
                         reason: degraded ? 'BRIDGE_DEGRADED' : 'NO_AX_ACTION',
@@ -946,6 +966,7 @@ class MacComputerSurfaceDriver {
         if (o.aliasRefs?.length) {
             args['alias_refs'] = o.aliasRefs.slice(0, 4096);
         }
+        Object.assign(args, this.bgPermissiveArgs());
         const r = await this.input('ax_snapshot', args, AX_SNAPSHOT_TIMEOUT_MS);
         const snap = {
             text: String(r['text'] ?? ''),
@@ -970,7 +991,7 @@ class MacComputerSurfaceDriver {
         return snap;
     }
     axPress(ref, o) {
-        return this.element('ax_press', { ref, ...this.bgInputArgs() }, o);
+        return this.element('ax_press', { ref, ...this.bgInputArgs(), ...this.bgPermissiveArgs() }, o);
     }
     /** `bg_input: true` while the flag is on and the bridge isn't degraded. */
     bgInputArgs() {
@@ -978,15 +999,26 @@ class MacComputerSurfaceDriver {
             ? { bg_input: true }
             : {};
     }
+    /** `bg_permissive: true` only while the permissive flag is on (else omitted). */
+    bgPermissiveArgs() {
+        return this.opts.bgPermissive?.() === true ? { bg_permissive: true } : {};
+    }
     /** Logs how a background-input-eligible op acted (codes only). */
     noteBgInput(op, r) {
         const viaOf = (k) => r[k]?.via;
-        const vias = [viaOf('pressed'), viaOf('confirmed'), viaOf('keyed')];
-        const via = vias.find((v) => v === 'background_click' ||
-            v === 'background_return' ||
-            v === 'background_key');
-        if (via) {
-            this.opts.log?.(`[ComputerUse] ${op} via ${via}`);
+        const vias = [
+            viaOf('pressed'),
+            viaOf('typed'),
+            viaOf('confirmed'),
+            viaOf('keyed'),
+        ];
+        for (const v of vias) {
+            if (v === 'background_click' ||
+                v === 'background_type' ||
+                v === 'background_return' ||
+                v === 'background_key') {
+                this.opts.log?.(`[ComputerUse] ${op} via ${v}`);
+            }
         }
         const ff = r['focused_first'];
         if (ff === 'true' ||
@@ -1041,8 +1073,10 @@ class MacComputerSurfaceDriver {
             text,
             confirm: o.confirm === true,
             // With the flag the helper focuses the field first (focus-first),
+            // may fall back to background typing when AXValue writes are ignored,
             // and a confirm without AXConfirm may use a background Return.
             ...this.bgInputArgs(),
+            ...this.bgPermissiveArgs(),
         }, o);
     }
     axSelect(ref, o) {
@@ -1100,9 +1134,47 @@ class MacComputerSurfaceDriver {
         }
         return t;
     }
-    /** AX_KEY: a background key combo (the helper's ax_key; see bgInputArgs). */
+    /**
+     * AX_KEY: a background key combo to a snapshot element (`ref`) or bound app
+     * window (`o.app`, optional `o.windowId`); see bgInputArgs / bgPermissiveArgs.
+     */
     axKey(ref, keys, o) {
-        return this.element('ax_key', { ref, keys, ...this.bgInputArgs() }, o);
+        const args = {
+            keys,
+            ...this.bgInputArgs(),
+            ...this.bgPermissiveArgs(),
+        };
+        if (ref) {
+            args['ref'] = ref;
+        }
+        if (o.app) {
+            args['app'] = o.app;
+        }
+        if (o.windowId !== undefined && o.windowId !== 0) {
+            args['window_id'] = o.windowId;
+        }
+        return this.element('ax_key', args, o);
+    }
+    /**
+     * AX_TYPE: background Unicode typing into a snapshot element (`ref`) or
+     * window (`app`, optional `windowId`); see bgInputArgs.
+     */
+    axType(text, o) {
+        const args = {
+            text,
+            ...this.bgInputArgs(),
+            ...this.bgPermissiveArgs(),
+        };
+        if (o.ref) {
+            args['ref'] = o.ref;
+        }
+        if (o.app) {
+            args['app'] = o.app;
+        }
+        if (o.windowId !== undefined && o.windowId !== 0) {
+            args['window_id'] = o.windowId;
+        }
+        return this.element('ax_type', args, o, axTypeTimeoutMs(text));
     }
     axScroll(ref, delta, o) {
         return this.element('ax_scroll', { ref, dx: delta.deltaXLines, dy: delta.deltaYLines }, o);

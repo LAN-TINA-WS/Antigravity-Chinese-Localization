@@ -14,7 +14,7 @@
  * - `normal`: everything else.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.BUNDLE_ID_RE = exports.NEVER_ALWAYS_BUNDLE_IDS = exports.BROWSER_BUNDLE_PREFIXES = exports.BROWSER_BUNDLE_IDS = exports.HARD_DENIED_BUNDLE_PREFIXES = exports.HARD_DENIED_BUNDLE_IDS = void 0;
+exports.BUNDLE_ID_RE = exports.NEVER_ALWAYS_BUNDLE_IDS = exports.BROWSER_WEB_APP_PREFIXES = exports.BROWSER_BUNDLE_PREFIXES = exports.BROWSER_BUNDLE_IDS = exports.HARD_DENIED_BUNDLE_PREFIXES = exports.HARD_DENIED_BUNDLE_IDS = void 0;
 exports.appTierOf = appTierOf;
 /**
  * Mirrors desktop-helper/Confinement.swift `denyBundleIds` (lowercased):
@@ -107,6 +107,15 @@ exports.BROWSER_BUNDLE_PREFIXES = [
     'com.vivaldi.Vivaldi.',
     'org.mozilla.firefox.',
 ].map((b) => b.toLowerCase());
+/**
+ * Standalone Web App shim prefixes (macOS 14+ Safari "Add to Dock" and Orion
+ * Web Apps); mirrors desktop-helper/BrowserPolicy.swift `browserWebAppPrefixes`.
+ */
+exports.BROWSER_WEB_APP_PREFIXES = [
+    'com.apple.Safari.WebApp.',
+    'com.kagi.kagimacOS.WebApp.',
+    'com.kagi.orion.WebApp.',
+].map((b) => b.toLowerCase());
 /** Apps that are never "Always" besides browsers. */
 exports.NEVER_ALWAYS_BUNDLE_IDS = new Set(['com.apple.mail', 'com.apple.MobileSMS', 'com.apple.finder'].map((b) => b.toLowerCase()));
 /** A bundle id as macOS allows it (reverse DNS; no spaces or controls). */
@@ -117,7 +126,8 @@ function appTierOf(bundleId) {
     if (exports.HARD_DENIED_BUNDLE_IDS.has(b) ||
         exports.HARD_DENIED_BUNDLE_PREFIXES.some((p) => b.startsWith(p)) ||
         exports.BROWSER_BUNDLE_IDS.has(b) ||
-        exports.BROWSER_BUNDLE_PREFIXES.some((p) => b.startsWith(p))) {
+        exports.BROWSER_BUNDLE_PREFIXES.some((p) => b.startsWith(p)) ||
+        exports.BROWSER_WEB_APP_PREFIXES.some((p) => b.startsWith(p))) {
         return 'denied';
     }
     if (exports.NEVER_ALWAYS_BUNDLE_IDS.has(b)) {

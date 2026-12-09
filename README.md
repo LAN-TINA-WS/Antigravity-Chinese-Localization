@@ -9,15 +9,15 @@ Antigravity 深度汉化与高性能本地化补丁程序
 [![GitHub stars](https://img.shields.io/github/stars/antigravity-cn-community/Antigravity-Chinese-Localization?style=flat&color=gold)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/stargazers)
 [![GitHub Discussions](https://img.shields.io/github/discussions/antigravity-cn-community/Antigravity-Chinese-Localization?style=flat&color=purple)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-blue)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)
-[![Package Size](https://img.shields.io/badge/ASAR%20Size-~8.56%20MiB%20(Official%20Slim)-success)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)
+[![Package Size](https://img.shields.io/badge/ASAR%20Size-~8.86%20MiB%20(Official%20Slim)-success)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)
 [![Node Runtime](https://img.shields.io/badge/Node.js-%3E%3D%2018.18.0-informational)](https://nodejs.org/)
 [![license](https://img.shields.io/github/license/antigravity-cn-community/Antigravity-Chinese-Localization)](LICENSE)
 
-专为 **Google Antigravity v2.38.0+**（当前补丁 `v2.38.0.1`）打造的高性能、非破坏性深度中文汉化补丁，由 **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)** 社区联合维护：
+专为 **Google Antigravity v2.39.0+** 打造的高性能、非破坏性深度中文汉化补丁，由 **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)** 社区联合维护：
 
-- **全链路深度覆盖**：`5,895` 条零重复词典 + 动态合句引擎 + 原生主进程补丁，完整适配 Chrome Cookie 导入、Computer Use、MCP App、Swarm、Remote SSH 与安全沙盒。
-- **绝对物理免疫**：仅改写叶子 `TextNode`（168 万次/秒吞吐），对代码编辑器、用户输入、AI 回复 Markdown 正文、模型原名与思考链零侵入。
-- **官方瘦身与强校验**：严格对齐官方 `~8.56 MiB` 打包规格，内置版本匹配防白屏门禁、双轨备份还原与 `84/84` 组三端 CI 回归守护。
+- **全链路深度覆盖**：`6,226` 条零重复词典 + 动态合句引擎 + 原生主进程补丁，完整适配会话派生（Fork）、新版置顶侧栏、Settings Search 中文联想、个人 Gemini API 密钥、合并权限预设、5 小时滚动限流、自定义 URL 远程 MCP、桌面控制视图与 PixelBots。
+- **绝对物理免疫**：仅改写叶子 `TextNode`（168 万次/秒吞吐），对代码编辑器、文件/目录选择器、用户输入、AI 回复 Markdown 正文、HTML 产物评论、模型原名与思考链零侵入。
+- **官方瘦身与强校验**：严格对齐官方 `~8.86 MiB` 打包规格（自动 `--unpack icon.ico`），内置版本匹配防白屏门禁、双轨备份还原与 `87/87` 组三端 CI 回归守护。
 
 > [下载最新 Release](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/latest) · [快速安装](#快速安装指南) · [核心特性](#核心特性一览) · [社区讨论 (Discussions)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions) · [问题反馈 (Issues)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues)
 
@@ -106,11 +106,11 @@ node localize.js --now # 或无头命令行直接部署
 
 | 维度 | 指标与能力 | 核心亮点 |
 | :--- | :--- | :--- |
-| **全景交互覆盖** | `5,895` 零重复词条 + 动态规则 | 覆盖规划模式与 Step Plan、250+ 设置项与 9 款 Gemini Live 音色、安全与权限沙盒、Remote SSH、Computer Use 桌面接管、Chrome Cookie 导入、Gemini API 密钥、备用配额重置、插件市场 `Bundles` 与 `Swarm` 多智能体侧栏。 |
-| **绝对物理免疫** | 叶子 `TextNode` 级 React 安全 | 严格免疫 Monaco 代码编辑器、Diff 视图、`INPUT`/`TEXTAREA`、用户气泡、AI 回复 Markdown 正文（`[data-markdown-root]`）与行内代码；模型名（Gemini 4 / Orchestrator / Claude 等）、相对时间与思考链保持原生英文。 |
+| **全景交互覆盖** | `6,226` 零重复词条 + 动态规则 | 覆盖会话派生（Fork）、新版置顶侧栏与 `Settings Search`、个人 Gemini API 密钥、合并 `Request Review` 权限预设、5 小时限流与预付 AI 点数、自定义 URL 远程 MCP、桌面控制视图、PixelBots、稍后提醒、Chrome Cookie 导入与 `Swarm` 多智能体侧栏。 |
+| **绝对物理免疫** | 叶子 `TextNode` 级 React 安全 | 严格免疫 Monaco 代码编辑器、10 类文件与目录选择器、Diff 视图、`INPUT`/`TEXTAREA`、用户气泡、AI 回复 Markdown 正文（`[data-markdown-root]`）、HTML 产物评论与行内代码；模型名（Gemini 4 / Orchestrator / Claude 等）、相对时间与思考链保持原生英文。 |
 | **极致算力调度** | 吞吐量 `168 万次/秒` | 解耦 `src/dictionary.js` 与 `src/dom-translator.js`，前置 `O(1)` 哈希查找、ASCII 纯中文短路、DOM 祖先剪枝、`queueMicrotask` 帧聚合与 `coreWords` 100% 防夹生守卫。 |
-| **安全与轻量打包** | 约 `8.56 MiB` 官方瘦身规格 | 控制中心强制绑定 `127.0.0.1` + 一次性 CSRF 鉴权；双轨备份防白屏门禁；`--unpack-dir` 排除外置解包依赖，零体积膨胀。 |
-| **自动化质量门禁** | `84/84` 组 TDD + 三端 CI | 覆盖长对话零回流、AI 正文隔离、组合句与无障碍标签、主进程沙盒、AST 语法门禁、纯语料导出与 Windows 无 Node 离线桥接验证。 |
+| **安全与轻量打包** | 约 `8.86 MiB` 官方瘦身规格 | 控制中心强制绑定 `127.0.0.1` + 一次性 CSRF 鉴权；双轨备份防白屏门禁；`--unpack icon.ico` 与 `--unpack-dir` 排除外置解包依赖，零体积膨胀。 |
+| **自动化质量门禁** | `87/87` 组 TDD + 三端 CI | 覆盖长对话零回流、AI 正文隔离、文件目录名防误译、组合句与无障碍标签、主进程沙盒、AST 语法门禁、纯语料导出与 Windows 无 Node 离线桥接验证。 |
 
 ---
 
@@ -142,7 +142,7 @@ node localize.js --apply-only
 
 ```text
 [ 模块化构建层: src/ ]
-  • src/dictionary.js (5,895 零重复词典 + 实词库)
+  • src/dictionary.js (6,226 零重复词典 + 实词库)
   • src/dom-translator.js (Web UI 实时翻译与防夹生引擎)
   • src/build-injection.js (编译拼接与载荷校验)
   • src/http-security.js & src/backup-utils.js (127.0.0.1 回环鉴权与双轨备份校验)
@@ -189,6 +189,7 @@ node localize.js --apply-only
 
 以下仅展示近期主要版本摘要；`v2.34.0` 及更早历史版本的完整更新记录与底层演进细节，请参阅 [CHANGELOG.md](CHANGELOG.md)（英文版见 [CHANGELOG.en.md](CHANGELOG.en.md)）：
 
+- **[v2.39.0](CHANGELOG.md#v2390-2026-12-08)** (2026-12-08)：全面适配官方 `v2.39.0` 大版本并整合 PR #136/#137/#143/#144（`@liominsb`），修复主进程 3 处托盘锚点与 `icon.ico` 外置打包、退役旧侧栏拖拽劫持并修复 `N% used` / 5 小时限流 / 菜单组合句误拼等回归，新增 10 类文件目录名与新界面防误译保护、Settings Search 通用面包屑与中文联想胶囊、Material 3 纯二态控制中心及全量新界面词条（`6,226` 词条、`8.84 MiB`、87/87 全绿）。
 - **[v2.38.0.1](CHANGELOG.md#v23801-2026-12-06)** (2026-12-06)：整合 PR #127~#135（`@12cjn` / `@yanhualengleng` / `@angel12538` / `@renayorha`），修正上下文窗口 `Free -> 剩余` 与 `Orchestrator Model -> 编排器模型`，补齐引导页、扩展市场、MCP 搜索空态防误翻与会话无障碍标签，新增 `npm run build:ready`（`5,895` 词条、`8.56 MiB`、84/84 全绿）。
 - **[v2.38.0](CHANGELOG.md#v2380-2026-12-04)** (2026-12-04)：同步官方 `v2.38.0` 大版本（精选吸收 PR #122/#123），完整适配 Chrome Cookie 导入、Windows 原生 Computer Use 托盘与敏感操作确认、Gemini API 密钥、备用配额重置与工作区信任（`5,806` 词条、79/79 全绿）。
 - **[v2.37.0](CHANGELOG.md#v2370-2026-12-01)** (2026-12-01)：同步官方 `v2.37.0` 大版本与 Issue #110 修复，适配 `MCP App` 隔离视图、模型套餐锁定升级提示、远程自动化卡片与表情回应详情（`5,409` 词条、74/74 全绿）。
@@ -219,7 +220,7 @@ node localize.js --now
 > 覆盖前请确认 Antigravity 已完全退出，否则文件可能被占用而复制失败；同时建议保留一份 `app.asar.bak`，以便下次重新汉化。
 
 ### Q4: 源码包中自带的 app.asar.ready 会导致仓库体积无限膨胀吗？
-不会。终端用户下载的 Release 资产包或网页 "Download ZIP" 仅包含单版本快照（当前约 8.56 MiB），零历史冗余包。对于通过 `git clone` 参与贡献的开发者，推荐使用浅克隆（Shallow Clone）：
+不会。终端用户下载的 Release 资产包或网页 "Download ZIP" 仅包含单版本快照（当前约 8.86 MiB），零历史冗余包。对于通过 `git clone` 参与贡献的开发者，推荐使用浅克隆（Shallow Clone）：
 ```bash
 git clone --depth=1 https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization.git
 ```
@@ -241,7 +242,7 @@ git clone --depth=1 https://github.com/antigravity-cn-community/Antigravity-Chin
 
 | 贡献者 | 角色与主要贡献 |
 | :--- | :--- |
-| [liominsb](https://github.com/liominsb) | 原项目创作者，搭建了最初的 Electron asar 注入与 Web 控制中心基础架构，推动仓库升级至社区组织联合运营 |
+| [liominsb](https://github.com/liominsb) | 原项目创作者，搭建 Electron asar 注入与 Web 控制中心基础架构，推动社区组织联合运营，贡献 Material 3 控制中心重构、GitHub API 限流降级、二态跟随系统主题及 10 类文件/目录名全界面防误译保护（PR #136/#137/#143/#144） |
 | [LAN-TINA-WS](https://github.com/LAN-TINA-WS) | 组织化联合维护者，2.12.0+ 深度重构、算力与 DOM 调度飞跃优化（168万次/秒）、`src/` 模块化安全加固、全量词库扩充及 2.36.0+ 持续适配 |
 | [Justin-Mai](https://github.com/Justin-Mai) | 2.0 汉化控制中心架构升级、多用户/自定义路径、心跳自愈与防劫持、`v2.35.1` / `v2.35.2` / `v2.36.0` 适配、AI 对话正文 Markdown 物理隔离及额度耗尽新句式规则（PR #82/#90/#96/#107） |
 | [songxitao](https://github.com/songxitao) | 2.10.0+ 深度适配、三层 DOM 物理隔离防护、Markdown 与代码区防污染、全套 TDD 自动化测试套件构建 |

@@ -49,6 +49,7 @@ const constants_1 = require("./constants");
 const paths_1 = require("../paths");
 const service_1 = require("./service");
 const wizardHtml_1 = require("./wizardHtml");
+const utils_1 = require("../utils");
 /**
  * Shows the IDE install wizard as a modal window.
  * Returns a promise that resolves when the wizard is dismissed.
@@ -58,6 +59,7 @@ function showIdeInstallWizard() {
         const wizardWindow = new electron_1.BrowserWindow({
             width: 720,
             height: 580,
+            icon: (0, utils_1.getAppIconPath)(path.join(__dirname, '..', '..')),
             resizable: false,
             minimizable: false,
             maximizable: false,

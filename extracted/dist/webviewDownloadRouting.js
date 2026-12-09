@@ -53,6 +53,7 @@ exports.getArmedGuestDownloadDirectory = getArmedGuestDownloadDirectory;
 exports.trackChildPopupDownloadLifecycle = trackChildPopupDownloadLifecycle;
 exports.prepareChildPopupDownloadCleanup = prepareChildPopupDownloadCleanup;
 exports.resolveOpenerWebContents = resolveOpenerWebContents;
+exports.ensureHumanDownloadFilenameExtension = ensureHumanDownloadFilenameExtension;
 exports.resolveSynchronousDownloadTarget = resolveSynchronousDownloadTarget;
 const electron_1 = require("electron");
 const fs = __importStar(require("fs"));
@@ -886,7 +887,46 @@ function resolveArmedDownloadTarget(armedDir, rawFilename, nowMs) {
         return null;
     }
 }
-function resolveDefaultDownloadTarget(rawFilename, getDefaultDownloadsDir, getUserDataDir, nowMs) {
+const IMAGE_MIME_TO_EXTENSION = {
+    'image/avif': '.avif',
+    'image/bmp': '.bmp',
+    'image/gif': '.gif',
+    'image/jpeg': '.jpg',
+    'image/jpg': '.jpg',
+    'image/png': '.png',
+    'image/svg+xml': '.svg',
+    'image/tiff': '.tif',
+    'image/vnd.microsoft.icon': '.ico',
+    'image/webp': '.webp',
+    'image/x-icon': '.ico',
+};
+/**
+ * Appends a canonical image extension derived from `mimeType` when a human
+ * download filename (such as Chromium's `download` for inline `data:image/`
+ * URLs) carries no extension.
+ */
+function ensureHumanDownloadFilenameExtension(rawFilename, mimeType) {
+    const mime = (typeof mimeType === 'string' ? mimeType : '')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+    const ext = IMAGE_MIME_TO_EXTENSION[mime];
+    if (!ext) {
+        return rawFilename;
+    }
+    const trimmed = typeof rawFilename === 'string' ? rawFilename.trim() : '';
+    const lastSlashIdx = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+    const base = (lastSlashIdx >= 0 ? trimmed.slice(lastSlashIdx + 1) : trimmed).replace(/^[.\s]+|[.\s]+$/g, '');
+    if (!base) {
+        return `image${ext}`;
+    }
+    if (path.extname(base)) {
+        return rawFilename;
+    }
+    return `${base}${ext}`;
+}
+function resolveDefaultDownloadTarget(rawFilename, getDefaultDownloadsDir, getUserDataDir, nowMs, mimeType) {
+    const effectiveFilename = ensureHumanDownloadFilenameExtension(rawFilename, mimeType);
     // mustExist marks the user-configured folder: it is used only if it already
     // exists as a directory, so an unmounted volume path is never recreated on
     // the root disk.
@@ -966,7 +1006,7 @@ function resolveDefaultDownloadTarget(rawFilename, getDefaultDownloadsDir, getUs
                 }
             }
             const realTargetDir = fs.realpathSync(targetDir);
-            return allocateCollisionFreeSavePath(targetDir, realTargetDir, rawFilename, nowMs, false);
+            return allocateCollisionFreeSavePath(targetDir, realTargetDir, effectiveFilename, nowMs, false);
         }
         catch {
             continue;
@@ -993,5 +1033,5 @@ function resolveSynchronousDownloadTarget(params) {
     if (armedDir !== undefined) {
         return resolveArmedDownloadTarget(armedDir, params.rawFilename, nowMs);
     }
-    return resolveDefaultDownloadTarget(params.rawFilename, params.getDefaultDownloadsDir, params.getUserDataDir, nowMs);
+    return resolveDefaultDownloadTarget(params.rawFilename, params.getDefaultDownloadsDir, params.getUserDataDir, nowMs, params.mimeType);
 }

@@ -100,6 +100,9 @@ let hostBridgeServer;
 let mendelFlagSync;
 let browserViewerStorageSub;
 let browserViewerRegistered = false;
+let traySettingSub;
+let trayCreated = false;
+let traySyncSeq = 0;
 let remoteManager;
 /** The SSH windows to reopen at the next start; unset when headless. */
 let sshWindows;
@@ -428,6 +431,7 @@ electron_1.app
         resolveStorage: (sender) => hostStores.forSender(sender),
         sidecarRoutesFor: (sender) => remoteManager?.sidecarRoutesFor(sender),
         openFromRemote: (sender, url) => remoteManager?.openUrlFrom(sender, url),
+        restartRemoteServer: (sender) => remoteManager?.restartServerForWindow(sender) ?? Promise.resolve(),
         isChromeCookieImportEnabled: () => (mendelFlagSync?.isChromeCookieImportEnabled() ?? false) ||
             (electron_1.app.isPackaged === false &&
                 process.env.AGY_ENABLE_CHROME_COOKIE_IMPORT === '1'),
@@ -663,6 +667,19 @@ electron_1.app
             constants_1.CUSTOM_FLAG_OVERRIDES_STORAGE_KEY in changes) {
             syncBrowserViewerRegistration(true);
         }
+        if (constants_1.CUA_BG_PASSTHROUGH_FLAG in changes ||
+            constants_1.CUA_BG_PERMISSIVE_FLAG in changes ||
+            constants_1.CUA_FG_STAGE_MODE_FLAG in changes ||
+            constants_1.CUA_FG_SCREEN_INDICATOR_FLAG in changes ||
+            constants_1.CUSTOM_FLAG_OVERRIDES_STORAGE_KEY in changes) {
+            (0, computer_1.refreshComputerAppLocks)();
+        }
+        if (constants_1.CUA_BG_INPUT_FLAG in changes ||
+            constants_1.CUA_AX_DIFF_FLAG in changes ||
+            constants_1.CUA_TRAY_FLAG in changes ||
+            constants_1.CUSTOM_FLAG_OVERRIDES_STORAGE_KEY in changes) {
+            (0, computer_1.refreshComputerSubFlags)();
+        }
     });
     const url = `${constants_1.WINDOW_ORIGIN}:${handle.port}/`;
     // Main-process ActuatorClient (actuator types hosted by the main process
@@ -717,39 +734,69 @@ electron_1.app
             ]);
             electron_1.app.dock.setMenu(dockMenu);
         }
-        (0, tray_1.createTray)([
-            {
-                id: 'running-agents',
-                label: '没有智能体在运行',
-                enabled: false,
-            },
-            { type: 'separator' },
-            {
-                label: `打开 ${electron_1.app.getName()}`,
-                click: () => (0, utils_1.showOrCreateWindow)((0, languageServer_1.getLsPort)()),
-            },
-            {
-                label: '退出',
-                click: () => {
-                    // Triggers 'before-quit' to run graceful cleanup without confirmation.
-                    electron_1.app.quit();
-                },
-            },
-        ], () => {
-            (0, utils_1.showOrCreateWindow)((0, languageServer_1.getLsPort)());
-            electron_1.app.focus({ steal: true });
-        });
-        // The app menu bar isn't reachable on Windows (hidden title bar), so
-        // the tray menu also gets the "Connect to WSL" entry.
-        void (0, menu_1.wslConnectMenuTemplate)().then((wslItem) => {
-            if (wslItem) {
-                (0, tray_1.insertTrayMenuItem)(2, wslItem);
-                const reopen = (0, menu_1.wslReopenLocallyTemplate)();
-                if (reopen) {
-                    (0, tray_1.insertTrayMenuItem)(3, reopen);
-                }
+        const syncTray = (enabled) => {
+            if (isQuitting) {
+                return;
             }
+            if (enabled) {
+                if (trayCreated) {
+                    return;
+                }
+                trayCreated = true;
+                const seq = ++traySyncSeq;
+                (0, tray_1.createTray)([
+                    {
+                        id: 'running-agents',
+                        label: '没有智能体在运行',
+                        enabled: false,
+                    },
+                    { type: 'separator' },
+                    {
+                        label: `打开 ${electron_1.app.getName()}`,
+                        click: () => (0, utils_1.showOrCreateWindow)((0, languageServer_1.getLsPort)()),
+                    },
+                    {
+                        label: '退出',
+                        click: () => {
+                            // Triggers 'before-quit' to run graceful cleanup without confirmation.
+                            electron_1.app.quit();
+                        },
+                    },
+                ], () => {
+                    (0, utils_1.showOrCreateWindow)((0, languageServer_1.getLsPort)());
+                    electron_1.app.focus({ steal: true });
+                });
+                // The app menu bar isn't reachable on Windows (hidden title bar), so
+                // the tray menu also gets the "Connect to WSL" entry.
+                void (0, menu_1.wslConnectMenuTemplate)().then((wslItem) => {
+                    if (seq !== traySyncSeq || !trayCreated) {
+                        return;
+                    }
+                    if (wslItem) {
+                        (0, tray_1.insertTrayMenuItem)(2, wslItem);
+                        const reopen = (0, menu_1.wslReopenLocallyTemplate)();
+                        if (reopen) {
+                            (0, tray_1.insertTrayMenuItem)(3, reopen);
+                        }
+                    }
+                });
+            }
+            else if (trayCreated) {
+                trayCreated = false;
+                ++traySyncSeq;
+                (0, tray_1.destroyTray)();
+            }
+        };
+        traySettingSub?.dispose?.();
+        let traySettingChangedDuringInit = false;
+        traySettingSub = settingsService.onSettingChanged(settingsService_1.SettingKey.RUN_IN_BACKGROUND, (enabled) => {
+            traySettingChangedDuringInit = true;
+            syncTray(enabled);
         });
+        const initialRunInBackground = await settingsService.getSetting(settingsService_1.SettingKey.RUN_IN_BACKGROUND);
+        if (!traySettingChangedDuringInit) {
+            syncTray(initialRunInBackground);
+        }
     }
     openStartupSshWindows();
     // Start checking for app updates.
@@ -802,12 +849,22 @@ electron_1.app.on('before-quit', async (event) => {
     if (!utils_1.showQuitConfirmation) {
         event.preventDefault();
         isQuitting = true;
+        traySettingSub?.dispose?.();
+        traySettingSub = undefined;
+        if (trayCreated) {
+            trayCreated = false;
+            ++traySyncSeq;
+            (0, tray_1.destroyTray)();
+        }
         browserViewerStorageSub?.dispose();
         browserViewerStorageSub = undefined;
         browserViewerRegistered = false;
         mendelFlagSync?.dispose();
         void (0, browserViewerHandler_1.resetBrowserViewerSessions)();
         (0, captureWindow_1.disposeCaptureWindow)();
+        // Exit any active Stage Mode tiling before flushing tracked window bounds
+        // so quit never persists the transient 38% width stage geometry.
+        (0, computer_1.exitComputerFgStage)();
         // Persist the focused/open Hub window bounds and full-screen/maximized state
         // before `win.destroy()`, which bypasses the normal `'close'` event.
         (0, windowState_1.flushTrackedWindowState)((0, utils_1.getFocusedHubWindow)());
@@ -887,6 +944,8 @@ electron_1.app.on('before-quit', async (event) => {
     }
 });
 electron_1.app.on('will-quit', () => {
+    traySettingSub?.dispose?.();
+    traySettingSub = undefined;
     browserViewerStorageSub?.dispose();
     browserViewerStorageSub = undefined;
     mendelFlagSync?.dispose();

@@ -362,6 +362,22 @@ class RemoteManager {
             await this.confirmAndStopServer(win);
         }
     }
+    /** Restarts the host's server for `sender`'s SSH window, if connected. */
+    async restartServerForWindow(sender) {
+        const own = (0, windowBackends_1.remoteBackendOf)(sender);
+        const entry = own && this.hosts.get(own.hostId);
+        const win = electron_1.BrowserWindow.fromWebContents(sender);
+        if (!entry ||
+            !win ||
+            win.isDestroyed() ||
+            entry.disposed ||
+            !entry.session ||
+            entry.attempt ||
+            entry.stopPhase) {
+            return;
+        }
+        await this.restartServer(entry, serverOf(entry.session), win);
+    }
     openLocalWindow() {
         const win = (0, utils_1.getLastFocusedLocalHubWindow)();
         if (!win) {
@@ -700,7 +716,8 @@ class RemoteManager {
             // Not again for this server while the app runs.
             this.keepServer(entry, replace, 'failed');
             const sshSession = await this.connectOnce(entry, false, promptParents);
-            if (sshSession.discovery.lsVersion !== sshSession.expectedVersion) {
+            if (sshSession.discovery.lsVersion !== sshSession.expectedVersion ||
+                (replace.pid !== undefined && sshSession.discovery.pid === replace.pid)) {
                 entry.replaceFailure = { server: replace, error: remoteErr };
             }
             return sshSession;

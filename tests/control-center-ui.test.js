@@ -519,7 +519,9 @@ test('静态安全与基线契约：零外链、零动态 innerHTML、保留 CSR
   assert.equal(/insertAdjacentHTML/.test(INDEX_HTML), false, '禁止使用 insertAdjacentHTML');
   assert.ok(INDEX_HTML.includes('<meta name="localizer-csrf" content="__LOCALIZER_CSRF_TOKEN__">'));
   assert.ok(INDEX_HTML.includes('X-Localizer-Token'));
-  assert.ok(INDEX_HTML.includes('控制中心 v2.38.0.1'));
+  const localizeSrc = fs.readFileSync(path.join(ROOT, 'localize.js'), 'utf8');
+  const relVerMatch = localizeSrc.match(/const RELEASE_VERSION = '([^']+)'/);
+  assert.ok(relVerMatch && INDEX_HTML.includes(`控制中心 v${relVerMatch[1]}`), 'index.html 版本号应与 localize.js RELEASE_VERSION 一致');
   assert.ok(INDEX_HTML.includes('confirmModalQueue'));
   assert.ok(INDEX_HTML.includes('id="update-banner"'));
   assert.ok(INDEX_HTML.includes('triggerAutoRestore'));

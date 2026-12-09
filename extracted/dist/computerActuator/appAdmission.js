@@ -79,7 +79,8 @@ function policiesKey(entries) {
         .slice(0, 16);
 }
 /** Pure: the sets for a request. */
-function admissionSetsOf(entries, lockedBundleIds, alwaysAdmittedBundleIds) {
+function admissionSetsOf(o) {
+    const { entries, lockedBundleIds, alwaysAdmittedBundleIds, foregroundAlwaysBundleIds = [], } = o;
     const blocked = new Set(entries
         .filter((e) => e.policy === 'never')
         .map((e) => e.bundleId.toLowerCase()));
@@ -90,10 +91,15 @@ function admissionSetsOf(entries, lockedBundleIds, alwaysAdmittedBundleIds) {
     const admitted = new Set(alwaysAdmittedBundleIds
         .map((b) => b.toLowerCase())
         .filter((b) => locked.has(b)));
+    const foregroundAdmitted = new Set(foregroundAlwaysBundleIds
+        .map((b) => b.trim().toLowerCase())
+        .filter((b) => b.length > 0));
     return {
         blocked,
         admitted,
         notAlways: [...admitted].filter((b) => !always.has(b)),
+        foregroundAdmitted,
+        foregroundNotAlways: [...foregroundAdmitted].filter((b) => !always.has(b)),
     };
 }
 exports.ADMISSION_TEXT = {
@@ -102,6 +108,7 @@ exports.ADMISSION_TEXT = {
     notAlways: (app) => `APP_NEEDS_PERMISSION: ${app} is no longer set to Always allow on this Mac; ask the user for consent before using it.`,
     unverified: (app) => `APP_NEEDS_PERMISSION: the AGY Hub could not verify ${app}'s code signature, so its Always allow doesn't apply now; ask the user for consent before using it.`,
     backgroundOnly: (app) => `APP_NEEDS_PERMISSION: ${app} is allowed only in the background (Always allow); foreground input to it needs the user's consent in this conversation.`,
+    foregroundAlwaysRequiresForeground: () => 'FOREGROUND_NOT_DECLARED: foreground_always_bundle_ids requires foreground=true on the request; nothing was performed.',
 };
 /**
  * Pure: the code and text a surface refusal maps to under the policies: an

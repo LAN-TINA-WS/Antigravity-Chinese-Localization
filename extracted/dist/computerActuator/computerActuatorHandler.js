@@ -34,6 +34,7 @@ function isGatedCall(call) {
         case 'axSetValue':
         case 'axSelect':
         case 'axKey':
+        case 'axType':
         case 'key':
         case 'text':
             return true;
@@ -49,6 +50,13 @@ function isElementCall(call) {
         call.kind === 'axSelect' ||
         call.kind === 'axScroll' ||
         call.kind === 'axKey');
+}
+/** The element ref targeted by `call` (if any, including ref-targeted `axType`). */
+function callRef(call) {
+    if (isElementCall(call)) {
+        return call.ref;
+    }
+    return call.kind === 'axType' && call.ref ? call.ref : undefined;
 }
 /**
  * The app a failed element action's ref belongs to, for the snapshot after
@@ -123,8 +131,13 @@ const RECOVERABLE_FRAME_ERROR_CODES = new Set([
     'NO_ELEMENT',
     'BRIDGE_DEGRADED',
 ]);
-const SCRIPT_TIMEOUT_MS = 30000;
+const SCRIPT_TIMEOUT_MS = 60000;
 const MAX_SCRIPT_TIMEOUT_MS = 120000;
+/**
+ * Maximum pure script `wait`/`sleep` duration that keeps an open deferred
+ * same-window background drag batch alive instead of flushing mid-drawing.
+ */
+const MAX_BG_BATCH_KEEPALIVE_WAIT_MS = 2000;
 /** How often a running script checks for a pause, a stop or abandonment. */
 const SCRIPT_FENCE_POLL_MS = 50;
 /**
@@ -263,6 +276,14 @@ class ComputerActuatorHandler {
          */
         this.foregroundActors = new Set();
         /**
+         * Reference count of foreground batches/scripts/clickRef steps actively
+         * executing per actor. Drives `ComputerAgentState.foreground` (and therefore
+         * blocking AppLock panels) so AppLock returns to pass-through immediately
+         * when a step completes rather than blocking during the ~8.5 s LLM think
+         * gap while `fgSession` waits to restore.
+         */
+        this.activeForegroundRuns = new Map();
+        /**
          * Agents the user stopped: their batches answer AGENT_STOPPED until
          * resumeAgent, also after their lease ended (defense in depth: a stopped
          * agent that simply calls again gets a new lease from the LS). At most
@@ -341,6 +362,8 @@ class ComputerActuatorHandler {
         this.windowCoordinatesAdvertised = false;
         /** The last Hello advertised background_window_pointer. */
         this.backgroundWindowPointerAdvertised = false;
+        /** The last Hello advertised drag_waypoints. */
+        this.dragWaypointsAdvertised = false;
         /**
          * Window coordinates: each agent's latest window captures (newest first,
          * at most MAX_WINDOW_SHOTS), from WINDOW_SCREENSHOT in either mode.
@@ -353,6 +376,8 @@ class ComputerActuatorHandler {
         this.fgRestoreOn = false;
         /** The last Hello advertised background_keys (script mode's axKey). */
         this.backgroundKeysAdvertised = false;
+        /** The last Hello advertised background_type (AX_TYPE / app.type). */
+        this.backgroundTypeAdvertised = false;
         this.driver = opts.driver;
         this.actuatorId = opts.driver.surfaceId;
         this.log =
@@ -460,6 +485,7 @@ class ComputerActuatorHandler {
             this.agentActive = false;
             this.ownersActive.clear();
             this.foregroundActors.clear();
+            this.activeForegroundRuns.clear();
             this.forgetAgentRows();
             this.syncArm();
             this.pushState();
@@ -557,6 +583,7 @@ class ComputerActuatorHandler {
         this.agentActive = false;
         this.ownersActive.clear();
         this.foregroundActors.clear();
+        this.activeForegroundRuns.clear();
         // P0-1B: a nonce is bound to its stream.
         this.heldInactive.clear();
         this.parked.discardAll('stream lost');
@@ -632,6 +659,11 @@ class ComputerActuatorHandler {
         for (const id of [...this.foregroundActors]) {
             if (ended(id)) {
                 this.foregroundActors.delete(id);
+            }
+        }
+        for (const id of [...this.activeForegroundRuns.keys()]) {
+            if (ended(id)) {
+                this.activeForegroundRuns.delete(id);
             }
         }
         for (const id of [...this.fgSessions.keys()]) {
@@ -1091,6 +1123,7 @@ class ComputerActuatorHandler {
             this.takenOverActors.delete(old);
         }
         this.foregroundActors.delete(actorId);
+        this.activeForegroundRuns.delete(actorId);
         this.dropEndedRow(actorId);
         this.log(`[ComputerActuator] agent ${actorId} stopped by the user`);
         this.abortAgent(actorId);
@@ -1140,6 +1173,7 @@ class ComputerActuatorHandler {
             this.takenOverActors.delete(old);
         }
         this.foregroundActors.delete(actorId);
+        this.activeForegroundRuns.delete(actorId);
         this.dropEndedRow(actorId);
         this.log(`[ComputerActuator] agent ${actorId} taken over (stopped) by the user`);
         this.abortAgent(actorId);
@@ -1189,6 +1223,7 @@ class ComputerActuatorHandler {
             this.stopAgent(old);
         }
         this.foregroundActors.delete(actorId);
+        this.activeForegroundRuns.delete(actorId);
         this.log(`[ComputerActuator] agent ${actorId} taken over by the user`);
         this.abortAgent(actorId);
         this.syncArm();
@@ -1385,6 +1420,17 @@ class ComputerActuatorHandler {
             this.log(`[ComputerActuator] refresh failed: ${String(err)}`);
         }
     }
+    /** Whether `actorId` currently holds an active unparked foreground session. */
+    hasForegroundSession(actorId) {
+        if ((this.activeForegroundRuns.get(actorId) ?? 0) > 0) {
+            return true;
+        }
+        const fg = this.fgSessions.get(actorId);
+        if (fg !== undefined && !fg.parked) {
+            return true;
+        }
+        return !this.fgRestoreOn && this.foregroundActors.has(actorId);
+    }
     /** The state a host shows. */
     state() {
         const st = {
@@ -1401,6 +1447,8 @@ class ComputerActuatorHandler {
                     actor: { ...a.actor },
                     stopped: this.stoppedActors.has(a.actor.id),
                     paused: this.pausedActors.has(a.actor.id),
+                    foreground: (this.activeForegroundRuns.get(a.actor.id) ?? 0) > 0,
+                    foregroundSession: this.hasForegroundSession(a.actor.id),
                 };
                 const locked = this.lockedAppsOf(a.actor.id);
                 if (locked.length > 0) {
@@ -1514,6 +1562,7 @@ class ComputerActuatorHandler {
             this.pauseCause = cause;
             this.pauseOrigin = origin;
             this.foregroundActors.clear();
+            this.activeForegroundRuns.clear();
             for (const run of this.runs.values()) {
                 if (!run.fenced) {
                     run.fenced = true;
@@ -1563,7 +1612,7 @@ class ComputerActuatorHandler {
     advert(info, level, multi) {
         const confirm = this.confirmationAdvertised(info);
         const pol = confirm ? (0, appAdmission_1.policiesKey)(this.appPolicies()) : '';
-        return `${(0, computerOps_1.advertKey)(info, level, multi)}|${this.scriptAvailable() ? 'script' : ''}|${confirm ? 'confirm' : ''}|${pol}|${this.axDiffOn() ? 'axdiff' : ''}|${info.backgroundKeys === true ? 'bgkeys' : ''}|${info.unsupportedReasons === true ? 'unsup' : ''}|${this.foregroundStepOn(info) ? 'fgstep' : ''}|${info.windowCoordinates === true ? 'wincoord' : ''}|${this.backgroundWindowPointerOn(info) ? 'bgwinptr' : ''}`;
+        return `${(0, computerOps_1.advertKey)(info, level, multi)}|${this.scriptAvailable() ? 'script' : ''}|${confirm ? 'confirm' : ''}|${confirm && !!this.opts.appPolicy ? 'fgalways' : ''}|${pol}|${this.axDiffOn() ? 'axdiff' : ''}|${info.backgroundKeys === true ? 'bgkeys' : ''}|${this.backgroundTypeOn(info) ? 'bgtype' : ''}|${info.unsupportedReasons === true ? 'unsup' : ''}|${this.foregroundStepOn(info) ? 'fgstep' : ''}|${info.windowCoordinates === true ? 'wincoord' : ''}|${this.backgroundWindowPointerOn(info) ? 'bgwinptr' : ''}|${info.dragWaypoints === true ? 'dragvia' : ''}`;
     }
     /** The host's Hello fields on top of buildHello's. */
     decorateHello(hello, info) {
@@ -1574,6 +1623,8 @@ class ComputerActuatorHandler {
         hello.persistedAppPolicies = hello.sensitiveActionConfirmation
             ? (0, appAdmission_1.helloPoliciesOf)(this.appPolicies())
             : [];
+        hello.foregroundAlways =
+            hello.sensitiveActionConfirmation && !!this.opts.appPolicy;
         hello.axDiff = this.axDiffOn();
         // Background keys (AX_KEY): the surface reports its key path usable
         // (the Hub's bg-input flag on, the helper's probe ok, not degraded), and
@@ -1582,6 +1633,10 @@ class ComputerActuatorHandler {
             info.backgroundKeys === true &&
                 hello.appConfinementVersion >= computerOps_1.BACKGROUND_CONFINEMENT_VERSION;
         this.backgroundKeysAdvertised = hello.backgroundKeys;
+        // Background Unicode typing (AX_TYPE): available with background
+        // confinement when the surface reports its background type path usable.
+        hello.backgroundType = this.backgroundTypeOn(info);
+        this.backgroundTypeAdvertised = hello.backgroundType;
         // The ladder: refusals carry a structured `unsupported`; the consented
         // foreground step (CLICK_REF under a "foreground" confirmation) needs
         // the confirmation card, so only with sensitive_action_confirmation.
@@ -1596,6 +1651,8 @@ class ComputerActuatorHandler {
         // window_id > 0 when req.foreground is false).
         hello.backgroundWindowPointer = this.backgroundWindowPointerOn(info);
         this.backgroundWindowPointerAdvertised = hello.backgroundWindowPointer;
+        hello.dragWaypoints = info.dragWaypoints === true;
+        this.dragWaypointsAdvertised = hello.dragWaypoints;
         this.fgRestoreOn = info.fgRestore === true;
         return hello;
     }
@@ -1697,6 +1754,11 @@ class ComputerActuatorHandler {
             return;
         }
         this.dropFgSession(actorId);
+        this.foregroundActors.delete(actorId);
+        const agentRow = this.agents.get(actorId);
+        if (agentRow && agentRow.mode === 'foreground') {
+            agentRow.mode = 'background';
+        }
         this.syncArm();
         this.pushState();
         if (this.paused ||
@@ -1757,6 +1819,91 @@ class ComputerActuatorHandler {
         }
         return undefined;
     }
+    backgroundTypeOn(info) {
+        return (info.backgroundType === true &&
+            this.level(info) >= computerOps_1.BACKGROUND_CONFINEMENT_VERSION);
+    }
+    /**
+     * Fail-closed per-action argument checks evaluated against the surface's
+     * capability and bounds before any action executes.
+     */
+    actionArgsRefusal(req, info) {
+        for (const a of req.actions) {
+            if (a.viaPoints.length === 0) {
+                continue;
+            }
+            if (a.type !== computer_payload_pb_1.ComputerActionType.DRAG) {
+                return {
+                    code: 'INVALID_ARGS',
+                    text: 'INVALID_ARGS: via_points is only allowed on DRAG; nothing was performed.',
+                };
+            }
+            if (info.dragWaypoints !== true) {
+                return {
+                    code: 'ACTION_NOT_SUPPORTED',
+                    text: 'ACTION_NOT_SUPPORTED: drag via_points are not available on this computer; nothing was performed.',
+                };
+            }
+            if (a.viaPoints.length > computerOps_1.MAX_DRAG_VIA_POINTS) {
+                return {
+                    code: 'INVALID_ARGS',
+                    text: `INVALID_ARGS: drag via_points has ${a.viaPoints.length} entries (max ${computerOps_1.MAX_DRAG_VIA_POINTS}); nothing was performed.`,
+                };
+            }
+            for (let idx = 0; idx < a.viaPoints.length; idx++) {
+                const pt = a.viaPoints[idx];
+                if (!Number.isFinite(pt.xPoints) || !Number.isFinite(pt.yPoints)) {
+                    return {
+                        code: 'INVALID_ARGS',
+                        text: `INVALID_ARGS: drag via_points[${idx}] coordinates must be finite; nothing was performed.`,
+                    };
+                }
+                if (a.windowId > 0) {
+                    if (pt.xPoints < 0 ||
+                        pt.yPoints < 0 ||
+                        (a.expectedWindowWidthPoints > 0 &&
+                            pt.xPoints >= a.expectedWindowWidthPoints) ||
+                        (a.expectedWindowHeightPoints > 0 &&
+                            pt.yPoints >= a.expectedWindowHeightPoints)) {
+                        return {
+                            code: 'INVALID_ARGS',
+                            text: `INVALID_ARGS: drag via_points[${idx}] lies outside window ${a.windowId}; nothing was performed.`,
+                        };
+                    }
+                }
+            }
+        }
+        return undefined;
+    }
+    /**
+     * Validates display-scoped drag `via_points` against the live main display
+     * AFTER `geometryChanged()` so a shrunk display returns `GEOMETRY_CHANGED`
+     * (with a fresh screenshot) instead of masking it with `INVALID_ARGS`.
+     */
+    viaDisplayBoundsRefusal(req, info) {
+        if (info.mainDisplay.widthPoints <= 0 ||
+            info.mainDisplay.heightPoints <= 0) {
+            return undefined;
+        }
+        for (const a of req.actions) {
+            if (a.type !== computer_payload_pb_1.ComputerActionType.DRAG || a.windowId > 0) {
+                continue;
+            }
+            for (let idx = 0; idx < a.viaPoints.length; idx++) {
+                const pt = a.viaPoints[idx];
+                if (pt.xPoints < 0 ||
+                    pt.yPoints < 0 ||
+                    pt.xPoints >= info.mainDisplay.widthPoints ||
+                    pt.yPoints >= info.mainDisplay.heightPoints) {
+                    return {
+                        code: 'INVALID_ARGS',
+                        text: `INVALID_ARGS: drag via_points[${idx}] lies outside the main display; nothing was performed.`,
+                    };
+                }
+            }
+        }
+        return undefined;
+    }
     /** P0-3B: AX snapshot diffs are advertised (and served). */
     axDiffOn() {
         try {
@@ -1802,25 +1949,47 @@ class ComputerActuatorHandler {
     }
     /**
      * P0-1A: a top-level request's always-admitted apps are still "Always"
-     * here and keep their identity, and none of its locked apps is "Never".
-     * Undefined: admitted.
+     * here and keep their identity, and none of its locked or escalated apps
+     * is "Never". `foreground_always_bundle_ids` is only valid on foreground
+     * requests. Undefined: admitted.
      */
     async admissionFailure(req, sets) {
-        const blockedLock = req.lockedBundleIds.find((b) => sets.blocked.has(b.toLowerCase()));
+        const blockedLock = req.lockedBundleIds.find((b) => sets.blocked.has(b.toLowerCase())) ??
+            [...sets.foregroundAdmitted].find((b) => sets.blocked.has(b));
         if (blockedLock) {
             return {
                 code: 'APP_BLOCKED_BY_USER',
                 text: appAdmission_1.ADMISSION_TEXT.blocked(blockedLock),
             };
         }
-        if (sets.notAlways.length > 0) {
+        if (sets.foregroundAdmitted.size > 0 && !req.foreground) {
+            return {
+                code: 'FOREGROUND_NOT_DECLARED',
+                text: appAdmission_1.ADMISSION_TEXT.foregroundAlwaysRequiresForeground(),
+            };
+        }
+        if (!this.confirmationOn()) {
+            const unconfirmed = [...sets.admitted][0] ?? [...sets.foregroundAdmitted][0];
+            if (unconfirmed) {
+                return {
+                    code: 'APP_NEEDS_PERMISSION',
+                    text: appAdmission_1.ADMISSION_TEXT.notAlways(unconfirmed),
+                };
+            }
+        }
+        const notAlwaysApp = sets.notAlways[0] ?? sets.foregroundNotAlways[0];
+        if (notAlwaysApp) {
             return {
                 code: 'APP_NEEDS_PERMISSION',
-                text: appAdmission_1.ADMISSION_TEXT.notAlways(sets.notAlways[0]),
+                text: appAdmission_1.ADMISSION_TEXT.notAlways(notAlwaysApp),
             };
         }
         const hooks = this.opts.appPolicy;
-        for (const b of sets.admitted) {
+        const verifiedApps = new Set([
+            ...sets.admitted,
+            ...sets.foregroundAdmitted,
+        ]);
+        for (const b of verifiedApps) {
             let check;
             try {
                 check = hooks ? await hooks.verifyIdentity(b) : 'unverified';
@@ -1848,15 +2017,42 @@ class ComputerActuatorHandler {
                 };
             }
         }
-        for (const b of sets.admitted) {
+        return undefined;
+    }
+    /**
+     * Fails closed after `describe()` if Always admissions arrived while the
+     * connected surface does not advertise `sensitiveGate` (or confirmation
+     * turned off mid-flight), and refreshes Hello if the capability dropped.
+     */
+    confirmationMissingForAlways(sets, info) {
+        const unconfirmed = [...sets.admitted][0] ?? [...sets.foregroundAdmitted][0];
+        if (!unconfirmed || this.confirmationAdvertised(info)) {
+            return undefined;
+        }
+        void this.refreshHello();
+        return {
+            code: 'APP_NEEDS_PERMISSION',
+            text: appAdmission_1.ADMISSION_TEXT.notAlways(unconfirmed),
+        };
+    }
+    /** Records bookkeeping usage for verified Always-admitted bundles. */
+    noteAlwaysAppsUsed(sets) {
+        const hooks = this.opts.appPolicy;
+        if (!hooks?.onUsed) {
+            return;
+        }
+        const verifiedApps = new Set([
+            ...sets.admitted,
+            ...sets.foregroundAdmitted,
+        ]);
+        for (const b of verifiedApps) {
             try {
-                hooks?.onUsed?.(b);
+                hooks.onUsed(b);
             }
             catch (_e) {
                 // Bookkeeping only.
             }
         }
-        return undefined;
     }
     /**
      * P0-1B is advertised only with a surface that honors the gate: an older
@@ -1999,18 +2195,18 @@ class ComputerActuatorHandler {
         const isFgReq = !req.payload.parkedOp &&
             (req.payload.foreground ||
                 (0, computerOps_1.isForegroundBatch)(req.payload, this.backgroundWindowPointerAdvertised || !req.payload.foreground));
-        // Pause any pending idle restore timer while this actor has a request in flight
-        // so a background script running past FG_RESTORE_IDLE_MS is never covered
-        // mid-script; non-foreground runs resume the original deadline on completion.
+        // Pause any pending idle restore timer while this actor has a request in flight;
+        // accepted background transitions flush upfront right before followMode, while
+        // neutral [WAIT]/refused runs resume the remaining deadline on completion.
         this.pauseFgTimer(run.actor.id);
-        if (isFgReq) {
+        // P0-1B: any non-parked request of the agent drops its parked op. Clear
+        // cur.parked beforehand so ParkedOpStore.discard's synchronous onChange does
+        // not fire an unawaited microtask fg_restore racing execute().
+        if (!req.payload.parkedOp) {
             const cur = this.fgSessions.get(run.actor.id);
             if (cur) {
                 cur.parked = false;
             }
-        }
-        // P0-1B: any other request of the agent drops its parked op.
-        if (!req.payload.parkedOp) {
             this.parked.discard(run.actor.id, 'another request of the agent');
         }
         try {
@@ -2045,8 +2241,8 @@ class ComputerActuatorHandler {
         }
         // The batch is over: defer restoring the user's previous front app and
         // pointer across consecutive foreground batches (Decision 2). Armed for
-        // FG_RESTORE_IDLE_MS at the END of a foreground batch; background-only
-        // batches neither trigger nor reset it; dropped without restore on
+        // FG_RESTORE_IDLE_MS at the END of a foreground batch; a background-only
+        // batch/script flushes any pending restore upfront; dropped without restore on
         // takeover, Stop, fence, or abandonment; paused while parked on a card.
         if (this.currents.get(run.actor.id) === run) {
             this.currents.delete(run.actor.id);
@@ -2077,6 +2273,24 @@ class ComputerActuatorHandler {
                     }
                 }
             }
+        }
+        if (!out.result.confirmation &&
+            isFgReq &&
+            !run.fgUsed &&
+            !this.fgSessions.has(run.actor.id) &&
+            (this.fgRestoreOn ||
+                (!req.payload.script &&
+                    !req.payload.actions.some((a) => a.type !== computer_payload_pb_1.ComputerActionType.SCREENSHOT &&
+                        a.type !== computer_payload_pb_1.ComputerActionType.WAIT &&
+                        ((0, computerOps_1.isForegroundAction)(a, this.backgroundWindowPointerAdvertised ||
+                            !req.payload.foreground) ||
+                            (req.payload.foreground && (0, computerOps_1.isBackgroundWindowPointerAction)(a)))))) &&
+            this.foregroundActors.delete(run.actor.id)) {
+            // Foreground batches/scripts that never touched a front app or opened an
+            // fgSession (e.g. policy-denied FOCUS_APP or no-op foreground script):
+            // drop sticky foregroundActors + disarm so indicator and takeover don't leak.
+            this.syncArm();
+            this.pushState();
         }
         if (this.pointerHolder === run) {
             this.pointerHolder = undefined;
@@ -2140,6 +2354,17 @@ class ComputerActuatorHandler {
     async execute(req, run, script, 
     /** P0-1B: an approved parked op: run only if this still matches. */
     approved) {
+        const activeFg = { actorId: '' };
+        try {
+            return await this.executeImpl(req, run, script, approved, activeFg);
+        }
+        finally {
+            if (activeFg.actorId) {
+                this.leaveActiveForeground(activeFg.actorId);
+            }
+        }
+    }
+    async executeImpl(req, run, script, approved, activeFg) {
         if (req.parkedOp && !script && !approved) {
             return this.resolveParked(req, run);
         }
@@ -2197,7 +2422,12 @@ class ComputerActuatorHandler {
             }
         }
         /** P0-1A: the persistent policies as this request sees them. */
-        const sets = (0, appAdmission_1.admissionSetsOf)(this.appPolicies(), req.lockedBundleIds, req.alwaysAdmittedBundleIds);
+        const sets = (0, appAdmission_1.admissionSetsOf)({
+            entries: this.appPolicies(),
+            lockedBundleIds: req.lockedBundleIds,
+            alwaysAdmittedBundleIds: req.alwaysAdmittedBundleIds,
+            foregroundAlwaysBundleIds: req.foregroundAlwaysBundleIds,
+        });
         // An approved parked op and every script RPC are re-admitted too: a Never
         // or an Always revoked while the card/script ran (or an identity change)
         // refuses the op immediately.
@@ -2207,7 +2437,7 @@ class ComputerActuatorHandler {
             return out;
         }
         if (req.script && !script) {
-            return this.executeScript(req, run);
+            return this.executeScript(req, sets, run);
         }
         /**
          * P0-3B (action mode): the baseline the model holds, if it may be diffed
@@ -2378,14 +2608,10 @@ class ComputerActuatorHandler {
         const info = script?.info ?? (await this.driver.describe({ signal: run?.ctx.signal }));
         const level = this.level(info);
         const need = (0, computerOps_1.requiredConfinement)(req, bgWinPtr || !req.foreground);
-        // Only an accepted batch moves the mode (and takeover detection), and
-        // not one a pause, stop or abandonment ended while describe() ran.
-        if (level >= need &&
-            !this.isPaused(run) &&
-            !stopped() &&
-            !this.isAbandoned(run)) {
-            this.followMode(req, run);
-        }
+        const confRefusal = this.confirmationMissingForAlways(sets, info);
+        const argsRefusal = this.actionArgsRefusal(req, info);
+        const viaDisplayRefusal = () => this.viaDisplayBoundsRefusal(req, info);
+        let displayRefusal;
         if (level < need) {
             noScreenshot = true;
             // The surface (e.g. restarted from an older executor) enforces less
@@ -2394,13 +2620,49 @@ class ComputerActuatorHandler {
             void this.refreshHello();
             fail('CONFINEMENT_OUTDATED', `CONFINEMENT_OUTDATED: the AGY Hub desktop helper enforces app-confinement v${level}, but this request requires v${need}; update the client (AGY Hub and its desktop helper), then retry. Report this to the parent agent.`);
         }
+        else if (confRefusal) {
+            noScreenshot = true;
+            fail(confRefusal.code, confRefusal.text);
+        }
+        else if (argsRefusal) {
+            noScreenshot = true;
+            fail(argsRefusal.code, argsRefusal.text);
+        }
         else if (foreground && (0, computerOps_1.geometryChanged)(req, info.mainDisplay)) {
             // Background-only batches address elements and windows, not display
             // coordinates: no fence.
             fail('GEOMETRY_CHANGED', computerOps_1.ERR_TEXT.GEOMETRY_CHANGED);
             capture = true;
         }
+        else if ((displayRefusal = viaDisplayRefusal())) {
+            noScreenshot = true;
+            fail(displayRefusal.code, displayRefusal.text);
+        }
         else {
+            this.noteAlwaysAppsUsed(sets);
+            // Only an accepted batch flushes deferred foreground restores, moves the
+            // mode (and takeover detection), and enters active foreground tracking —
+            // and not one a pause, stop or abandonment ended while describe() ran.
+            const bgEffective = bgWinPtr || !req.foreground;
+            if (!script &&
+                !approved &&
+                run &&
+                !req.parkedOp &&
+                !(0, computerOps_1.isForegroundBatch)(req, bgEffective) &&
+                (0, computerOps_1.hasBackgroundAction)(req, bgEffective) &&
+                this.fgSessions.has(run.actor.id) &&
+                !this.isPaused(run) &&
+                !stopped() &&
+                !this.isAbandoned(run)) {
+                await this.flushFgSession(run.actor.id, true);
+            }
+            if (!this.isPaused(run) && !stopped() && !this.isAbandoned(run)) {
+                this.followMode(req, run);
+                if (foreground && run && !this.runInactiveOnStream(run)) {
+                    activeFg.actorId = run.actor.id;
+                    this.enterActiveForeground(activeFg.actorId);
+                }
+            }
             /** P0-1B Layer 2: the model asked for approval of the first gated op. */
             let approvalPending = !!req.requireApproval;
             for (let i = 0; i < req.actions.length; i++) {
@@ -2480,11 +2742,27 @@ class ComputerActuatorHandler {
                 }
                 else {
                     const call = (0, computerOps_1.driverCallFor)(a);
+                    const axKeyErr = a.type === computer_payload_pb_1.ComputerActionType.AX_KEY
+                        ? (0, computerOps_1.axKeyActionArgsError)(a)
+                        : undefined;
+                    const axTypeErr = a.type === computer_payload_pb_1.ComputerActionType.AX_TYPE
+                        ? (0, computerOps_1.axTypeActionArgsError)(a)
+                        : undefined;
                     if (a.type === computer_payload_pb_1.ComputerActionType.TYPE &&
                         [...a.text].length > computerOps_1.MAX_TEXT_RUNES) {
                         r1.ok = false;
                         r1.errorCode = 'ACTION_FAILED';
                         r1.error = `ACTION_FAILED: text has ${[...a.text].length} characters (max ${computerOps_1.MAX_TEXT_RUNES})`;
+                    }
+                    else if (axKeyErr) {
+                        r1.ok = false;
+                        r1.errorCode = 'INVALID_ARGS';
+                        r1.error = `INVALID_ARGS: ${axKeyErr}`;
+                    }
+                    else if (axTypeErr) {
+                        r1.ok = false;
+                        r1.errorCode = 'INVALID_ARGS';
+                        r1.error = `INVALID_ARGS: ${axTypeErr}`;
                     }
                     else if (!call) {
                         r1.ok = false;
@@ -2545,9 +2823,11 @@ class ComputerActuatorHandler {
                             ...(gate ? { gate } : {}),
                             ...(fgSession ? { fgSession } : {}),
                         };
-                        if (isElementCall(call)) {
-                            // A failed element action must never re-snapshot an earlier
-                            // action's app (its refs would be attributed to this one).
+                        if (callRef(call) ||
+                            call.kind === 'axType' ||
+                            call.kind === 'axKey') {
+                            // A failed element/window-type/window-key action must never re-snapshot
+                            // an earlier action's app (its refs would be attributed to this one).
                             lastApp = '';
                         }
                         /** Foreground input: also confined to the batch's locks. */
@@ -2625,6 +2905,19 @@ class ComputerActuatorHandler {
                             if (!refocusFenced) {
                                 switch (call.kind) {
                                     case 'mouse': {
+                                        const activeDragRefs = script?.dragRefs ?? approved?.dragRefs;
+                                        const mouseAction = call.action.type === 'drag' &&
+                                            (activeDragRefs?.fromRef || activeDragRefs?.toRef)
+                                            ? {
+                                                ...call.action,
+                                                ...(activeDragRefs.fromRef
+                                                    ? { fromRef: activeDragRefs.fromRef }
+                                                    : {}),
+                                                ...(activeDragRefs.toRef
+                                                    ? { toRef: activeDragRefs.toRef }
+                                                    : {}),
+                                            }
+                                            : call.action;
                                         const bgOnly = !req.foreground &&
                                             !clickRef &&
                                             (0, computerOps_1.isBackgroundWindowPointerAction)(a);
@@ -2640,7 +2933,7 @@ class ComputerActuatorHandler {
                                                 }
                                                 const degraded = info.windowCoordinates === true &&
                                                     info.backgroundWindowPointer !== true;
-                                                throw new driver_1.ComputerDriverError('ACTION_FAILED', 'ACTION_FAILED: background window pointer is unavailable; use a foreground step instead.', {
+                                                throw new driver_1.ComputerDriverError('ACTION_FAILED', 'ACTION_FAILED: background window pointer is unavailable; try accessibility actions or a distinct background route.', {
                                                     appId: a.app || lastApp || undefined,
                                                     reason: 'ACTION_NOT_SUPPORTED',
                                                     unsupported: {
@@ -2658,7 +2951,7 @@ class ComputerActuatorHandler {
                                             // Background-only window pointer op: use `o` (keeps
                                             // always_admitted_bundle_ids) and forbid foreground fallback.
                                             mouseOut =
-                                                (await this.driver.mouse(call.action, {
+                                                (await this.driver.mouse(mouseAction, {
                                                     ...o,
                                                     backgroundOnly: true,
                                                     ...(script?.deferBgVerify &&
@@ -2671,7 +2964,7 @@ class ComputerActuatorHandler {
                                             // The pointer goes back where the user had it.
                                             markFgUsed();
                                             mouseOut =
-                                                (await this.driver.mouse(call.action, io)) ?? undefined;
+                                                (await this.driver.mouse(mouseAction, io)) ?? undefined;
                                         }
                                         if (mouseOut?.appId && !r1.resolvedBundleId) {
                                             r1.resolvedBundleId = (0, computerOps_1.truncateUtf8)(mouseOut.appId, 256);
@@ -2819,7 +3112,43 @@ class ComputerActuatorHandler {
                                         if (!b.axKey) {
                                             throw new driver_1.ComputerDriverError('ACTION_FAILED', 'ACTION_FAILED: this surface has no background keys', { reason: 'ACTION_NOT_SUPPORTED' });
                                         }
-                                        lastApp = reached(await b.axKey(call.ref, call.keys, o));
+                                        const keyTarget = await b.axKey(call.ref, call.keys, call.appId || call.windowId
+                                            ? {
+                                                ...o,
+                                                ...(call.appId ? { app: call.appId } : {}),
+                                                ...(call.windowId ? { windowId: call.windowId } : {}),
+                                            }
+                                            : o);
+                                        lastApp = reached(keyTarget) || call.appId || lastApp;
+                                        break;
+                                    }
+                                    case 'axType': {
+                                        // Background Unicode typing (SkyLightBridge): only on a
+                                        // surface that advertises backgroundType; never escalates.
+                                        const b = background();
+                                        if (!b.axType || !this.backgroundTypeOn(info)) {
+                                            if (this.backgroundTypeOn(info) !==
+                                                this.backgroundTypeAdvertised) {
+                                                void this.refreshHello();
+                                            }
+                                            throw new driver_1.ComputerDriverError('ACTION_FAILED', 'ACTION_FAILED: this surface has no background typing', {
+                                                appId: call.appId || lastApp || undefined,
+                                                reason: 'ACTION_NOT_SUPPORTED',
+                                                unsupported: {
+                                                    reason: 'NO_AX_ACTION',
+                                                    fallback: 'NONE',
+                                                    code: 'bg_type_unavailable',
+                                                    ref: call.ref ?? '',
+                                                },
+                                            });
+                                        }
+                                        const typedTarget = await b.axType(call.text, {
+                                            ...o,
+                                            ...(call.ref ? { ref: call.ref } : {}),
+                                            ...(call.appId ? { app: call.appId } : {}),
+                                            ...(call.windowId ? { windowId: call.windowId } : {}),
+                                        });
+                                        lastApp = reached(typedTarget) || call.appId || lastApp;
                                         break;
                                     }
                                     case 'axScroll':
@@ -2916,7 +3245,7 @@ class ComputerActuatorHandler {
                                         : gate && 'classify' in gate && gate.force
                                             ? 'layer2'
                                             : 'layer1';
-                                    const op = this.parkGated(run, req, a, g, source, clickRef, [...allowed], [...locked]);
+                                    const op = this.parkGated(run, req, a, g, source, clickRef, [...allowed], [...locked], script?.dragRefs ?? approved?.dragRefs);
                                     result.confirmation = this.confirmationProto(op);
                                     r1.errorCode = 'NEEDS_CONFIRMATION';
                                     r1.error =
@@ -2924,10 +3253,11 @@ class ComputerActuatorHandler {
                                 }
                             }
                             else {
-                                if (isElementCall(call)) {
+                                const cref = callRef(call);
+                                if (cref) {
                                     // Snapshot the element's app for the recovery (e.g. after
                                     // STALE_REF), if known.
-                                    lastApp = appOfRef(call.ref, snapApps, allowed);
+                                    lastApp = appOfRef(cref, snapApps, allowed);
                                 }
                                 if (err instanceof driver_1.ComputerDriverError) {
                                     // A script classifies on the surface's finer reason.
@@ -2948,8 +3278,9 @@ class ComputerActuatorHandler {
                                     if (err.appId && !r1.resolvedBundleId) {
                                         r1.resolvedBundleId = (0, computerOps_1.truncateUtf8)(err.appId, 256);
                                     }
-                                    if (err.appId && isElementCall(call)) {
-                                        // The surface knows the element's app: snapshot that one.
+                                    if (err.appId &&
+                                        (cref || call.kind === 'axType' || call.kind === 'axKey')) {
+                                        // The surface knows the target app: snapshot that one.
                                         lastApp = err.appId;
                                     }
                                     // An allowed app the batch holds no lock on: another agent's.
@@ -2986,7 +3317,7 @@ class ComputerActuatorHandler {
                                             reason: computer_payload_pb_1.ComputerUnsupported_Reason[u.reason] ?? computer_payload_pb_1.ComputerUnsupported_Reason.REASON_UNSPECIFIED,
                                             fallback: computer_payload_pb_1.ComputerUnsupported_Fallback[fb] ?? computer_payload_pb_1.ComputerUnsupported_Fallback.UNSPECIFIED,
                                             code: (0, computerOps_1.truncateUtf8)(u.code, 64),
-                                            ref: (0, computerOps_1.truncateUtf8)(u.ref || (isElementCall(call) ? call.ref : ''), 64),
+                                            ref: (0, computerOps_1.truncateUtf8)(u.ref || cref || '', 64),
                                         };
                                         this.log(`[ComputerUse] ${(0, computerOps_1.actionKind)(a)} unsupported reason=${u.reason} fallback=${fb} code=${u.code || '-'}`);
                                     }
@@ -3080,23 +3411,36 @@ class ComputerActuatorHandler {
                         a.type === computer_payload_pb_1.ComputerActionType.AX_SCROLL) {
                         ev.scroll = { dx: a.scrollDx, dy: a.scrollDy };
                     }
-                    // Emit drag start right before drag end ONLY once the drag actually
-                    // succeeded (using live mouseOut.fromPoint when available), so refused
-                    // or gated drags never leak a fake ok:true move into the liveview.
-                    if (a.type === computer_payload_pb_1.ComputerActionType.DRAG && r1.ok !== false) {
-                        const fromPt = mouseOut?.fromPoint ?? dragStartPoint;
-                        if (fromPt) {
-                            this.activity(run, { ...ev, point: fromPt });
+                    // When the live helper already streamed drag cursor waypoints and
+                    // landing in real time (`cursorStreamed`), skip re-emitting a stale
+                    // post-verify fromPt -> toPt jump that would snap the liveview
+                    // cursor backwards after the stroke rendered. Otherwise (mocked
+                    // drivers, Windows, or legacy helpers), emit [fromPt, toPt].
+                    if (a.type === computer_payload_pb_1.ComputerActionType.DRAG &&
+                        r1.ok !== false &&
+                        mouseOut?.cursorStreamed) {
+                        // Streamed live via cursor_start -> cursor_step during the drag;
+                        // still update host agent state (`mode`, `appName`, `lastActivityMs`).
+                        this.activity(run, ev, { emitActivity: false });
+                    }
+                    else {
+                        if (a.type === computer_payload_pb_1.ComputerActionType.DRAG && r1.ok !== false) {
+                            const fromPt = mouseOut?.fromPoint ?? dragStartPoint;
+                            if (fromPt) {
+                                this.activity(run, { ...ev, point: fromPt });
+                            }
                         }
+                        // DRAG (from -> to), AX_SET_VALUE (progressive typing chunks +
+                        // 2-pt insertion carets), and AX_TYPE (unphased typing cue) stay
+                        // unphased to match AUIT model.ts (cl/1033440212) cleanly without
+                        // leaking pendingStarts.
+                        if (a.type !== computer_payload_pb_1.ComputerActionType.DRAG &&
+                            a.type !== computer_payload_pb_1.ComputerActionType.AX_SET_VALUE &&
+                            a.type !== computer_payload_pb_1.ComputerActionType.AX_TYPE) {
+                            ev.phase = 'end';
+                        }
+                        this.activity(run, ev);
                     }
-                    // DRAG (from -> to) and AX_SET_VALUE (progressive typing chunks +
-                    // 2-pt insertion carets) stay unphased to match AUIT model.ts
-                    // (cl/1033440212) cleanly without leaking pendingStarts.
-                    if (a.type !== computer_payload_pb_1.ComputerActionType.DRAG &&
-                        a.type !== computer_payload_pb_1.ComputerActionType.AX_SET_VALUE) {
-                        ev.phase = 'end';
-                    }
-                    this.activity(run, ev);
                 }
                 // Abandonment that landed during this action wins over its result
                 // (the surface reports the aborted primitive as USER_TAKEOVER).
@@ -3327,7 +3671,7 @@ class ComputerActuatorHandler {
      * this actuator's foregroundActors; the user answering the card is no
      * takeover).
      */
-    parkGated(run, req, a, g, source, clickRef = false, resolvedAllowed, resolvedLocked) {
+    parkGated(run, req, a, g, source, clickRef = false, resolvedAllowed, resolvedLocked, dragRefs) {
         const sub = (0, protobuf_1.clone)(computer_payload_pb_1.ComputerRequestSchema, req);
         sub.actions = [a];
         sub.script = '';
@@ -3370,6 +3714,7 @@ class ComputerActuatorHandler {
                 sub,
                 ...(fgStep ? { fgStep: true } : {}),
                 ...(clickRef ? { clickRef: true } : {}),
+                ...(dragRefs?.fromRef || dragRefs?.toRef ? { dragRefs } : {}),
             },
         });
         if (run.fgUsed || this.fgSessions.has(run.actor.id)) {
@@ -3382,7 +3727,9 @@ class ComputerActuatorHandler {
             });
         }
         this.foregroundActors.delete(run.actor.id);
+        this.activeForegroundRuns.delete(run.actor.id);
         this.syncArm();
+        this.pushState();
         this.log(`[ComputerActuator] parked ${run.actor.id}'s ${g.method} (${source} ${g.ruleId || '-'}, ${(0, parkedOps_1.confirmCategory)(g.category)}) for the user's confirmation` +
             (g.crop ? '' : ` (no crop: ${g.cropReason || 'unreported'})`));
         return op;
@@ -3551,6 +3898,7 @@ class ComputerActuatorHandler {
                     ...(fgStep ? { restoreFront: true } : {}),
                     ...(cur ? { fgSession: cur.session } : {}),
                     ...(op.payload.clickRef ? { clickRef: true } : {}),
+                    ...(op.payload.dragRefs ? { dragRefs: op.payload.dragRefs } : {}),
                     ...(needsFgRefocus
                         ? {
                             refocus: {
@@ -3639,7 +3987,18 @@ class ComputerActuatorHandler {
                 return out;
         }
     }
-    async executeScript(req, run) {
+    async executeScript(req, sets, run) {
+        const activeFg = { actorId: '' };
+        try {
+            return await this.executeScriptImpl(req, sets, run, activeFg);
+        }
+        finally {
+            if (activeFg.actorId) {
+                this.leaveActiveForeground(activeFg.actorId);
+            }
+        }
+    }
+    async executeScriptImpl(req, sets, run, activeFg) {
         const result = (0, protobuf_1.create)(computer_payload_pb_1.ComputerResultSchema, { ok: true });
         const out = { result };
         const fail = (code, text) => {
@@ -3677,6 +4036,11 @@ class ComputerActuatorHandler {
             fail('CONFINEMENT_OUTDATED', `CONFINEMENT_OUTDATED: the AGY Hub desktop helper enforces app-confinement v${level}, but scripts require v${computerOps_1.BACKGROUND_CONFINEMENT_VERSION}; update the client (AGY Hub and its desktop helper), then retry. Report this to the parent agent.`);
             return out;
         }
+        const confRefusal = this.confirmationMissingForAlways(sets, info);
+        if (confRefusal) {
+            fail(confRefusal.code, confRefusal.text);
+            return out;
+        }
         // The time budget ends early enough for the end to fit before the LS
         // deadline (rt #1915 P2-3).
         const timeLeft = () => run?.deadlineMs ? run.deadlineMs - this.now() : Infinity;
@@ -3687,8 +4051,13 @@ class ComputerActuatorHandler {
                 !this.isStopped(run) &&
                 !this.isAbandoned(run) &&
                 timeLeft() >= SCRIPT_FRAME_MIN_MS) {
-                const sets = (0, appAdmission_1.admissionSetsOf)(this.appPolicies(), req.lockedBundleIds, req.alwaysAdmittedBundleIds);
-                await this.captureDisplayFrame(req, info, this.capturePolicy(new Set(req.allowedBundleIds), req, sets), run, out, fail);
+                const frameSets = (0, appAdmission_1.admissionSetsOf)({
+                    entries: this.appPolicies(),
+                    lockedBundleIds: req.lockedBundleIds,
+                    alwaysAdmittedBundleIds: req.alwaysAdmittedBundleIds,
+                    foregroundAlwaysBundleIds: req.foregroundAlwaysBundleIds,
+                });
+                await this.captureDisplayFrame(req, info, this.capturePolicy(new Set(req.allowedBundleIds), req, frameSets), run, out, fail);
             }
             if (this.isPaused(run) ||
                 this.isStopped(run) ||
@@ -3741,8 +4110,35 @@ class ComputerActuatorHandler {
             fail('ACTION_FAILED', computerOps_1.ERR_TEXT.ABANDONED);
             return out;
         }
+        // Flush a pending foreground restore before accepting a background script
+        // (`foreground: false`) so window_bg_pointer ops never hit bgPointerFrontmostBlocked.
+        if (run &&
+            !req.parkedOp &&
+            !req.foreground &&
+            this.fgSessions.has(run.actor.id)) {
+            await this.flushFgSession(run.actor.id, true);
+            if (this.isPaused(run)) {
+                const { code, text } = this.pausedResult(run);
+                fail(code, text);
+                return out;
+            }
+            if (this.isStopped(run)) {
+                const { code, text } = this.agentFenceResult(run);
+                fail(code, text);
+                return out;
+            }
+            if (this.isAbandoned(run)) {
+                fail('ACTION_FAILED', computerOps_1.ERR_TEXT.ABANDONED);
+                return out;
+            }
+        }
         // Accepted: the agent's mode (and takeover detection) follows it.
         this.followMode(req, run);
+        this.noteAlwaysAppsUsed(sets);
+        if (req.foreground && run && !this.runInactiveOnStream(run)) {
+            activeFg.actorId = run.actor.id;
+            this.enterActiveForeground(activeFg.actorId);
+        }
         // The display the script's pointer coordinates refer to: the LS's
         // expectation, then whatever the script's own screenshots showed.
         const geom = {
@@ -3751,13 +4147,16 @@ class ComputerActuatorHandler {
             height: req.expectedHeightPoints,
         };
         let bgKeysAllowed = info.backgroundKeys === true && level >= computerOps_1.BACKGROUND_CONFINEMENT_VERSION;
+        let bgTypeAllowed = this.backgroundTypeOn(info);
         let bgWinPointerAllowed = this.backgroundWindowPointerOn(info);
         if (bgKeysAllowed !== this.backgroundKeysAdvertised ||
+            bgTypeAllowed !== this.backgroundTypeAdvertised ||
             bgWinPointerAllowed !== this.backgroundWindowPointerAdvertised) {
             void this.refreshHello();
         }
         const offScriptCap = this.driver.onCapabilityChange?.(() => {
             bgKeysAllowed = false;
+            bgTypeAllowed = false;
             bgWinPointerAllowed = false;
             infoAt = -Infinity;
         });
@@ -3815,7 +4214,12 @@ class ComputerActuatorHandler {
             catch (err) {
                 const flushResult = (0, protobuf_1.create)(computer_payload_pb_1.ComputerResultSchema, { ok: false });
                 if (err instanceof driver_1.ComputerDriverError) {
-                    const sets = (0, appAdmission_1.admissionSetsOf)(this.appPolicies(), req.lockedBundleIds, req.alwaysAdmittedBundleIds);
+                    const sets = (0, appAdmission_1.admissionSetsOf)({
+                        entries: this.appPolicies(),
+                        lockedBundleIds: req.lockedBundleIds,
+                        alwaysAdmittedBundleIds: req.alwaysAdmittedBundleIds,
+                        foregroundAlwaysBundleIds: req.foregroundAlwaysBundleIds,
+                    });
                     const remapped = (0, appAdmission_1.remapRefusal)(err.code, err.appId, sets);
                     if (remapped) {
                         flushResult.errorCode = remapped.code;
@@ -3852,20 +4256,42 @@ class ComputerActuatorHandler {
         };
         const isDeferrableBgDrag = (a, meta) => !req.foreground &&
             !meta?.clickRef &&
+            !meta?.fromRef &&
+            !meta?.toRef &&
             !meta?.requireApproval &&
             a.type === computer_payload_pb_1.ComputerActionType.DRAG &&
             (a.windowId ?? 0) > 0 &&
             !!bg?.flushBgPointerBatch;
+        const isBgBatchKeepAliveWait = (a, meta) => !req.foreground &&
+            !meta?.clickRef &&
+            !meta?.requireApproval &&
+            a.type === computer_payload_pb_1.ComputerActionType.WAIT &&
+            a.waitMs >= 0 &&
+            a.waitMs <= MAX_BG_BATCH_KEEPALIVE_WAIT_MS;
+        const isSameBgBatchApp = (cur, nextApp) => {
+            if (!nextApp) {
+                return true;
+            }
+            const lower = nextApp.toLowerCase();
+            if (cur.appId && cur.appId.toLowerCase() === lower) {
+                return true;
+            }
+            if (cur.requestedApp && cur.requestedApp.toLowerCase() === lower) {
+                return true;
+            }
+            return !cur.appId && !cur.requestedApp;
+        };
         const maybeFlushBatchBefore = async (a, meta) => {
             if (!bgBatch) {
+                return undefined;
+            }
+            if (isBgBatchKeepAliveWait(a, meta)) {
                 return undefined;
             }
             const defer = isDeferrableBgDrag(a, meta);
             if (!defer ||
                 bgBatch.windowId !== a.windowId ||
-                (a.app &&
-                    bgBatch.appId &&
-                    bgBatch.appId.toLowerCase() !== a.app.toLowerCase())) {
+                !isSameBgBatchApp(bgBatch, a.app)) {
                 return flushScriptBgBatch(false);
             }
             return undefined;
@@ -3893,9 +4319,12 @@ class ComputerActuatorHandler {
                 bgKeysAllowed =
                     info.backgroundKeys === true &&
                         this.level(info) >= computerOps_1.BACKGROUND_CONFINEMENT_VERSION;
+                bgTypeAllowed = this.backgroundTypeOn(info);
                 bgWinPointerAllowed = this.backgroundWindowPointerOn(info);
                 if (bgKeysAllowed !== this.backgroundKeysAdvertised ||
-                    bgWinPointerAllowed !== this.backgroundWindowPointerAdvertised) {
+                    bgTypeAllowed !== this.backgroundTypeAdvertised ||
+                    bgWinPointerAllowed !== this.backgroundWindowPointerAdvertised ||
+                    (info.dragWaypoints === true) !== this.dragWaypointsAdvertised) {
                     void this.refreshHello();
                 }
             }
@@ -3904,6 +4333,14 @@ class ComputerActuatorHandler {
                 clickRef: meta?.clickRef,
                 ended: () => ended,
                 deferBgVerify: defer,
+                ...(meta?.fromRef || meta?.toRef
+                    ? {
+                        dragRefs: {
+                            ...(meta.fromRef ? { fromRef: meta.fromRef } : {}),
+                            ...(meta.toRef ? { toRef: meta.toRef } : {}),
+                        },
+                    }
+                    : {}),
             });
             const g = o.result.geometry;
             if (o.result.ok && a.type === computer_payload_pb_1.ComputerActionType.SCREENSHOT && g) {
@@ -3916,6 +4353,7 @@ class ComputerActuatorHandler {
                 if (o.result.ok && o.result.completedActions > 0) {
                     bgBatch = {
                         appId: o.result.results[0]?.resolvedBundleId || a.app || lastApp,
+                        requestedApp: a.app || bgBatch?.requestedApp || '',
                         windowId: a.windowId,
                         sinceSeq: bgBatch?.sinceSeq ?? seqBefore + 1,
                     };
@@ -3930,8 +4368,10 @@ class ComputerActuatorHandler {
             allowedAppIds: req.allowedBundleIds,
             foreground: req.foreground,
             backgroundKeys: () => bgKeysAllowed,
+            backgroundType: () => bgTypeAllowed,
             windowCoordinates: this.windowCoordinatesAdvertised,
             backgroundWindowPointer: () => bgWinPointerAllowed,
+            dragWaypoints: () => info.dragWaypoints === true,
             resolveApp: bg?.resolveApp ? (app) => bg.resolveApp(app) : undefined,
             windowShot: (app, windowId) => run ? this.windowShotOf(run.actor.id, app, windowId) : undefined,
             exec: async (a, meta) => {
@@ -3974,7 +4414,12 @@ class ComputerActuatorHandler {
                         !fallbackShotApp &&
                         isElementAction(a) &&
                         req.allowedBundleIds.length === 1 &&
-                        !(0, appAdmission_1.admissionSetsOf)(this.appPolicies(), req.lockedBundleIds, req.alwaysAdmittedBundleIds).blocked.has(req.allowedBundleIds[0].toLowerCase())
+                        !(0, appAdmission_1.admissionSetsOf)({
+                            entries: this.appPolicies(),
+                            lockedBundleIds: req.lockedBundleIds,
+                            alwaysAdmittedBundleIds: req.alwaysAdmittedBundleIds,
+                            foregroundAlwaysBundleIds: req.foregroundAlwaysBundleIds,
+                        }).blocked.has(req.allowedBundleIds[0].toLowerCase())
                         ? req.allowedBundleIds[0]
                         : '';
                     const candidateApp = r0?.resolvedBundleId ||
@@ -4377,9 +4822,30 @@ class ComputerActuatorHandler {
         }
         return !this.connected || !this.ownersActive.has(run.actor.id);
     }
+    enterActiveForeground(actorId) {
+        const prev = this.activeForegroundRuns.get(actorId) ?? 0;
+        this.activeForegroundRuns.set(actorId, prev + 1);
+        if (prev === 0) {
+            this.pushState();
+        }
+    }
+    leaveActiveForeground(actorId) {
+        const cur = this.activeForegroundRuns.get(actorId) ?? 0;
+        if (cur <= 0) {
+            return;
+        }
+        if (cur === 1) {
+            this.activeForegroundRuns.delete(actorId);
+            this.pushState();
+        }
+        else {
+            this.activeForegroundRuns.set(actorId, cur - 1);
+        }
+    }
     /**
      * Moves the agent's sticky mode with an accepted batch: foreground with a
-     * foreground action, background with a background-only batch.
+     * foreground action, background with a background-only batch (including
+     * background scripts whose `actions` array is empty).
      */
     followMode(req, run) {
         if (run && this.runInactiveOnStream(run)) {
@@ -4390,7 +4856,8 @@ class ComputerActuatorHandler {
         if ((0, computerOps_1.isForegroundBatch)(req, bgWinPtr)) {
             this.foregroundActors.add(id);
         }
-        else if ((0, computerOps_1.hasBackgroundAction)(req, bgWinPtr)) {
+        else if ((0, computerOps_1.hasBackgroundAction)(req, bgWinPtr) ||
+            (!req.foreground && Boolean(req.script))) {
             this.foregroundActors.delete(id);
         }
         this.syncArm();
@@ -4441,7 +4908,7 @@ class ComputerActuatorHandler {
      * Records an agent's activity in the host state and reports it. A host
      * callback that throws never affects the batch.
      */
-    activity(run, e) {
+    activity(run, e, opts) {
         if (this.runInactiveOnStream(run)) {
             return;
         }
@@ -4478,6 +4945,9 @@ class ComputerActuatorHandler {
             paused: false,
         });
         this.pushState();
+        if (opts?.emitActivity === false) {
+            return;
+        }
         try {
             this.opts.onAgentActivity?.({
                 ...e,
@@ -4521,6 +4991,8 @@ function scriptMethodOf(a, clickRef) {
             return 'axScroll';
         case computer_payload_pb_1.ComputerActionType.AX_KEY:
             return 'axKey';
+        case computer_payload_pb_1.ComputerActionType.AX_TYPE:
+            return 'axType';
         case computer_payload_pb_1.ComputerActionType.WINDOW_SCREENSHOT:
             return 'windowScreenshot';
         case computer_payload_pb_1.ComputerActionType.AX_SNAPSHOT:
@@ -4578,7 +5050,8 @@ function isElementAction(a) {
         a.type === computer_payload_pb_1.ComputerActionType.AX_SELECT ||
         a.type === computer_payload_pb_1.ComputerActionType.AX_SET_VALUE ||
         a.type === computer_payload_pb_1.ComputerActionType.AX_SCROLL ||
-        a.type === computer_payload_pb_1.ComputerActionType.AX_KEY ||
+        (a.type === computer_payload_pb_1.ComputerActionType.AX_KEY && a.ref !== '') ||
+        (a.type === computer_payload_pb_1.ComputerActionType.AX_TYPE && a.ref !== '') ||
         a.type === computer_payload_pb_1.ComputerActionType.CLICK_REF);
 }
 function clamp01(n) {

@@ -39,6 +39,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.SleepBlocker = exports.showOrCreateWindow = exports.CATCHER_STABLE_LOAD_RESET_MS = exports.CATCHER_CRASH_BACKOFF_MS = exports.CATCHER_DATA_URL = exports.WCV_THREE_LAYER_STACK_ARG = exports.WCV_THREE_LAYER_STACK_FLAG = exports.HUB_SURFACE_COLOR_STORAGE_KEY = exports.showQuitConfirmation = void 0;
 exports.setShowQuitConfirmation = setShowQuitConfirmation;
 exports.isMacOS = isMacOS;
+exports.isWindows = isWindows;
+exports.getAppIconPath = getAppIconPath;
 exports.isLightTheme = isLightTheme;
 exports.hasAdaptiveBundleIcon = hasAdaptiveBundleIcon;
 exports.startInactive = startInactive;
@@ -100,6 +102,25 @@ function setShowQuitConfirmation(value) {
 }
 function isMacOS() {
     return process.platform === 'darwin';
+}
+function isWindows() {
+    return process.platform === 'win32';
+}
+/**
+ * Resolves the platform-appropriate app icon path (`icon.ico` on Windows for
+ * crisp multi-DPI taskbar and tray rendering, `icon.png` elsewhere). On
+ * packaged Windows builds, prefers the unpacked `.ico` outside `app.asar`.
+ */
+function getAppIconPath(baseDir = path_1.default.join(__dirname, '..'), exists = fs.existsSync) {
+    const iconFile = isWindows() ? 'icon.ico' : 'icon.png';
+    const candidate = path_1.default.join(baseDir, iconFile);
+    if (isWindows()) {
+        const unpacked = candidate.replace(/([\\/])app\.asar([\\/])/, '$1app.asar.unpacked$2');
+        if (unpacked !== candidate && exists(unpacked)) {
+            return unpacked;
+        }
+    }
+    return candidate;
 }
 /**
  * Reads the user's theme preference from the settings file.
@@ -843,7 +864,7 @@ function createWindow(url, storageManager, options) {
         minWidth: windowState_1.MIN_WINDOW_WIDTH,
         minHeight: windowState_1.MIN_WINDOW_HEIGHT,
         title: electron_1.app.getName() + badge,
-        icon: path_1.default.join(__dirname, '..', 'icon.png'),
+        icon: getAppIconPath(),
         titleBarStyle: 'hidden',
         titleBarOverlay: isMacOS() || customWindowControls
             ? false
