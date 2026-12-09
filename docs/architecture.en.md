@@ -11,27 +11,28 @@ This document is dedicated to developers and contributors interested in the inne
         │
         ├─► [ Native: dist/menu.js & updater.js ] ──► Localized menus & auto-updater state
         ├─► [ Native: dist/tray.js & ipcHandlers.js ] ──► Localized system tray & context menus
+        ├─► [ Native: dist/remote/* & dist/computer/* ] ──► Remote SSH lifecycle & Computer Use HUD
         │
-        └─► [ Web Container: dist/preload.js ]
+        └─► [ Web Container: dist/preload.js & wizardPreload.js ]
                     │
                     ▼
         [ DOM_TRANSLATOR_INJECTION Core Engine ]
                     │
         ┌───────────┴───────────┐
         ▼                       ▼
-  [ Compute: Precompiled Map ]   [ Scheduling: Microtasks & Pruning ]
-  • Map O(1) instant lookup      • Unified word-boundary regex (CORE_WORDS_UNION_REGEX)
-  • ASCII pure-Chinese bypass    • Ancestor Pruning (eliminates O(N^2) deep recursions)
-  • WeakSet selective caching    • queueMicrotask high-fidelity frame scheduling
+  [ Compute: Buckets & Caches ]  [ Scheduling: Microtasks & Pruning ]
+  • Map O(1) + 728-rule buckets  • Unified word-boundary regex (CORE_WORDS_UNION_REGEX)
+  • ASCII bypass + LRU/longMiss  • Ancestor Pruning (eliminates O(N^2) deep recursions)
+  • WeakMap text & attr caching  • queueMicrotask high-fidelity frame scheduling
         │                       │
         └───────────┬───────────┘
                     │
         ┌───────────┴───────────────────────┐
         ▼                                   ▼
-  [ Absolute Physical Immunity ]       [ Lifecycle Healing & Slicing ]
-  • Monaco Code Editor isolated        • Ctrl + R reload lifecycle & placeholder protection
-  • INPUT / TEXTAREA typing immune     • React split TextNode dynamic auto-stitching
-  • Password-manager shield            • Leading regex repair for hybrid Chinese/English
+  [ Absolute Physical Immunity ]       [ Lifecycle Healing & Guards ]
+  • Monaco & 10 file/dir surfaces      • Ctrl + R reload lifecycle & placeholder protection
+  • INPUT / TEXTAREA & AI Markdown     • React split TextNode dynamic auto-stitching
+  • Incremental logs & streaming ASAR  • Sibling-stack anti-poisoning & native Pinned sidebar
 ```
 
 ---
@@ -41,8 +42,8 @@ This document is dedicated to developers and contributors interested in the inne
 In dynamic AI workstation workflows, a single UI render may involve thousands of text nodes. Excessive overhead in the localization engine would block the browser main thread and cause visible frame drops.
 
 ### 1. Precompiled Map Hash Lookups
-- **Legacy Issue**: Previous community versions iterated over the entire dictionary (1,300+ keys) via `for...in` loops on misses, degrading lookup complexity to $O(N)$.
-- **Solution**: At startup, all keys are compiled into `lowerDictionary = new Map()`. Lookups execute via `dictionary[core] || lowerDictionary.get(core.toLowerCase())`, reducing lookup time strictly to $O(1)$.
+- **Legacy Issue**: Previous community versions iterated over the entire dictionary (originally 1,300+ keys, now `6,226` keys) via `for...in` loops on misses, degrading lookup complexity to $O(N)$.
+- **Solution**: At startup, all zero-duplicate keys are compiled into `lowerDictionary = new Map()`. Lookups execute via `dictionary[core] || lowerDictionary.get(core.toLowerCase())`, reducing lookup time strictly to $O(1)$.
 
 ### 2. ASCII Short-Circuit (Fast Path)
 - **Principle**: After initial rendering, over 90% of DOM text nodes are already localized Chinese, numbers, or symbols.
@@ -54,24 +55,36 @@ In dynamic AI workstation workflows, a single UI render may involve thousands of
   ```
   This immediately skips pure Chinese content with zero computational cost.
 
-### 3. WeakSet Selective Node Caching
-- **Memory Guard**: `translatedNodes = new WeakSet()` caches processed text nodes to avoid redundant re-scans when parent elements re-render.
-- **Strict Gating**: Only nodes that have been successfully localized (`original !== translated`) or are natively pure Chinese are admitted into the WeakSet. Unfinished skeleton or placeholder nodes are never marked prematurely.
+### 3. WeakMap Text & Attribute Memoization + Multi-Tier Caching
+- **Value-Memoized Text Cache (`translatedNodes`)**: Upgraded from the legacy `WeakSet` to `translatedNodes = new WeakMap()`, storing `node -> last processed nodeValue`. Unchanged text nodes and English prose paragraphs short-circuit on window focus or parent re-renders, while any live React value mutation automatically invalidates the cached entry without prematurely locking skeleton placeholders.
+- **Element Attribute Cache (`translatedAttrs`)**: Added in PR #139 as `translatedAttrs = new WeakMap()` to memoize `aria-label` / `title` / `placeholder` snapshots and eliminate redundant attribute translation work during high-frequency UI updates.
+- **Bounded String & Long-Miss Caches (`stringCache` & `longMissCache`)**:
+  - `stringCache`: retains up to `8,000` hot translations and short misses (up to `512` chars) with oldest-entry eviction;
+  - `longMissCache`: hashes `513–4,096` char unmatched paragraphs with FNV-1a-32 into a bounded `256`-entry `Set`, keeping long conversation text from re-running the full dynamic rule pipeline.
 
-### 4. Stress-Test Benchmarks
-In a 50,000-query mixed text stress test:
-- **Legacy Iterative Latency**: `1,982.59 ms`
-- **Refactored Engine Latency**: **`29.70 ms`** (**98.5%** latency drop)
-- **Average Single-Call Latency**: **0.59 microseconds**
-- **Throughput**: **1.68 million queries/second**
+### 4. First-Token Dynamic Rule Bucketing & Order-Preserving Merge (`DYNAMIC_PREFIX_BUCKETS`, PR #139)
+- **Linear Scan Bottleneck**: As upstream coverage grew to **`728` dynamic rules**, testing every unmatched English sentence linearly caused hundreds of wasted regex evaluations and double `.test()` + `.replace()` overhead on hits.
+- **First-Token Buckets + Two-Pointer Priority Merge**: At startup, `DYNAMIC_RULES` (`728` entries) are indexed into:
+  - `DYNAMIC_PREFIX_BUCKETS`: **`645` rules** keyed by leading token / prefix feature;
+  - `DYNAMIC_WILDCARD_RULES`: **`83` fallback rules** without a fixed prefix;
+  - At runtime, a two-pointer merge walks the matched prefix bucket and wildcard list strictly by declaration `order` while computing replacements in a single match pass — preserving exact sequential semantics (`0` diffs across 12,102 verification samples) while sharply shrinking candidate rules.
+
+### 5. Stress-Test Benchmarks
+- **Core Engine 50,000-Query Mixed Text Stress Test**:
+  - **Legacy Iterative Latency**: `1,982.59 ms`
+  - **Refactored Engine Latency**: **`29.70 ms`** (**98.5%** latency drop)
+  - **Average Single-Call Latency**: **0.59 microseconds**
+  - **Throughput**: **1.68 million queries/second**
+- **PR #139 First-Token Bucketing Benchmark (2,000 Unmatched English Prose Strings)**:
+  - Measured **`4.24x` speedup** over full linear rule scanning, with byte-identical output across all 12,102 verification samples.
 
 ---
 
 ## 3. DOM Micro-Batching & High Frame Rate Scheduling
 
 ### 1. Unified Regex Stream Scanning (CORE_WORDS_UNION_REGEX)
-- **Regex Loop Problem**: Iterating through 80+ regexes causes excessive string copies and regex executions on every sentence.
-- **Unified Compilation**: Core words are sorted by length and unified into a single boundary regex:
+- **Regex Loop Problem**: Iterating through 100+ individual regexes causes excessive string copies and regex executions on every sentence.
+- **Unified Compilation & Zero-Redundancy Guard**: The `118` deduplicated `coreWords` entries (guarded by tests against identical key-value overlap with `dictionary`) are sorted by length and unified into a single boundary regex:
   ```javascript
   const escapedKeys = Object.keys(coreWords).sort((a, b) => b.length - a.length);
   const CORE_WORDS_UNION_REGEX = new RegExp('\\b(' + escapedKeys.join('|') + ')\\b', 'gi');
@@ -105,7 +118,7 @@ In a 50,000-query mixed text stress test:
 
 ### 1. `Ctrl + R` Reload Lifecycle Healing
 Pressing `Ctrl + R` destroys and recreates the rendering pipeline. The engine handles this cleanly through three safeguards:
-1. **Skeleton Pass**: Placeholder nodes are not cached in `WeakSet`;
+1. **Value-Based Auto-Invalidation**: `translatedNodes` (`WeakMap`) tracks exact `nodeValue`, so skeleton placeholders re-translate immediately once async text arrives;
 2. **Mutation Invalidation**: `characterData` mutations trigger `translatedNodes.delete(mutation.target)` to allow React re-renders to be translated;
 3. **Progressive Backstop**: Incremental safe scans trigger at `[50, 150, 400, 1000, 2500]` ms intervals to capture late-arriving async data.
 
@@ -115,6 +128,10 @@ The engine implements slice-level leading interceptors that match and format bot
 - Sliced Prefix: `Plugins are packaged collections of skills and MCPs to help the Agent in` ➔ translated to `插件是技能和 MCP 的打包集合，用于协助智能体在`
 - Sliced Suffix: `Antigravity work with Google developer products...` ➔ translated to `Antigravity 中协同 Google 开发者产品工作。你可以随时在设置中更改你的选择。`
 
+### 3. Sibling-Stack Anti-Poisoning & Native Pinned Sidebar Compatibility (v2.39.0)
+- **Anchor-Stitching Safety Boundary**: `tryCombinedSentenceTranslation` requires at least one non-empty static `TEXT_NODE` and rejects collection roles (`menu`/`group`/`list`) as well as block/menu item elements (`DIV`/`P`/`menuitem`/`presentation`); combined with strict version-identifier matching in the `Version` regex, this prevents stacked menu siblings (such as `Version 2.39.0` + `Check for Updates`) from being concatenated and permanently cached as untranslated anchors in `translatedNodes`.
+- **Retired Legacy Sidebar Drag Override**: Official `v2.39.0` rewrote variable-height `slotOffsets` drag measurement and added `Pinned` workspaces; the legacy `Element.prototype.getBoundingClientRect` override was retired so native drag-and-drop stays completely intact.
+
 ---
 
 ## 5. Render Security & Password Manager Armor
@@ -123,6 +140,7 @@ The engine implements slice-level leading interceptors that match and format bot
 - **Shadow DOM Penetration**: Recursively verifies ancestors up to the root level;
 - **Absolute Whitelist Exclusion**: Excludes `INPUT`, `TEXTAREA`, `contenteditable`, Monaco Editor containers/lines, `.group/user-input-step` / `[data-testid="user-message-content"]` user message bubbles, and inline literal/code tags (`CODE`, `PRE`, `KBD`, `SAMP`, `VAR`);
 - **AI Chat Body `[data-markdown-root]` Physical Isolation**: Audited across all 11 upstream `w1` Markdown renderer call sites to skip AI chat replies, Side Question replies, artifact previews, `markdown-code-block-preview`, `automation-instructions-markdown`, and hover docs, whitelisting only `toast-notification` and `nux-card` system UI chrome (while keeping inner code tags and combined-sentence anchors locked); unifies `Quote` / `Ask /btw` and action pills under the `inProtectedAncestor` guard and uses a shared `hasAttr` helper to avoid `undefined !== null` edge-case false positives;
+- **10-Surface File/Directory & `v2.39.0` User-Content Shields (PR #144 + v2.39.0)**: Shields file trees, directory views, path breadcrumbs, file titles/tabs, FastPick items, terminal CWD, HTML artifact comments (`comment-card-text` / `pill-comment-anchor-text`), dynamic terminal rows/tabs (`bottom-terminal-panel-row-*` / `.agy-aux-tab-title`), custom conversation groups, branch/worktree labels, `Forked from` parent titles, Diff `For Turn` prompts, and remote search snippets (with zero hot-path `.textContent` concatenation), while selectively allowing `project-header-offline` (` · 离线`) and built-in default labels;
 - **Value Attribute Lockdown**: Strict refusal to translate input `value` attributes.
 
 ### 2. Dashboard Shield Against Password Managers
@@ -130,6 +148,12 @@ To prevent password managers (1Password, Bitwarden, etc.) from falsely recognizi
 1. **Decoy Inputs**: Hidden inputs placed at `-9999px` consume autofill hooks;
 2. **Readonly Armor**: Inputs remain `readonly` until focused (`onfocus`), re-locking immediately `onblur`;
 3. **HTML Attributes**: Enforces `autocomplete="new-password"` and `spellcheck="false"`.
+
+### 3. Loopback Auth, State Consistency, Incremental Log Polling & Streaming ASAR Detection (PR #136/#137/#139/#143/#153)
+- **Loopback Security & Material 3 UI**: Strictly binds the Control Center to `127.0.0.1` with a per-process CSRF token (including `DELETE /api/release-download` same-origin/CSRF checks and `409` active-download guard), Material 3 layout, GitHub API fallback channel, and non-persistent OS-following 2-state theme toggle.
+- **Patch/Script Update Decoupling & UI State Consistency**: `/api/status` uses TOCTOU-safe bounded LRU `getAsarSha256Cached` (pre/post `lstat` verification + symlink rejection) in `src/backup-utils.js` to return `installedSha256` / `installedReleaseTag` / `installedCacheId`, pairing with `/api/check-release` (`patchHasUpdate` vs `controlCenterHasUpdate`), `baseClientVersion` filtering, and passive download reconciliation to keep UI states consistent across page refreshes.
+- **Incremental Log Polling**: `/api/logs?since=&gen=` fetches only new sequence entries with a process-unique `logGeneration` token to prevent stale sequence mismatch across restarts, pausing automatically when the tab is hidden (`visibilitychange`).
+- **Streaming Partial ASAR Fingerprinting**: `asar-version.js` exports `readAsarHeader` / `resolveAsarEntry`, and `src/backup-utils.js` centralizes `isLocalizedAsar` (shared by `auto-restore.js` and `package-installer.js`) to read only target slices of `dist/preload.js` and `dist/ideInstall/wizardPreload.js` by header offset with a 256 KiB sliding-window fallback.
 
 ---
 
@@ -144,15 +168,16 @@ npm test
 
 This rebuild script reapplies translations to `extracted/`, packs with the pinned `@electron/asar` version and `--unpack-dir` exclusion rules, validates the resulting archive version, and atomically replaces `app.asar.ready`. Commit the updated `extracted/` files together with `app.asar.ready`. This workflow touches only the repository workspace.
 
-### 1. Official Slim Size Guarantee (4.53 MB on v2.12.0 / ~6.23 MB on v2.33.0 / ~7.40 MiB on v2.34.0 / ~7.56 MiB on v2.35.0 / ~7.60 MiB on v2.35.1 / ~7.61 MiB on v2.35.2 / ~7.75 MiB on v2.36.0 / ~7.89 MiB on v2.37.0 / ~8.51 MiB on v2.38.0 / ~8.56 MiB on v2.38.0.1 / ~8.86 MiB on v2.39.0)
+### 1. Official Slim Size Guarantee (4.53 MB on v2.12.0 / ~6.23 MB on v2.33.0 / ~7.40 MiB on v2.34.0 / ~7.56 MiB on v2.35.0 / ~7.60 MiB on v2.35.1 / ~7.61 MiB on v2.35.2 / ~7.75 MiB on v2.36.0 / ~7.89 MiB on v2.37.0 / ~8.51 MiB on v2.38.0 / ~8.56 MiB on v2.38.0.1 / 8.84 MiB on v2.39.0 release / ~8.92 MiB on master)
 Native modules like `chrome-devtools-mcp` and Windows multi-DPI `icon.ico` reside in `resources/app.asar.unpacked/`. Packing rules must explicitly decouple them:
 ```bash
 npx --yes @electron/asar@3.2.18 pack "<extract_dir>" "<output_asar>" --unpack-dir "**/chrome-devtools-mcp/**" --unpack "icon.ico"
 ```
-This prevents 21MB+ bundle bloat and keeps `app.asar` strictly aligned with each upstream version's official distribution size (4.53 MB on v2.12.0, ~6.23 MB on v2.33.0, ~7.40 MiB on v2.34.0, ~7.56 MiB on v2.35.0, ~7.60 MiB on v2.35.1, ~7.61 MiB on v2.35.2, ~7.75 MiB on v2.36.0, ~7.89 MiB on v2.37.0, ~8.51 MiB on v2.38.0, ~8.56 MiB on v2.38.0.1, ~8.86 MiB on v2.39.0). In addition, the dictionary and DOM runtime engine are modularized under `src/dictionary.js`, `src/dom-translator.js`, and `src/build-injection.js` to eliminate backtick template-escaping bugs.
+This prevents 21MB+ bundle bloat and keeps `app.asar` strictly aligned with each upstream version's official distribution size (4.53 MB on v2.12.0, ~6.23 MB on v2.33.0, ~7.40 MiB on v2.34.0, ~7.56 MiB on v2.35.0, ~7.60 MiB on v2.35.1, ~7.61 MiB on v2.35.2, ~7.75 MiB on v2.36.0, ~7.89 MiB on v2.37.0, ~8.51 MiB on v2.38.0, ~8.56 MiB on v2.38.0.1, `8.84 MiB` on `v2.39.0` release, and `~8.92 MiB` on current `master`). In addition, the dictionary and DOM runtime engine are modularized under `src/dictionary.js`, `src/dom-translator.js`, and `src/build-injection.js` to eliminate backtick template-escaping bugs.
 
-### 2. `injectOrUpdate` Seamless Upgrades
-Truncates legacy injection blocks cleanly and writes the updated engine payload, ensuring smooth upgrades without manual cleanups.
+### 2. `injectOrUpdate` Seamless Upgrades & Batched Injection I/O (PR #139)
+- **Clean Payload Replacement**: Truncates legacy injection blocks cleanly and writes the updated engine payload, ensuring smooth upgrades without manual cleanups.
+- **Per-File Batched Patcher (`createBatchFilePatcher`)**: `localize.js` aggregates 250+ main-process replacements in memory per file (bridging seamlessly into `injectOrUpdate` via `flushFile` / `read`), reducing synchronous disk I/O to at most one read and one write per file.
 
 ---
 
@@ -161,11 +186,11 @@ Truncates legacy injection blocks cleanly and writes the updated engine payload,
 ### 1. Architectural Trade-off (UX vs Repository Size)
 To give end users a seamless out-of-the-box experience without build toolchain prerequisites, PR #42 tracked the pre-compiled patch `app.asar.ready` directly in Git.
 - **Core Benefit**: Users downloading the source archive (via GitHub "Download ZIP" or clone) get the pre-built patch ready for instant execution. Running the one-click batch script requires zero local Node.js/asar dependencies.
-- **Physical Cost**: As a content-addressable storage engine, Git cannot perform efficient line-by-line delta compression on monolithic binary archives (`.asar`). Each version bump writes a ~8.86 MiB (~9.29 MB) standalone Blob object into `.git/objects`, causing linear history growth over time.
+- **Physical Cost**: As a content-addressable storage engine, Git cannot perform efficient line-by-line delta compression on monolithic binary archives (`.asar`). Each version bump writes a ~8.92 MiB (~9.35 MB; `8.84 MiB` / `9.27 MB` on `v2.39.0` release) standalone Blob object into `.git/objects`, causing linear history growth over time.
 
 ### 2. Scope of Impact
 - **End Users (Completely Unaffected)**:
-  1. Users downloading release assets (`app.asar` / `default.zip`) receive clean snapshots with zero Git history (constant ~8.86 MiB / 9.29 MB);
+  1. Users downloading release assets (`app.asar` / `default.zip`) receive clean snapshots with zero Git history (`8.84 MiB` on `v2.39.0` release / `~8.92 MiB` on current `master`);
   2. Users clicking "Download ZIP" on GitHub download branch snapshots with no `.git` metadata;
   3. Local installation directories maintain only the single active file.
 - **Developers & Full Clones (Historical Accumulation)**:

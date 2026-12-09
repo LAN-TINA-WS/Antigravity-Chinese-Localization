@@ -4,6 +4,29 @@
 
 ---
 
+<a id="unreleased-master"></a>
+## Unreleased (master) — 核心性能深度优化与控制中心状态一致性重构（整合 PR #139 `@Justin-Mai`、PR #153 `@liominsb`）
+
+### 1. ASAR 流式局部指纹检测与批处理注入 I/O 优化
+- **收敛并流式化 ASAR 汉化指纹检测**：在 `asar-version.js` 导出 `readAsarHeader` / `resolveAsarEntry` 并在 `src/backup-utils.js` 统一实现 `isLocalizedAsar`（复用至 `auto-restore.js` 与 `package-installer.js`，彻底消除 3 处重复逻辑），优先按 ASAR 头部偏移精准读取 `dist/preload.js` 与 `dist/ideInstall/wizardPreload.js` 的局部字节切片，异常时自动回退 256 KiB 滑动窗口扫描，避免大包整文件读入内存。
+- **按文件批处理主进程注入 I/O**：在 `localize.js` 引入 `createBatchFilePatcher()`（支持 `flushFile` / `read` 透明衔接 `injectOrUpdate`），将 `applyTranslations` 中 250+ 次同步磁盘读写按文件在内存中聚合为「单文件至多一次读、一次写」，并同步优化控制中心服务 I/O 与锁边界。
+
+### 2. 翻译引擎动态规则首词分桶、属性记忆化与词库去重
+- **728 条动态规则首词分桶与严格顺序归并**：重构 `src/dom-translator.js` 的动态匹配管线，将 `DYNAMIC_RULES`（`728` 条）拆分为 `DYNAMIC_PREFIX_BUCKETS`（`645` 条首词索引）与 `DYNAMIC_WILDCARD_RULES`（`83` 条通配规则）双指针按原序归并执行，同时消除重复 `.test()` + `.replace()` 双正则开销；实测 2,000 条未命中英文长文扫描提速 **`4.24x`**，全量 12,102 组样本校验 **`0` 差异**。
+- **多级缓存与词库去重**：新增 `translatedAttrs` `WeakMap` 缓存元素 `aria-label` / `title` / `placeholder` 翻译结果，并新增 `longMissCache`（256 条有界 FNV-1a-32 缓存覆盖 513~4096 字长文未命中跳过）；清理 `src/dictionary.js` 中 `coreWords` 与 `dictionary` 的 4 条同键同值冗余（`coreWords` 收敛为 **`118` 词**）并补齐回归守卫测试。
+
+### 3. 控制中心增量日志轮询与 macOS 引导增强
+- **增量日志拉取与后台暂停轮询**：`localize.js` 与 `index.html` 的 `/api/logs` 升级为 `?since=&gen=` 增量序号拉取，结合进程唯一 `logGeneration` 防止服务重启串号，并在浏览器标签页隐藏（`visibilitychange`）时自动暂停轮询降低空转开销。
+- **macOS `一键更新汉化.command` 免改包指引**：遇到客户端版本不匹配（退出码 `2`）时补充提示可改用 `node localize.js --launch-signed` 免改包保留 Google 官方签名启动。
+- **预置包与全量回归验证**：使用新引擎重建 `extracted/dist/preload.js`、`extracted/dist/ideInstall/wizardPreload.js` 与 `app.asar.ready`（`9,354,804` 字节 / `8.92 MiB`），全工程 **87/87 组 TDD 测试套件 100% ALL GREEN**。
+
+### 4. 控制中心补丁/脚本更新解耦与 UI 状态机一致性修复（PR #153 `@liominsb`）
+- **区分「汉化补丁更新」与「控制中心脚本更新」**：`localize.js` 的 `/api/status` 返回 `installedSha256` / `installedReleaseTag` / `installedCacheId`，`/api/check-release` 明确拆分 `patchHasUpdate` 与 `controlCenterHasUpdate`；前端按客户端基线版本（`baseClientVersion`）隔离跨版本补丁，彻底解决旧版控制中心安装新版补丁后反复误报「发现新版补丁」的问题，并对齐未汉化与未检测到客户端的提示文案。
+- **TOCTOU 安全 `app.asar` SHA-256 缓存与下载状态同步清理**：`src/backup-utils.js` 新增带前后 `lstat`（`size` / `mtimeMs` / `ctimeMs` + 拒绝符号链接）校验的有界 LRU `getAsarSha256Cached`；`release-manager.js` 新增 `DELETE /api/release-download`（同源 + CSRF 鉴权，下载中返回 `409`），关闭安装进度条时同步清理服务端 `completed` 残留状态并保留磁盘缓存。
+- **UI 状态机全面对齐与安全 DOM 加固**：启动时以被动模式读取下载态并自动对账（消除刷新后误弹「安装已下载版本」）、以 SHA-256 优先匹配本地缓存、修复孤立缓存徽章渲染、缓存读取失败被轮询覆盖、`retryConnection` 重复拉取状态、`triggerAutoRestore` 并发重入及断连/空自定义路径全量按钮状态同步；全程零 `.innerHTML` / `insertAdjacentHTML`，新增 `tests/control-center-ui.test.js` 与 `tests/release-manager.test.js` 全链路集成与边界回归测试。
+
+---
+
 <a id="v2390-2026-12-08"></a>
 ## v2.39.0 (2026-12-08) — 全面适配官方 2.39.0 大版本：会话派生、新版置顶侧栏、Settings Search 中文联想、个人 Gemini API 密钥、合并权限预设、5 小时滚动限流、全界面防误译与 Material 3 控制中心
 

@@ -4,6 +4,29 @@ This document tracks all version releases, core architecture adaptations, and fe
 
 ---
 
+<a id="unreleased-master"></a>
+## Unreleased (master) — Core Performance Upgrades & Control Center State Consistency Refactor (PR #139 by `@Justin-Mai`, PR #153 by `@liominsb`)
+
+### 1. Streaming Partial ASAR Detection & Batched File I/O Patching
+- **Unified Streaming ASAR Fingerprinting**: Exported `readAsarHeader` / `resolveAsarEntry` from `asar-version.js` and consolidated `isLocalizedAsar` in `src/backup-utils.js` (reused across `auto-restore.js` and `package-installer.js` to eliminate 3 duplicate implementations), reading only the target slices of `dist/preload.js` and `dist/ideInstall/wizardPreload.js` via ASAR header offsets with a 256 KiB sliding-window fallback instead of loading whole archives into memory.
+- **Per-File Batched Injection I/O**: Introduced `createBatchFilePatcher()` (with transparent `flushFile` / `read` bridging for `injectOrUpdate`) in `localize.js`, aggregating 250+ synchronous main-process replacements in memory to at most one read and one write per file while tightening dashboard server I/O and lock boundaries.
+
+### 2. First-Token Dynamic Rule Bucketing, Attribute Memoization & Dictionary Deduplication
+- **728 Dynamic Rules First-Token Bucketing & Priority-Preserving Merge**: Refactored `src/dom-translator.js` dynamic matching into `DYNAMIC_RULES` (`728` rules: `645` first-token indexed in `DYNAMIC_PREFIX_BUCKETS` + `83` fallback `DYNAMIC_WILDCARD_RULES`) merged in strict declaration order while eliminating redundant double `.test()` + `.replace()` passes — delivering a **`4.24x` speedup** on 2,000 unmatched English prose strings with **`0` diffs** across 12,102 verification samples.
+- **Multi-Tier Caching & `coreWords` Deduplication**: Added `translatedAttrs` `WeakMap` to memoize element `aria-label` / `title` / `placeholder` translations and `longMissCache` (256-entry bounded FNV-1a-32 miss cache for 513–4,096 char paragraphs); removed 4 identical key-value duplicates shared between `coreWords` and `dictionary` (`coreWords` now **`118` entries**) with an automated regression guard.
+
+### 3. Incremental Control Center Log Polling & macOS Launcher Guidance
+- **Sequence-Based Incremental Logs & Background Pause**: Upgraded `/api/logs` in `localize.js` and `index.html` to `?since=&gen=` incremental polling backed by a process-unique `logGeneration` token and automatic polling pause when the tab is hidden (`visibilitychange`).
+- **macOS `一键更新汉化.command` `--launch-signed` Guidance**: Added explicit guidance pointing users to signature-preserving `node localize.js --launch-signed` mode when version mismatch returns exit code `2`.
+- **Rebuilt Prebuilt Archive & Verification**: Rebuilt `extracted/dist/preload.js`, `extracted/dist/ideInstall/wizardPreload.js`, and `app.asar.ready` (`9,354,804` bytes / `8.92 MiB`) with **87/87 TDD test suites 100% ALL GREEN**.
+
+### 4. Decoupled Patch vs. Script Update Checks & Control Center UI State Consistency (PR #153 by `@liominsb`)
+- **Separated Patch vs. Control Center Script Updates**: `/api/status` now returns `installedSha256` / `installedReleaseTag` / `installedCacheId` and `/api/check-release` splits `patchHasUpdate` from `controlCenterHasUpdate`; the frontend filters patch updates strictly by `baseClientVersion`, preventing older Control Center scripts from nagging about already-installed patches and aligning prompts for unlocalized or missing clients.
+- **TOCTOU-Safe `app.asar` SHA-256 Cache & `DELETE /api/release-download`**: Added bounded LRU `getAsarSha256Cached` in `src/backup-utils.js` (pre/post `lstat` verification on `size` / `mtimeMs` / `ctimeMs` + symlink rejection) and `DELETE /api/release-download` in `release-manager.js` (same-origin + CSRF guarded, `409` while actively downloading) so dismissing the install flow clears server-side completed state without deleting cached files.
+- **UI State Machine Consistency & Safe DOM Enforcement**: Passive initial download reconciliation prevents stale "install downloaded version" banners after refresh; prioritizes SHA-256 cache matching; fixes orphan cache badge rendering, status polls clobbering cache-load errors, duplicate `/api/status` calls on `retryConnection`, concurrent `triggerAutoRestore`, and disconnected/missing-path control disable states — strictly using safe DOM APIs with expanded HTTP integration and boundary tests.
+
+---
+
 <a id="v2390-2026-12-08"></a>
 ## v2.39.0 (2026-12-08) — Official v2.39.0 Sync: Conversation Forking, Redesigned Pinned Sidebar, Settings Search Assist, Personal Gemini API Keys, Consolidated Permissions, 5-Hour Limits, File/Dir Protection & Material 3 Control Center
 

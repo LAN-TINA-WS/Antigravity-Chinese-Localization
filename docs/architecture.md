@@ -11,27 +11,28 @@
         │
         ├─► [ 原生层: dist/menu.js & updater.js ] ──► 本地化原生菜单栏与更新状态机
         ├─► [ 原生层: dist/tray.js & ipcHandlers.js ] ──► 本地化系统托盘与全量右键菜单
+        ├─► [ 原生层: dist/remote/* & dist/computer/* ] ──► Remote SSH 生命周期与 Computer Use HUD
         │
-        └─► [ Web 容器: dist/preload.js ]
+        └─► [ Web 容器: dist/preload.js & wizardPreload.js ]
                     │
                     ▼
         [ DOM_TRANSLATOR_INJECTION 核心引擎 ]
                     │
         ┌───────────┴───────────┐
         ▼                       ▼
-  [ 算力层: 预编译哈希 ]   [ 调度层: 微任务与剪枝 ]
-  • Map O(1) 极速索引     • 联合词边界流式正则 (CORE_WORDS_UNION_REGEX)
-  • ASCII 纯中文极速短路   • DOM 树祖先剪枝 (消灭 O(N^2) 嵌套递归)
-  • WeakSet 成功标记门禁   • queueMicrotask 高保真帧聚合调度
+  [ 算力层: 分桶哈希与多级缓存 ]   [ 调度层: 微任务与剪枝 ]
+  • Map O(1) + 728 规则首词分桶    • 联合词边界流式正则 (CORE_WORDS_UNION_REGEX)
+  • ASCII 短路 + LRU / longMiss    • DOM 树祖先剪枝 (消灭 O(N^2) 嵌套递归)
+  • WeakMap 文本/属性双记忆化      • queueMicrotask 高保真帧聚合调度
         │                       │
         └───────────┬───────────┘
                     │
         ┌───────────┴───────────────────────┐
         ▼                                   ▼
-  [ 绝对物理免疫沙盒 ]                 [ 生命周期自愈与动态切片 ]
-  • Monaco 代码编辑器物理隔离         • Ctrl + R 重载生命周期与占位节点保护
-  • INPUT / TEXTAREA 用户打字免疫     • React 独立节点物理切片动态自愈拼合
-  • 控制中心防密码管理器篡改装甲       • 前置长句正则与中英混排纠偏
+  [ 绝对物理免疫沙盒 ]                 [ 生命周期自愈与防毒化 ]
+  • Monaco / 10 类文件目录名隔离       • Ctrl + R 重载生命周期与占位节点保护
+  • INPUT / TEXTAREA 与 AI 正文免疫    • React 多节点原位合句与切片自愈
+  • 控制中心增量轮询与流式 ASAR 检测    • 菜单兄弟节点防毒化与原生置顶侧栏兼容
 ```
 
 ---
@@ -41,8 +42,8 @@
 在复杂的 AI 工作台交互中，单次页面重绘可能涉及数千个 DOM 文本节点。若汉化引擎开销过大，将直接抢占浏览器渲染主线程，造成掉帧与卡顿。
 
 ### 1. 预编译 Map 哈希索引
-- **传统实现痛点**：社区旧版在主字典未直接命中时，通过 `for...in` 循环遍历全字典（1,300+ 项）进行小写不区分大小写匹配，导致单次查表算法复杂度退化为 $O(N)$；
-- **重构方案**：在引擎初始化阶段建立 `lowerDictionary = new Map()`，将字典所有键名降序预编译入哈希表。查找时通过 `dictionary[core] || lowerDictionary.get(core.toLowerCase())` 瞬间获取译文，算法复杂度强制收敛为标准的 $O(1)$。
+- **传统实现痛点**：社区旧版在主字典未直接命中时，通过 `for...in` 循环遍历全字典（早期 1,300+ 项，现已扩充至 `6,226` 项）进行小写不区分大小写匹配，导致单次查表算法复杂度退化为 $O(N)$；
+- **重构方案**：在引擎初始化阶段建立 `lowerDictionary = new Map()`，将全量零重复词典预编译入哈希表。查找时通过 `dictionary[core] || lowerDictionary.get(core.toLowerCase())` 瞬间获取译文，算法复杂度强制收敛为标准的 $O(1)$。
 
 ### 2. ASCII 纯中文极速短路 (Fast Short-Circuit)
 - **原理分析**：界面在初次渲染完成后，90% 以上的可见 DOM 节点已经是中文、符号或纯数字，根本不需要反复进入分词管道；
@@ -54,25 +55,37 @@
   ```
   该检查仅消耗极微小的 CPU 周期，使绝大多数已翻译内容在 0 运算开销下瞬间返回。
 
-### 3. WeakSet 节点记忆化与精准打标门禁
-- **记忆化缓存**：引入 `translatedNodes = new WeakSet()` 记录已汉化的 `TextNode`，消除父容器触发重绘时的深度递归开销；
-- **严格打标门禁**：仅在节点真正翻译成功（`original !== translated`）或原本为纯中文时才将其记录入 `WeakSet`。如果节点当前为异步骨架屏占位符（未命中字典），严禁打标，确保后续异步数据就绪时能被正常补救汉化。
+### 3. WeakMap 文本/属性双记忆化与多级缓存体系
+- **文本节点值记忆化 (`translatedNodes`)**：由早期 `WeakSet` 升级为 `translatedNodes = new WeakMap()`，记录 `node -> 上次处理后的 nodeValue`。窗口重新聚焦或父容器重绘时，未变化的文本节点与英文长段落直接短路跳过；一旦 React 原位改写 `nodeValue`，值不匹配即自动重新翻译，既省去冗余遍历又杜绝骨架屏占位符被提前锁死。
+- **元素属性记忆化 (`translatedAttrs`)**：PR #139 新增 `translatedAttrs = new WeakMap()`，缓存元素 `aria-label` / `title` / `placeholder` 的最近属性值，避免高频重绘时反复进入属性翻译管线。
+- **有界字符串缓存与长文未命中缓存 (`stringCache` & `longMissCache`)**：
+  - `stringCache`：最多保留 `8,000` 条（`MAX_STRING_CACHE`）热点翻译与短文未命中结果（长度上限 `512` 字符），超限按最旧访问淘汰；
+  - `longMissCache`：针对 `513 ~ 4,096` 字符的未命中英文长段落，以 FNV-1a-32 摘要存入 `256` 槽位有界 `Set`，避免超长对话内容反复穿过全量动态规则管线。
 
-### 4. 算力压测基准数据 (Benchmark)
-在 50,000 次混合文本（包含纯中文、英文单词、长句、未命中词及数字符号）的严格压测中：
-- **旧版全遍历耗时**：`1,982.59 ms`
-- **重构后耗时**：**`29.70 ms`**（总延迟下降 **98.5%**）
-- **单次调用平均耗时**：**0.59 微秒**
-- **瞬时文本吞吐量**：**168 万次/秒**
+### 4. 动态规则首词分桶与严格顺序归并 (`DYNAMIC_PREFIX_BUCKETS`, PR #139)
+- **顺序扫描痛点**：随着官方版本持续迭代，动态模板规则已增长至 **`728` 条**；若对每段未命中英文逐条串行执行 `.test()` 与 `.replace()`，既会触发数百次无效正则扫描，也会在命中时重复跑两遍正则。
+- **首词索引 + 双指针原序归并**：引擎在初始化时将 `DYNAMIC_RULES`（`728` 条）编译为两张索引结构：
+  - `DYNAMIC_PREFIX_BUCKETS`：提取首词/前缀特征覆盖 **`645` 条**规则，查询时仅取出当前文本首词对应的候选桶；
+  - `DYNAMIC_WILDCARD_RULES`：收容 **`83` 条**跨前缀通配规则；
+  - 执行期用双指针按原始声明索引 `order` 严格归并两条有序链表，同时改为单次匹配直接构造结果，彻底消灭重复 `.test()` + `.replace()` 双正则执行，在保持与原串行语义 100% 等价（12,102 组样本校验 **`0` 差异**）的前提下大幅裁剪候选集。
+
+### 5. 算力压测基准数据 (Benchmark)
+- **核心引擎 50,000 次混合文本压测**（纯中文、英文单词、长句、未命中词及数字符号）：
+  - **旧版全遍历耗时**：`1,982.59 ms`
+  - **重构后耗时**：**`29.70 ms`**（总延迟下降 **98.5%**）
+  - **单次调用平均耗时**：**0.59 微秒**
+  - **瞬时文本吞吐量**：**168 万次/秒**
+- **PR #139 动态规则首词分桶长文压测**（2,000 条未命中英文长文本）：
+  - 相比串行全量扫描实测提速 **`4.24x`**，全量 12,102 组样本输出字节级零差异。
 
 ---
 
 ## 三、DOM 调度层与高帧率保障 (DOM Scheduling)
 
 ### 1. 单次流式联合正则扫描 (CORE_WORDS_UNION_REGEX)
-- **循环正则痛点**：短语分词若采用 `for` 循环遍历 80 余个独立单正则，长文本需要经历 80 多次 `.test()` 与 `.replace()` 字符串拷贝；
-- **联合编译设计**：
-  在启动时将核心词按长度降序拼接为单一联合词边界正则：
+- **循环正则痛点**：短语分词若采用 `for` 循环遍历百余个独立单正则，长文本需要经历上百次 `.test()` 与 `.replace()` 字符串拷贝；
+- **联合编译与零冗余守卫**：
+  在启动时将去重后的 `118` 个核心词（`coreWords`，已通过回归测试锁死与 `dictionary` 无同键同值冗余）按长度降序拼接为单一联合词边界正则：
   ```javascript
   const escapedKeys = Object.keys(coreWords).sort((a, b) => b.length - a.length);
   const CORE_WORDS_UNION_REGEX = new RegExp('\\b(' + escapedKeys.join('|') + ')\\b', 'gi');
@@ -106,7 +119,7 @@
 
 ### 1. `Ctrl + R` 重载生命周期闭环
 在 Electron 中按下 `Ctrl + R` 会清空渲染上下文重载页面。引擎通过三道防线保证重载时的 100% 稳定性：
-1. **骨架屏豁免**：初次扫过未就绪占位节点时不赋予 `translatedNodes` 标记；
+1. **值比对自失效**：`translatedNodes` (`WeakMap`) 绑定精确 `nodeValue`，异步骨架屏一旦刷新文本即自然失效重译；
 2. **突变解绑清除**：在 `MutationObserver` 捕获到 `characterData` 变动时，执行 `translatedNodes.delete(mutation.target)`，响应 React 重新赋值；
 3. **多阶渐进式兜底**：在挂载初期按 `[50, 150, 400, 1000, 2500]` 毫秒阶梯执行增量扫描，捕获晚到达的异步数据。
 
@@ -117,6 +130,10 @@
 - 后半截：`Antigravity work with Google developer products...` ➔ 拦截为 `Antigravity 中协同 Google 开发者产品工作。你可以随时在设置中更改你的选择。`
 两个兄弟节点在界面渲染时自然接驳，拼合后语法通顺、浑然天成。
 
+### 3. 菜单兄弟节点防毒化与原生置顶侧栏兼容 (v2.39.0)
+- **组合句锚点安全边界**：`tryCombinedSentenceTranslation` 仅在父元素包含至少 1 个非空静态 `TEXT_NODE` 时才触发锚点拼句，并显式拒绝 `menu` / `group` / `list` 等集合容器以及 `DIV` / `P` / `menuitem` / `presentation` 等块级或菜单项兄弟节点无缝拼接；同时收紧 `Version` 正则仅匹配合法版本号，彻底消除左上角菜单将 `Version 2.39.0` 与 `Check for Updates` 拼在一起后把后者永久写入 `translatedNodes` 跳过翻译的问题。
+- **退役旧版侧栏拖拽坐标劫持**：官方 `v2.39.0` 已重写变高 `slotOffsets` 拖拽算法并引入 `Pinned` 置顶工作区分区，引擎同步移除旧版 `Element.prototype.getBoundingClientRect` 覆写，与原生侧栏零冲突。
+
 ---
 
 ## 五、渲染安全与物理沙盒 (Safety & Sandbox)
@@ -125,6 +142,7 @@
 - **穿透 Shadow DOM**：递归检测目标节点直至根级；
 - **全方位白名单过滤**：严格免疫 `INPUT`、`TEXTAREA`、`contenteditable`、Monaco Editor 容器及内部行、带有 `.group/user-input-step` / `[data-testid="user-message-content"]` 的用户对话气泡，以及 `CODE` / `PRE` / `KBD` / `SAMP` / `VAR` 行内代码标签；
 - **AI 对话正文 `[data-markdown-root]` 物理隔离**：基于官方前端全部 11 处 `w1` Markdown 渲染调用点审计，对 AI 回复正文、侧边提问回复、产物预览、`markdown-code-block-preview`、`automation-instructions-markdown` 与悬浮文档正文实施物理跳过，仅白名单放行 `toast-notification` 与 `nux-card` 两类系统 UI 提示组件（且其内部行内代码与组合句锚点仍严格锁定）；同时将 `Quote` / `Ask /btw` 与执行状态药丸统一纳入 `isProtectedElementSelf` 祖先链校验，并通过统一 `hasAttr` 辅助函数避免极简 DOM 环境下 `undefined !== null` 误判；
+- **10 类文件目录名与 `v2.39.0` 用户内容护盾（PR #144 + v2.39.0）**：全面隔离文件树、目录视图、路径面包屑、文件标题/标签页、FastPick 文件项、终端 CWD、HTML 产物划词评论（`comment-card-text` / `pill-comment-anchor-text`）、新版动态终端标签与底栏（`bottom-terminal-panel-row-*` / `.agy-aux-tab-title`）、自定义会话分组、分支与工作树名称、`Forked from` 父对话标题、Diff `For Turn` 原始提问及远程搜索摘要（热路径零 `.textContent` 拼接），并精准放行 `project-header-offline`（` · 离线`）与默认占位标签正常汉化；
 - **属性锁死**：对于输入控件的 `value` 属性，无论匹配到何种词条均绝对拒绝替换，严防篡改用户的代码与指令。
 
 ### 2. 控制中心防密码管理器篡改装甲 (Autofill Armor)
@@ -132,6 +150,12 @@
 1. **诱饵隔离**：在 DOM 顶层插入坐标位于 `-9999px` 的诱饵账号密码输入框，吸引并消耗外部密码钩子；
 2. **只读保护装甲**：账户名输入框默认处于 `readonly` 状态，仅在鼠标焦点（`onfocus`）进入时解开，失焦（`onblur`）时立即重新锁死；
 3. **元属性声明**：显式声明 `autocomplete="new-password"` 与 `spellcheck="false"`，彻底阻断外部脚本的恶意注入与改写。
+
+### 3. 控制中心安全边界、增量日志轮询、状态一致性与流式 ASAR 检测 (PR #136/#137/#139/#143/#153)
+- **回环鉴权与 Material 3 界面**：控制中心强制绑定 `127.0.0.1` + 进程级一次性 CSRF Token（含 `DELETE /api/release-download` 同源与活跃下载 `409` 门禁）；采用 Material 3 界面布局、GitHub API 限流降级通道与纯二态跟随系统主题。
+- **补丁/脚本更新分离与 UI 状态一致性**：`/api/status` 借助 `src/backup-utils.js` 的 TOCTOU 安全有界 LRU `getAsarSha256Cached`（计算前后 `lstat` 核验并拒绝符号链接）返回 `installedSha256` / `installedReleaseTag` / `installedCacheId`，与 `/api/check-release` 的 `patchHasUpdate` / `controlCenterHasUpdate` 协同按客户端基线版本（`baseClientVersion`）隔离跨版本提示，配合被动下载对账消除刷新后状态错乱。
+- **增量序号日志轮询**：`/api/logs?since=&gen=` 仅拉取增量日志条目并携带进程唯一 `logGeneration` 防止重启后序号错位，标签页失活隐藏（`visibilitychange`）时自动暂停轮询。
+- **流式局部 ASAR 指纹检测**：`asar-version.js` 导出 `readAsarHeader` / `resolveAsarEntry`，`src/backup-utils.js` 的 `isLocalizedAsar` 优先按 ASAR 头部偏移精准读取 `dist/preload.js` 与 `dist/ideInstall/wizardPreload.js` 局部切片（异常时自动回退 256 KiB 滑动窗口扫描），由 `auto-restore.js` 与 `package-installer.js` 统一复用，消除全文件整包读入内存的开销。
 
 ---
 
@@ -146,23 +170,23 @@ npm test
 
 构建命令从仓库的 `extracted/` 重新应用汉化，使用与控制中心相同的固定版本 ASAR 工具和外置目录规则，在版本校验通过后替换 `app.asar.ready`。提交时将变更的 `extracted/` 文件和 `app.asar.ready` 一并提交。此流程只操作仓库目录。
 
-### 1. 官方基准瘦身原理（v2.12.0 基线 4.53 MB / v2.33.0 约 6.23 MB / v2.34.0 约 7.40 MiB / v2.35.0 约 7.56 MiB / v2.35.1 约 7.60 MiB / v2.35.2 约 7.61 MiB / v2.36.0 约 7.75 MiB / v2.37.0 约 7.89 MiB / v2.38.0 约 8.51 MiB / v2.38.0.1 约 8.56 MiB / v2.39.0 约 8.86 MiB）
+### 1. 官方基准瘦身原理（v2.12.0 基线 4.53 MB / v2.33.0 约 6.23 MB / v2.34.0 约 7.40 MiB / v2.35.0 约 7.56 MiB / v2.35.1 约 7.60 MiB / v2.35.2 约 7.61 MiB / v2.36.0 约 7.75 MiB / v2.37.0 约 7.89 MiB / v2.38.0 约 8.51 MiB / v2.38.0.1 约 8.56 MiB / v2.39.0 正式版 8.84 MiB / 当前 master 约 8.92 MiB）
 官方 Antigravity 在打包时将 `chrome-devtools-mcp` 等原生依赖模块及 Windows 多分辨率 `icon.ico` 存放在 `resources/app.asar.unpacked/` 中。若重新打包时不加过滤，打包工具会将外置文件冗余压缩进 `app.asar` 导致体积大幅膨胀至 21MB+。  
 本项目在重打包命令中严谨注入：
 ```bash
 npx --yes @electron/asar@3.2.18 pack "<extract_dir>" "<output_asar>" --unpack-dir "**/chrome-devtools-mcp/**" --unpack "icon.ico"
 ```
-保持外置目录解耦，使输出的 `app.asar` 物理体积严格对齐各版本的官方原生轻量基准（v2.12.0 基线 4.53 MB，v2.33.0 约 6.23 MB，v2.34.0 约 7.40 MiB，v2.35.0 约 7.56 MiB，v2.35.1 约 7.60 MiB，v2.35.2 约 7.61 MiB，v2.36.0 约 7.75 MiB，v2.37.0 约 7.89 MiB，v2.38.0 约 8.51 MiB，v2.38.0.1 约 8.56 MiB，当前 v2.39.0 约 8.86 MiB）。同时前端词典与运行时引擎已解耦为 `src/dictionary.js`、`src/dom-translator.js` 与 `src/build-injection.js` 模块化架构，杜绝单文件模板字符串转义腐蚀。
+保持外置目录解耦，使输出的 `app.asar` 物理体积严格对齐各版本的官方原生轻量基准（v2.12.0 基线 4.53 MB，v2.33.0 约 6.23 MB，v2.34.0 约 7.40 MiB，v2.35.0 约 7.56 MiB，v2.35.1 约 7.60 MiB，v2.35.2 约 7.61 MiB，v2.36.0 约 7.75 MiB，v2.37.0 约 7.89 MiB，v2.38.0 约 8.51 MiB，v2.38.0.1 约 8.56 MiB，v2.39.0 正式版 `8.84 MiB`，当前 `master` 约 `8.92 MiB`）。同时前端词典与运行时引擎已解耦为 `src/dictionary.js`、`src/dom-translator.js` 与 `src/build-injection.js` 模块化架构，杜绝单文件模板字符串转义腐蚀。
 
-### 2. `injectOrUpdate` 平滑升级机制
-摒弃检测到标记即跳过的旧版逻辑，采用正确定位与截断技术：
-```javascript
-const markerIndex = existing.indexOf('// Antigravity 2.0 Chinese Localization Engine');
-if (markerIndex !== -1) {
-  existing = existing.substring(0, markerIndex).trimEnd() + '\n\n' + newPayload;
-}
-```
-确保用户无论是全新安装还是跨版本热升级，均能无损刷入最新的核心引擎与词库规则。
+### 2. `injectOrUpdate` 平滑升级与按文件批处理 I/O (PR #139)
+- **无损截断更新**：摒弃检测到标记即跳过的旧版逻辑，采用正确定位与截断技术，确保全新安装或跨版本热升级均能无损刷入最新引擎与词库规则：
+  ```javascript
+  const markerIndex = existing.indexOf('// Antigravity 2.0 Chinese Localization Engine');
+  if (markerIndex !== -1) {
+    existing = existing.substring(0, markerIndex).trimEnd() + '\n\n' + newPayload;
+  }
+  ```
+- **按文件批处理注入器 (`createBatchFilePatcher`)**：`localize.js` 在 `applyTranslations` 中按目标文件在内存中聚合全部 250+ 处主进程字符串替换，通过 `flushFile` / `read` 与 `injectOrUpdate` 无缝衔接，将数百次同步磁盘读写收敛为「单文件至多一次读、一次写」。
 
 ---
 
@@ -171,11 +195,11 @@ if (markerIndex !== -1) {
 ### 1. 架构权衡背景 (Trade-off: 体验 vs 仓库体积)
 为了让非技术用户享受“解压即用、零环境依赖”的极致体验，工程在 PR #42 中将预编译补丁包 `app.asar.ready` 纳入了 Git 版本追踪。
 - **核心收益**：用户从 GitHub 点击 "Download ZIP" 下载源码包或克隆后，目录内直接包含预制补丁镜像，双击批处理无需安装 Node.js/asar 编译工具链即可一键无缝替换。
-- **物理代价**：Git 作为内容寻址数据库，无法对二进制打包文件（.asar）进行有效的行级差分压缩（Delta Compression）。每次发版更新 `app.asar.ready` 时，Git 会向 `.git/objects` 历史树中写入一个约 8.86 MiB（约 9.29 MB）的完整独立 Blob 对象，使 Git 提交历史呈现线性膨胀。
+- **物理代价**：Git 作为内容寻址数据库，无法对二进制打包文件（.asar）进行有效的行级差分压缩（Delta Compression）。每次发版更新 `app.asar.ready` 时，Git 会向 `.git/objects` 历史树中写入一个约 8.92 MiB（约 9.35 MB；v2.39.0 正式版 8.84 MiB / 9.27 MB）的完整独立 Blob 对象，使 Git 提交历史呈现线性膨胀。
 
 ### 2. 影响范围清晰界定
 - **终端用户（完全不受影响）**：
-  1. 通过 GitHub Releases 页面下载 `app.asar` 或 `default.zip` 的用户：仅包含当前版本纯净文件，不含 Git 历史，体积恒定为约 8.86 MiB（~9.29 MB）；
+  1. 通过 GitHub Releases 页面下载 `app.asar` 或 `default.zip` 的用户：仅包含当前版本纯净文件，不含 Git 历史，体积恒定为单版本快照（`v2.39.0` 正式版 `8.84 MiB` / 当前 `master` 约 `8.92 MiB`）；
   2. 通过 GitHub 网页点击 "Download ZIP" 下载源码的用户：GitHub 动态打包当前分支的快照（Snapshot），不含 `.git` 目录，体积恒定为单版本快照大小；
   3. 本地安装与更新目录：工作区始终只保留最新一份物理文件，不产生历史冗余。
 - **开发者与源码克隆者（受历史累加影响）**：
