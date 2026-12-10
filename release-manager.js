@@ -337,11 +337,14 @@ function createReleaseManager({
   const knownReleasesById = new Map();
   let latestCache = null;
   let writeBusy = false;
-  let download = {
-    status: 'idle', releaseId: null, tag: '', filename: FILE_NAME, cacheId: '',
-    receivedBytes: 0, totalBytes: 0, percent: 0, path: '', error: '',
-    sha256: '', verified: false
-  };
+  function idleDownloadState() {
+    return {
+      status: 'idle', releaseId: null, tag: '', filename: FILE_NAME, cacheId: '',
+      receivedBytes: 0, totalBytes: 0, percent: 0, path: '', error: '',
+      sha256: '', verified: false
+    };
+  }
+  let download = idleDownloadState();
 
   function rememberRelease(releaseId, info) {
     if (!Number.isSafeInteger(releaseId) || releaseId <= 0 || !info || !info.tag) return;
@@ -987,8 +990,7 @@ function createReleaseManager({
     catch (error) { if (error.code === 'ENOENT') throw fail('缓存不存在', 404); throw error; }
     await fsp.unlink(cached.filePath);
     if (download.cacheId === cacheId && download.status !== 'downloading') {
-      download = { status: 'idle', releaseId: null, tag: '', filename: FILE_NAME, cacheId: '',
-        receivedBytes: 0, totalBytes: 0, percent: 0, path: '', error: '', sha256: '', verified: false };
+      download = idleDownloadState();
     }
     const warnings = [];
     try { await fsp.unlink(cached.metaPath); }
@@ -1036,6 +1038,13 @@ function createReleaseManager({
           receivedBytes: 0, totalBytes: 0, percent: 0, path: '', error: '', sha256: '', verified: false };
         send(res, 202, { success: true, download });
         void downloadRelease(releaseId);
+      } else if (url.pathname === '/api/release-download' && req.method === 'DELETE') {
+        checkOrigin(req, true);
+        if (download.status === 'downloading') {
+          throw fail('下载正在进行中，暂时无法清除当前状态', 409);
+        }
+        download = idleDownloadState();
+        send(res, 200, { success: true, download });
       } else if (url.pathname === '/api/release-cache' && req.method === 'GET') {
         checkOrigin(req, false);
         send(res, 200, { success: true, files: await listFiles() });

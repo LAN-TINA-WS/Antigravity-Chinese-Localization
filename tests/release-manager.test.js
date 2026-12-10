@@ -860,3 +860,36 @@ test('invalid githubToken chars are ignored and expired 401 token retries anonym
   assert.equal(fallbackRes.body.source, 'web-fallback');
   assert.equal(fallbackRes.body.releases[0].tag, 'v2.41.0');
 });
+
+test('DELETE /api/release-download clears completed state while keeping cache, rejects active download (409) and cross-origin (403)', async t => {
+  const bytes = Buffer.from('dismissable download payload');
+  let heldRes = null;
+  const f = await fixture(t, (req, res) => {
+    if (req.url === `${API}/950`) return json(res, makeRelease(950, bytes));
+    if (req.url === `${API}/951`) return json(res, makeRelease(951, bytes));
+    if (req.url.includes('/v951/')) { heldRes = res; return; }
+    res.writeHead(200, { 'Content-Length': bytes.length });
+    res.end(bytes);
+  });
+
+  assert.equal((await f.call('/api/release-download', 'POST', { releaseId: 950 })).status, 202);
+  const done = await f.waitFor(s => s.status === 'completed');
+  assert.equal((await f.call('/api/release-download', 'DELETE', undefined, 'https://evil.example')).status, 403);
+  const cleared = await f.call('/api/release-download', 'DELETE');
+  assert.equal(cleared.status, 200);
+  assert.equal(cleared.body.success, true);
+  assert.equal(cleared.body.download.status, 'idle');
+  assert.equal((await f.call('/api/release-download')).body.download.status, 'idle');
+  // Disk cache file must remain intact.
+  const cached = (await f.call('/api/release-cache')).body.files;
+  assert.equal(cached.length, 1);
+  assert.equal(cached[0].cacheId, done.cacheId);
+
+  // Active download cannot be cleared via DELETE (409).
+  assert.equal((await f.call('/api/release-download', 'POST', { releaseId: 951 })).status, 202);
+  await f.waitFor(s => s.status === 'downloading');
+  assert.equal((await f.call('/api/release-download', 'DELETE')).status, 409);
+  while (!heldRes) await new Promise(r => setTimeout(r, 5));
+  heldRes.end(bytes);
+  await f.waitFor(s => s.status === 'completed');
+});

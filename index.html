@@ -359,6 +359,8 @@ body.anim-ready .view.active .stagger:nth-child(3) { animation-delay: 80ms; }
 .step.active .dot { border-color: var(--blue); background: var(--blue-soft); }
 .step.done { color: var(--green); }
 .step.done .dot { border-color: var(--green); background: var(--green); color: var(--on-green); }
+.step.err { color: var(--red); font-weight: 500; }
+.step.err .dot { border-color: var(--red); background: var(--red-soft); color: var(--red); }
 .flow-err { margin: 10px 0 0; font-size: 12px; color: var(--red); }
 .flow-err[hidden] { display: none; }
 .flow-details { margin-top: 10px; font-size: 12px; color: var(--ink-2); }
@@ -941,7 +943,7 @@ body.anim-ready .view.active .stagger:nth-child(3) { animation-delay: 80ms; }
 
       <div class="sec-box stagger">
         <div class="sec-h">
-          <h3><span class="live-dot"></span>实时运行日志</h3>
+          <h3><span class="live-dot" id="console-dot"></span>实时运行日志</h3>
           <div class="chips">
             <button class="btn text sm sl" onclick="copyLogs()"><svg class="ic sm"><use href="#i-copy"/></svg>复制</button>
             <button class="btn text sm sl" onclick="clearLogs()">清空</button>
@@ -1290,7 +1292,7 @@ async function fetchLogs() {
       }
       lastLogSeq = data.nextSeq;
       lastLogGen = data.generation;
-      if (!isServiceConnected) { isServiceConnected = true; updateStatus(); }
+      if (!isServiceConnected) { isServiceConnected = true; syncAfterReconnect(); }
       return;
     }
 
@@ -1301,7 +1303,7 @@ async function fetchLogs() {
     if (visibleLogs.length) $('#activity-last').textContent = visibleLogs[visibleLogs.length - 1];
     else $('#activity-last').textContent = '本地服务在线，等待后续操作';
     if (currentLogsStr === lastLogsHash) {
-      if (!isServiceConnected) { isServiceConnected = true; updateStatus(); }
+      if (!isServiceConnected) { isServiceConnected = true; syncAfterReconnect(); }
       return;
     }
     lastLogsHash = currentLogsStr;
@@ -1311,7 +1313,7 @@ async function fetchLogs() {
     } else {
       visibleLogs.forEach(appendLog);
     }
-    if (!isServiceConnected) { isServiceConnected = true; updateStatus(); }
+    if (!isServiceConnected) { isServiceConnected = true; syncAfterReconnect(); }
   } catch (_) {
     isServiceConnected = false;
     showDisconnectedStatus();
@@ -1337,12 +1339,17 @@ function setEmblem(kind, animateCheck = false) {
   svg.appendChild(path);
   core.replaceChildren(svg);
 }
-function setHeroSteps(idx) {
+function setHeroSteps(doneCount, activeStep = 0, errorStep = 0) {
   [1, 2, 3].forEach(n => {
     const el = $('#st-' + n);
-    el.classList.toggle('done', n < idx);
-    el.classList.toggle('active', n === idx);
-    el.querySelector('.dot').textContent = n < idx ? '✓' : String(n);
+    if (!el) return;
+    const isErr = errorStep === n;
+    const isDone = !isErr && n <= doneCount;
+    const isActive = !isErr && !isDone && activeStep === n;
+    el.classList.toggle('done', isDone);
+    el.classList.toggle('active', isActive);
+    el.classList.toggle('err', isErr);
+    el.querySelector('.dot').textContent = isErr ? '!' : (isDone ? '✓' : String(n));
   });
 }
 function celebrateSparks() {
@@ -1357,15 +1364,68 @@ function setHealthChip(id, color, text) {
   el.replaceChildren(dot, document.createTextNode(text));
 }
 
+function setDisabledUnlessLoading(id, disabled) {
+  const el = document.getElementById(id);
+  if (!el || el.classList.contains('is-loading')) return;
+  el.disabled = Boolean(disabled);
+}
+
+function syncActionButtonStates() {
+  const offline = !isServiceConnected;
+  const missingPath = isMissingCustomPath;
+  const busy = releaseInstallBusy || autoRestoreBusy;
+  const data = lastStatusData;
+  const installed = Boolean(data && data.isInstalled);
+  const running = Boolean(data && data.isRunning);
+  const hasBackup = Boolean(data && data.hasBackup);
+
+  setDisabledUnlessLoading('btn-launch', offline || missingPath || busy || !installed);
+  const btnStop = $('#btn-rail-stop');
+  if (btnStop) {
+    btnStop.hidden = offline || missingPath || !installed || !running;
+    btnStop.disabled = offline || missingPath || busy || !installed || !running;
+  }
+  setDisabledUnlessLoading('btn-localize', offline || missingPath || busy || !installed);
+  setDisabledUnlessLoading('btn-restore', offline || missingPath || busy || !installed || !hasBackup);
+  setDisabledUnlessLoading('quick-restore', offline || missingPath || busy || !installed || !hasBackup);
+  setDisabledUnlessLoading('btn-kill', offline || busy);
+  setDisabledUnlessLoading('btn-cache', offline || busy);
+  setDisabledUnlessLoading('quick-cache', offline || busy);
+  setDisabledUnlessLoading('btn-detect', offline || busy);
+  setDisabledUnlessLoading('quick-detect', offline || busy);
+  setDisabledUnlessLoading('btn-auto-restore', offline || missingPath || busy);
+  setDisabledUnlessLoading('btn-path-default', busy);
+  setDisabledUnlessLoading('btn-path-custom', busy);
+  const tgtOwner = $('#tgt-win-owner');
+  if (tgtOwner) tgtOwner.disabled = busy;
+  const chkDef = $('#chk-default-path');
+  if (chkDef) chkDef.disabled = busy;
+  const inpCustom = $('#input-custom-path');
+  if (inpCustom) inpCustom.disabled = busy;
+}
+
+function syncAfterReconnect({ skipStatus = false } = {}) {
+  isServiceConnected = true;
+  const actDot = $('#activity-dot');
+  if (actDot) actDot.className = 'live-dot';
+  const conDot = $('#console-dot');
+  if (conDot) conDot.className = 'live-dot';
+  if (!skipStatus) updateStatus();
+  loadReleaseCache();
+  readReleaseDownload({ passive: true });
+  if (!releaseItems.length || releaseListError) loadReleases(true);
+  if (!latestCheckResult || !latestCheckResult.success) checkReleaseUpdate(true);
+}
+
 async function retryConnection() {
   const ok = await updateStatus();
   if (ok === true) {
-    isServiceConnected = true;
+    syncAfterReconnect({ skipStatus: true });
     fetchLogs();
-    if (!releaseItems.length || releaseListError) loadReleases(true);
-    loadReleaseCache();
     showToast('已重新连接本地控制中心', 'success');
   } else if (ok === 'missing_path') {
+    isServiceConnected = true;
+    fetchLogs();
     showToast('本地服务已连接，请填写自定义安装目录', 'warning');
   } else {
     showToast('仍无法连接控制中心，请先运行「打开汉化控制中心.bat」', 'error');
@@ -1373,6 +1433,8 @@ async function retryConnection() {
 }
 
 function showDisconnectedStatus() {
+  isServiceConnected = false;
+  isMissingCustomPath = false;
   lastStatusData = null;
   $('#top-dot').className = 'live-dot err';
   $('#top-status').textContent = '控制中心未连接';
@@ -1380,14 +1442,8 @@ function showDisconnectedStatus() {
   $('#rail-state').textContent = '服务未连接';
   $('#rail-ver').textContent = '请启动 localize.js';
   const btnLaunch = $('#btn-launch');
-  btnLaunch.disabled = true;
   btnLaunch.title = '控制中心服务未连接';
   $('#btn-launch-txt').textContent = '启动客户端';
-  const btnStop = $('#btn-rail-stop');
-  btnStop.hidden = true;
-  btnStop.disabled = true;
-  $('#btn-restore').disabled = true;
-  $('#quick-restore').disabled = true;
   $('#hero').dataset.tone = 'error';
   setEmblem('error');
   $('#hero-dot').className = 'live-dot err';
@@ -1409,13 +1465,81 @@ function showDisconnectedStatus() {
   $('#int-bak').className = '';
   $('#b-target').textContent = '未连接';
   $('#b-target-sub').textContent = '请启动控制中心服务';
+  if (!cachedFiles.length) $('#b-cache').textContent = '未连接';
+  if (!releaseItems.length && !latestCheckResult) {
+    $('#b-ver').textContent = '未连接';
+    $('#b-ver-sub').textContent = '请启动控制中心服务';
+  }
+  const actDot = $('#activity-dot');
+  if (actDot) actDot.className = 'live-dot err';
+  $('#activity-last').textContent = '本地服务未连接';
+  const conDot = $('#console-dot');
+  if (conDot) conDot.className = 'live-dot err';
+  const navDot = $('#nav-dot');
+  if (navDot) navDot.hidden = true;
   $('#update-banner').hidden = true;
   setHealthChip('status-installed', 'red', '未连接服务');
   setHealthChip('status-backup', 'red', '未连接服务');
   setHealthChip('status-running', 'red', '未连接服务');
+  syncActionButtonStates();
+}
+
+function showMissingCustomPathStatus() {
+  isMissingCustomPath = true;
+  lastStatusData = null;
+  setHealthChip('status-installed', 'red', '等待输入自定义路径');
+  setHealthChip('status-backup', 'amber', '等待配置');
+  setHealthChip('status-running', 'amber', '等待配置');
+  $('#tools-path-display').textContent = '请在下方填写自定义安装目录';
+  $('#b-target').textContent = '未配置路径';
+  $('#b-target-sub').textContent = '请填写自定义目录';
+  $('#rail-dot').className = 'live-dot idle';
+  $('#rail-state').textContent = '等待配置路径';
+  $('#rail-ver').textContent = '未配置路径';
+  $('#btn-launch-txt').textContent = '启动客户端';
+  $('#btn-launch').title = '请先填写自定义安装目录';
+  $('#int-client').textContent = '未配置';
+  $('#int-loc').textContent = '未知';
+  $('#int-loc').className = '';
+  $('#int-bak').textContent = '未知';
+  $('#int-bak').className = '';
+  $('#update-banner').hidden = true;
+  renderHeroAndStatus();
+  syncActionButtonStates();
 }
 
 function renderHeroAndStatus() {
+  if (isMissingCustomPath && !releaseInstallBusy && !releaseDownloadStarting && releaseDownload.status !== 'downloading') {
+    $('#hero').dataset.tone = 'warn';
+    setEmblem('warn');
+    $('#hero-dot').className = 'live-dot warn';
+    $('#hero-pill-txt').textContent = '自定义路径未填写';
+    $('#hero-title').textContent = '请填写自定义安装目录';
+    $('#hero-desc').textContent = '已切换为自定义路径模式，请前往「系统与维护」填写 Antigravity 安装目录，或切回默认路径。';
+    const actions = $('#hero-actions');
+    actions.replaceChildren();
+    const btnCfg = document.createElement('button');
+    btnCfg.className = 'btn filled sl';
+    btnCfg.type = 'button';
+    btnCfg.textContent = '配置安装路径';
+    btnCfg.onclick = () => {
+      openSettings(true);
+      try { $('#input-custom-path').focus(); } catch (_) {}
+    };
+    const btnDef = document.createElement('button');
+    btnDef.className = 'btn outlined sl';
+    btnDef.type = 'button';
+    btnDef.textContent = '恢复默认路径';
+    btnDef.onclick = () => {
+      chkDefaultPath.checked = true;
+      togglePathInput();
+      updateStatus();
+    };
+    actions.append(btnCfg, btnDef);
+    syncActionButtonStates();
+    return;
+  }
+
   const data = lastStatusData;
   if (!data) return;
   const isDownloading = releaseDownload.status === 'downloading';
@@ -1427,24 +1551,18 @@ function renderHeroAndStatus() {
   $('#top-status').textContent = '本地服务在线';
   $('#rail-dot').className = data.isInstalled ? (data.isRunning ? 'live-dot' : 'live-dot idle') : 'live-dot err';
   $('#rail-state').textContent = !data.isInstalled ? '未检测到客户端' : data.isRunning ? '客户端运行中' : '客户端已关闭';
-  $('#rail-ver').textContent = data.installedPackageVersion ? `Antigravity v${String(data.installedPackageVersion).replace(/^[vV]/, '')}` : (data.isInstalled ? 'Antigravity' : '未配置路径');
+  $('#rail-ver').textContent = data.installedPackageVersion ? `Antigravity v${normalizeVer(data.installedPackageVersion)}` : (data.isInstalled ? 'Antigravity' : '未配置路径');
   const btnLaunch = $('#btn-launch');
-  const btnStop = $('#btn-rail-stop');
-  btnLaunch.disabled = releaseInstallBusy || !data.isInstalled;
   if (data.isInstalled && data.isRunning) {
     $('#btn-launch-txt').textContent = '打开窗口';
     btnLaunch.title = '客户端已在运行，点击唤起或新建窗口';
-    btnStop.hidden = false;
-    btnStop.disabled = releaseInstallBusy;
   } else {
     $('#btn-launch-txt').textContent = '启动客户端';
     btnLaunch.title = data.isInstalled ? '启动 Antigravity 客户端' : '未检测到客户端安装路径';
-    btnStop.hidden = true;
-    btnStop.disabled = true;
   }
 
   // Integrity Box
-  const cliVer = data.installedPackageVersion ? `v${String(data.installedPackageVersion).replace(/^[vV]/, '')}` : (data.isInstalled ? '版本未知' : '未找到');
+  const cliVer = data.installedPackageVersion ? `v${normalizeVer(data.installedPackageVersion)}` : (data.isInstalled ? '版本未知' : '未找到');
   $('#int-client').textContent = cliVer;
   const locEl = $('#int-loc');
   locEl.textContent = data.isInstalled ? (data.isLocalized ? '已汉化' : '未汉化') : '未安装';
@@ -1453,6 +1571,9 @@ function renderHeroAndStatus() {
   bakEl.textContent = data.hasBackup ? '已备份' : '无备份';
   bakEl.className = data.hasBackup ? 'ok' : '';
 
+  const updateState = computeUpdateState();
+  renderVersionIndicators(updateState);
+
   const actions = $('#hero-actions');
   actions.replaceChildren();
 
@@ -1460,17 +1581,19 @@ function renderHeroAndStatus() {
     $('#hero').dataset.tone = 'busy';
     setEmblem('busy');
     $('#hero-dot').className = 'live-dot';
-    const tag = releaseDownload.tag || (pendingReleaseInstall && pendingReleaseInstall.tag) || '';
+    const tag = releaseInstallBusy
+      ? (installingReleaseTag || (pendingReleaseInstall && pendingReleaseInstall.tag) || '')
+      : (releaseDownload.tag || (pendingReleaseInstall && pendingReleaseInstall.tag) || '');
     $('#hero-pill-txt').textContent = `正在处理 ${tag || '汉化包'} · 请勿关闭窗口`;
     $('#hero-title').textContent = releaseInstallBusy ? `正在安装 ${tag || '汉化包'}` : `正在下载 ${tag || '汉化包'}`;
     $('#hero-desc').textContent = '自动保留原版备份，相同内容将自动复用本地缓存。';
     flow.hidden = false;
+    syncActionButtonStates();
     return;
   }
 
-  // Idle / Error / Ready hero states
-  const latestStable = releaseItems.find(item => !item.prerelease) || releaseItems[0];
-  const hasRemoteUpdate = Boolean(latestCheckResult && latestCheckResult.hasUpdate);
+  const compatibleStable = updateState.compatibleStable;
+  const compatibleCache = compatibleStable ? findCacheForRelease(compatibleStable) : null;
 
   if (!data.isInstalled) {
     $('#hero').dataset.tone = 'warn';
@@ -1481,6 +1604,7 @@ function renderHeroAndStatus() {
     $('#hero-desc').textContent = '未在当前路径找到 app.asar，请前往「系统与维护」配置自定义安装路径。';
     const btnCfg = document.createElement('button');
     btnCfg.className = 'btn filled sl';
+    btnCfg.type = 'button';
     btnCfg.textContent = '配置安装路径';
     btnCfg.onclick = () => openSettings(true);
     actions.append(btnCfg);
@@ -1490,16 +1614,25 @@ function renderHeroAndStatus() {
     $('#hero-dot').className = data.isRunning ? 'live-dot' : 'live-dot idle';
     $('#hero-pill-txt').textContent = `Antigravity ${cliVer} · 防白屏保护`;
     $('#hero-title').textContent = '已拦截不匹配的旧补丁';
-    $('#hero-desc').textContent = `客户端为 ${cliVer}，本地补丁为 v${data.patchVersion}。请下载对应版本以确保正常启动。`;
-    if (latestStable) {
+    if (compatibleStable) {
+      $('#hero-desc').textContent = `客户端为 ${cliVer}，本地补丁为 v${data.patchVersion}。已找到适配当前版本的补丁 ${compatibleStable.tag}，可直接安装。`;
       const btnDl = document.createElement('button');
       btnDl.className = 'btn filled sl';
-      btnDl.textContent = `下载并安装 ${latestStable.tag}`;
-      btnDl.onclick = () => startReleaseAction(latestStable, true);
+      btnDl.type = 'button';
+      if (compatibleCache && !compatibleCache.modified) {
+        btnDl.textContent = `立即安装 ${compatibleStable.tag}`;
+        btnDl.onclick = () => installReleaseCache(compatibleCache);
+      } else {
+        btnDl.textContent = `下载并安装 ${compatibleStable.tag}`;
+        btnDl.onclick = () => startReleaseAction(compatibleStable, true);
+      }
       actions.append(btnDl);
+    } else {
+      $('#hero-desc').textContent = `客户端为 ${cliVer}，本地补丁为 v${data.patchVersion}。暂未检测到适配 ${cliVer} 的在线补丁，可前往「版本与补丁」查看。`;
     }
     const btnList = document.createElement('button');
     btnList.className = 'btn outlined sl';
+    btnList.type = 'button';
     btnList.textContent = '选择版本';
     btnList.onclick = () => switchTab('releases', { interactive: true });
     actions.append(btnList);
@@ -1512,10 +1645,13 @@ function renderHeroAndStatus() {
     $('#hero-desc').textContent = '检测到客户端处于英文原版状态，本地已有匹配汉化包，可一键无损恢复。';
     const btnRec = document.createElement('button');
     btnRec.className = 'btn filled sl';
-    btnRec.textContent = '一键恢复汉化';
+    btnRec.type = 'button';
+    btnRec.textContent = autoRestoreBusy ? '恢复中…' : '一键恢复汉化';
+    btnRec.disabled = autoRestoreBusy;
     btnRec.onclick = triggerAutoRestore;
     const btnVer = document.createElement('button');
     btnVer.className = 'btn outlined sl';
+    btnVer.type = 'button';
     btnVer.textContent = '查看全部版本';
     btnVer.onclick = () => switchTab('releases', { interactive: true });
     actions.append(btnRec, btnVer);
@@ -1525,41 +1661,56 @@ function renderHeroAndStatus() {
     $('#hero-dot').className = data.isRunning ? 'live-dot' : 'live-dot idle';
     $('#hero-pill-txt').textContent = `Antigravity ${cliVer} · 未汉化`;
     $('#hero-title').textContent = '客户端尚未汉化';
-    $('#hero-desc').textContent = '请选择并下载适配当前客户端版本的中文补丁，安装前会自动保留原版备份。';
-    if (latestStable) {
+    if (compatibleStable) {
+      $('#hero-desc').textContent = '请选择并下载适配当前客户端版本的中文补丁，安装前会自动保留原版备份。';
       const btnDl = document.createElement('button');
       btnDl.className = 'btn filled sl';
-      btnDl.textContent = `下载并安装 ${latestStable.tag}`;
-      btnDl.onclick = () => startReleaseAction(latestStable, true);
+      btnDl.type = 'button';
+      if (compatibleCache && !compatibleCache.modified) {
+        btnDl.textContent = `立即安装 ${compatibleStable.tag}`;
+        btnDl.onclick = () => installReleaseCache(compatibleCache);
+      } else {
+        btnDl.textContent = `下载并安装 ${compatibleStable.tag}`;
+        btnDl.onclick = () => startReleaseAction(compatibleStable, true);
+      }
       actions.append(btnDl);
+    } else {
+      $('#hero-desc').textContent = `暂未找到适配当前客户端 (${cliVer}) 的在线中文补丁，可前往「版本与补丁」查看或使用本地脚本汉化。`;
     }
     const btnList = document.createElement('button');
     btnList.className = 'btn outlined sl';
+    btnList.type = 'button';
     btnList.textContent = '选择版本';
     btnList.onclick = () => switchTab('releases', { interactive: true });
     actions.append(btnList);
   } else {
-    $('#hero').dataset.tone = hasRemoteUpdate ? 'update' : 'ok';
-    setEmblem(hasRemoteUpdate ? 'update' : 'ok', false);
+    const hasPatchUpdate = updateState.patchHasUpdate;
+    $('#hero').dataset.tone = hasPatchUpdate ? 'update' : 'ok';
+    setEmblem(hasPatchUpdate ? 'update' : 'ok', false);
     $('#hero-dot').className = data.isRunning ? 'live-dot' : 'live-dot idle';
     $('#hero-pill-txt').textContent = `Antigravity ${cliVer} · ${data.isRunning ? '运行中' : '已退出 · 就绪'}`;
-    $('#hero-title').textContent = hasRemoteUpdate ? `发现新版补丁 v${latestCheckResult.latestVersion}` : '中文补丁已生效';
-    $('#hero-desc').textContent = hasRemoteUpdate
-      ? 'GitHub 已发布新版汉化补丁，可前往「版本与补丁」更新。'
-      : `当前客户端已完成中文汉化，原版备份${data.hasBackup ? '完整保留' : '将在下次安装时自动生成'}。`;
-    if (hasRemoteUpdate) {
-      if (latestStable) {
+    $('#hero-title').textContent = hasPatchUpdate ? `发现新版补丁 v${updateState.targetPatchVersion}` : '中文补丁已生效';
+    if (hasPatchUpdate) {
+      $('#hero-desc').textContent = 'GitHub 已发布适配当前客户端的新版汉化补丁，可一键更新或前往「版本与补丁」查看。';
+      if (updateState.targetPatchItem) {
+        const targetItem = updateState.targetPatchItem;
+        const targetCache = findCacheForRelease(targetItem);
         const btnUpd = document.createElement('button');
         btnUpd.className = 'btn filled sl';
         btnUpd.type = 'button';
-        btnUpd.textContent = `更新至 ${latestStable.tag}`;
-        btnUpd.onclick = () => startReleaseAction(latestStable, true);
+        if (targetCache && !targetCache.modified) {
+          btnUpd.textContent = `安装更新 ${targetItem.tag}`;
+          btnUpd.onclick = () => installReleaseCache(targetCache);
+        } else {
+          btnUpd.textContent = `更新至 ${targetItem.tag}`;
+          btnUpd.onclick = () => startReleaseAction(targetItem, true);
+        }
         actions.append(btnUpd);
       } else {
         const btnViewUpd = document.createElement('button');
         btnViewUpd.className = 'btn filled sl';
         btnViewUpd.type = 'button';
-        btnViewUpd.textContent = `查看新版 v${latestCheckResult.latestVersion}`;
+        btnViewUpd.textContent = `查看新版 v${updateState.targetPatchVersion}`;
         btnViewUpd.onclick = () => { switchTab('releases', { filter: 'all', interactive: true }); loadReleases(true); };
         actions.append(btnViewUpd);
       }
@@ -1570,6 +1721,14 @@ function renderHeroAndStatus() {
       btnLaunch.onclick = launch;
       actions.append(btnLaunch);
     } else {
+      const installedTagSuffix = updateState.installedPatchTag ? `（v${updateState.installedPatchTag}）` : '';
+      let desc = `当前客户端已完成中文汉化${installedTagSuffix}，原版备份${data.hasBackup ? '完整保留' : '将在下次安装时自动生成'}。`;
+      if (updateState.newerClientRelease) {
+        desc += ` GitHub 最新补丁 v${updateState.newerClientRelease} 适配新版客户端，升级 Antigravity 后可更新。`;
+      } else if (updateState.controlCenterHasUpdate && updateState.latestRemoteVersion) {
+        desc += ` 当前控制中心脚本为 v${updateState.scriptVer}，如需升级控制中心本身可从 GitHub Releases 下载 v${updateState.latestRemoteVersion} 压缩包。`;
+      }
+      $('#hero-desc').textContent = desc;
       const btnLaunch = document.createElement('button');
       btnLaunch.className = 'btn filled sl';
       btnLaunch.type = 'button';
@@ -1583,6 +1742,7 @@ function renderHeroAndStatus() {
       actions.append(btnLaunch, btnSwitch);
     }
   }
+  syncActionButtonStates();
 }
 
 /* Status Polling & Updates */
@@ -1590,12 +1750,8 @@ async function updateStatus() {
   const revision = ++statusRevision;
   const params = getParams();
   if (!params.useDefault && !params.customPath) {
-    setHealthChip('status-installed', 'red', '等待输入自定义路径');
-    setHealthChip('status-backup', 'amber', '等待配置');
-    setHealthChip('status-running', 'amber', '等待配置');
-    $('#tools-path-display').textContent = '请在下方填写自定义安装目录';
-    $('#b-target').textContent = '未配置路径';
-    $('#b-target-sub').textContent = '请填写自定义目录';
+    isServiceConnected = true;
+    showMissingCustomPathStatus();
     return 'missing_path';
   }
 
@@ -1605,6 +1761,9 @@ async function updateStatus() {
     if (!res.ok) throw new Error();
     const data = await res.json();
     if (revision !== statusRevision) return;
+    isServiceConnected = true;
+    isMissingCustomPath = false;
+    initialStatusResolved = true;
     lastStatusData = data;
 
     const isWin = data.platform === 'win32';
@@ -1634,21 +1793,18 @@ async function updateStatus() {
       if (data.patchAvailable && data.patchIsMatch) {
         titleEl.textContent = `检测到客户端处于原版状态 (v${data.installedPackageVersion || '未知'})`;
         descEl.textContent = `本地已就绪匹配汉化包 (v${data.patchVersion})，点击一键恢复汉化。`;
-        btnEl.textContent = '一键恢复';
+        btnEl.textContent = autoRestoreBusy ? '恢复中...' : '一键恢复';
         btnEl.onclick = triggerAutoRestore;
-        btnEl.disabled = false;
       } else if (data.patchAvailable && !data.patchIsMatch) {
         titleEl.textContent = `检测到官方新版本 (v${data.installedPackageVersion || '未知'})`;
         descEl.textContent = `本地补丁为 v${data.patchVersion}，为防白屏已安全拦截，请下载对应新版本。`;
         btnEl.textContent = '选择版本';
         btnEl.onclick = () => switchTab('releases', { interactive: true });
-        btnEl.disabled = false;
       } else {
         titleEl.textContent = `检测到客户端未汉化 (v${data.installedPackageVersion || '未知'})`;
         descEl.textContent = '本地暂无就绪汉化包，请在版本列表中选择并下载匹配版本。';
         btnEl.textContent = '下载汉化';
         btnEl.onclick = () => switchTab('releases', { interactive: true });
-        btnEl.disabled = false;
       }
     } else {
       banner.hidden = true;
@@ -1663,14 +1819,10 @@ async function updateStatus() {
     setHealthChip('status-backup', data.hasBackup ? 'green' : 'amber', data.hasBackup ? '已备份' : '无备份');
     setHealthChip('status-running', data.isRunning ? 'amber' : 'green', data.isRunning ? '运行中 (占锁)' : '已关闭 (就绪)');
 
-    const restoreDisabled = releaseInstallBusy || !data.hasBackup;
-    $('#btn-restore').disabled = restoreDisabled;
-    $('#quick-restore').disabled = restoreDisabled;
-
+    reconcilePassiveInstallFlow();
+    updateSummaryCard();
     renderHeroAndStatus();
-    if (!data.isInstalled && $('.nav button[aria-selected="true"]').dataset.tab === 'home') {
-      // Keep user on overview if they didn't open tools, hero already links to settings
-    }
+    renderReleasesList();
     return true;
   } catch (_) {
     if (revision !== statusRevision) return false;
@@ -1716,10 +1868,23 @@ async function localize() {
     const res = await fetch(`${API_BASE}/api/localize`, { method: 'POST', headers: buildApiHeaders({}, 'POST'), body: JSON.stringify(getParams()) });
     const data = await res.json();
     await fetchLogs();
-    if (data.success) { showToast('汉化打包部署成功！', 'success'); celebrateSparks(); }
-    else showToast('汉化失败: ' + data.error, 'error');
+    if (data.success) {
+      lastReleaseInstallation = null;
+      if (installFlowMode === 'install' || (releaseDownload.status === 'completed' && !installFlowUserInitiated)) {
+        $('#install-flow').hidden = true;
+        installFlowMode = 'idle';
+      }
+      showToast('汉化打包部署成功！', 'success');
+      celebrateSparks();
+    } else {
+      showToast('汉化失败: ' + data.error, 'error');
+    }
   } catch (_) { showToast('服务无响应，请确保 localize.js 正在运行。', 'error'); }
-  finally { setFastPolling(false); setButtonLoading('btn-localize', false); updateStatus(); }
+  finally {
+    setFastPolling(false);
+    setButtonLoading('btn-localize', false);
+    await updateStatus();
+  }
 }
 
 async function restore() {
@@ -1732,8 +1897,17 @@ async function restore() {
     const res = await fetch(`${API_BASE}/api/restore`, { method: 'POST', headers: buildApiHeaders({}, 'POST'), body: JSON.stringify(getParams()) });
     const data = await res.json();
     await fetchLogs();
-    if (data.success) showToast('已成功还原为官方英文版！', 'success');
-    else showToast('还原失败: ' + data.error, 'error');
+    if (data.success) {
+      lastReleaseInstallation = null;
+      if (installFlowMode === 'install') {
+        $('#install-flow').hidden = true;
+        installFlowMode = 'idle';
+        installFlowUserInitiated = false;
+      }
+      showToast('已成功还原为官方英文版！', 'success');
+    } else {
+      showToast('还原失败: ' + data.error, 'error');
+    }
   } catch (_) { showToast('服务无响应。', 'error'); }
   finally {
     setFastPolling(false);
@@ -1743,30 +1917,43 @@ async function restore() {
 }
 
 async function triggerAutoRestore() {
-  const params = getParams();
-  let isRunning = Boolean(lastStatusData && lastStatusData.isRunning);
-  try {
-    const qs = `?username=${encodeURIComponent(params.username)}&useDefault=${params.useDefault}&customPath=${encodeURIComponent(params.customPath)}`;
-    const statusRes = await fetch(`${API_BASE}/api/status${qs}`, { headers: buildApiHeaders({}, 'GET') });
-    if (statusRes.ok) isRunning = Boolean((await statusRes.json()).isRunning);
-  } catch (_) {}
-  if (isRunning) {
-    const confirmed = await showConfirm('恢复汉化确认', '检测到 Antigravity 正在运行。恢复汉化需要关闭客户端以解除文件占用，请先保存未完成的工作。是否继续？');
-    if (!confirmed) return;
-  }
+  if (autoRestoreBusy || releaseInstallBusy) return;
+  autoRestoreBusy = true;
+  renderHeroAndStatus();
   const btn = $('#btn-auto-restore');
   if (btn) { btn.disabled = true; btn.textContent = '恢复中...'; }
-  setFastPolling(true);
   try {
+    const params = getParams();
+    let isRunning = Boolean(lastStatusData && lastStatusData.isRunning);
+    try {
+      const qs = `?username=${encodeURIComponent(params.username)}&useDefault=${params.useDefault}&customPath=${encodeURIComponent(params.customPath)}`;
+      const statusRes = await fetch(`${API_BASE}/api/status${qs}`, { headers: buildApiHeaders({}, 'GET') });
+      if (statusRes.ok) isRunning = Boolean((await statusRes.json()).isRunning);
+    } catch (_) {}
+    if (isRunning) {
+      const confirmed = await showConfirm('恢复汉化确认', '检测到 Antigravity 正在运行。恢复汉化需要关闭客户端以解除文件占用，请先保存未完成的工作。是否继续？');
+      if (!confirmed) return;
+    }
+    setFastPolling(true);
     const res = await fetch(`${API_BASE}/api/auto-restore`, { method: 'POST', headers: buildApiHeaders({}, 'POST'), body: JSON.stringify(params) });
     const data = await res.json();
     await fetchLogs();
-    if (data.success) { showToast(data.result && data.result.message ? data.result.message : '汉化已成功恢复！', 'success'); celebrateSparks(); }
-    else showToast(data.error || '恢复汉化失败', 'error');
+    if (data.success) {
+      lastReleaseInstallation = null;
+      if (installFlowMode === 'install' || (releaseDownload.status === 'completed' && !installFlowUserInitiated)) {
+        $('#install-flow').hidden = true;
+        installFlowMode = 'idle';
+      }
+      showToast(data.result && data.result.message ? data.result.message : '汉化已成功恢复！', 'success');
+      celebrateSparks();
+    } else {
+      showToast(data.error || '恢复汉化失败', 'error');
+    }
   } catch (_) { showToast('请求服务失败，请检查服务状态。', 'error'); }
   finally {
     setFastPolling(false);
-    if (btn) { btn.disabled = false; btn.textContent = '一键恢复'; }
+    autoRestoreBusy = false;
+    if (btn) btn.textContent = '一键恢复';
     await updateStatus();
   }
 }
@@ -1811,7 +1998,7 @@ async function cleanCacheAction() {
     if (data.success) showToast(`临时缓存清理完成！共清理 ${data.cleanedCount} 处临时缓存目录。`, 'success');
     else showToast('清理缓存失败: ' + data.error, 'error');
   } catch (_) { showToast('服务无响应。', 'error'); }
-  finally { setButtonLoading('btn-cache', false); $('#quick-cache').disabled = releaseInstallBusy; }
+  finally { setButtonLoading('btn-cache', false); syncActionButtonStates(); }
 }
 
 async function manualDetectPath() {
@@ -1832,7 +2019,7 @@ async function manualDetectPath() {
   } catch (_) {
     appendLog('[系统] 检测失败，服务未响应。');
     showToast('检测失败，服务未响应', 'error');
-  } finally { setButtonLoading('btn-detect', false); $('#quick-detect').disabled = releaseInstallBusy; }
+  } finally { setButtonLoading('btn-detect', false); syncActionButtonStates(); }
 }
 
 /* ===== Release Manager Integration ===== */
@@ -1852,21 +2039,235 @@ let releaseDownloadTimer = null;
 let releaseDownloadRevision = 0;
 let releaseCacheLoading = false;
 let releaseCacheRefreshPending = false;
+let releaseCacheError = '';
 let releaseInstallBusy = false;
+let autoRestoreBusy = false;
+let isMissingCustomPath = false;
+let initialStatusResolved = false;
 let pendingReleaseInstall = null;
 let lastReleaseInstallation = null;
+let installingReleaseTag = '';
+let installFlowMode = 'idle';
+let installFlowUserInitiated = false;
 let relFilter = 'all';
 let relQuery = '';
 const expandedReleaseIds = new Set();
-const releaseInstallControlStates = new Map();
 const deletingReleaseCaches = new Set();
 const releaseElement = id => document.getElementById(id);
 
-function setLocalScriptVersion(version) {
-  localScriptVersion = String(version).replace(/^[vV]/, '');
-  releaseElement('release-local-version').textContent = `控制中心版本：v${localScriptVersion}`;
+function normalizeVer(v) {
+  return String(v || '').trim().replace(/^[vV]/, '');
+}
+function compareVersions(v1, v2) {
+  const parse = (v) => {
+    const clean = normalizeVer(v);
+    const [core, prerelease = ''] = clean.split('-', 2);
+    const nums = core.split('.').map(n => parseInt(n, 10) || 0);
+    return { nums, prerelease };
+  };
+  const p1 = parse(v1);
+  const p2 = parse(v2);
+  const maxLen = Math.max(p1.nums.length, p2.nums.length);
+  for (let i = 0; i < maxLen; i++) {
+    const a = p1.nums[i] || 0;
+    const b = p2.nums[i] || 0;
+    if (a > b) return 1;
+    if (a < b) return -1;
+  }
+  if (!p1.prerelease && p2.prerelease) return 1;
+  if (p1.prerelease && !p2.prerelease) return -1;
+  if (p1.prerelease && p2.prerelease && p1.prerelease !== p2.prerelease) {
+    return p1.prerelease > p2.prerelease ? 1 : -1;
+  }
+  return 0;
+}
+function baseClientVersion(v) {
+  const clean = normalizeVer(v);
+  if (!clean) return '';
+  const core = clean.split('-', 2)[0];
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:\.\d+)*$/.exec(core);
+  if (!m) return '';
+  return `${Number(m[1])}.${Number(m[2])}.${Number(m[3])}`;
+}
+function isTagCompatibleWithClient(tag, clientVersion = lastStatusData && lastStatusData.installedPackageVersion) {
+  const clientBase = baseClientVersion(clientVersion);
+  const tagBase = baseClientVersion(tag);
+  if (!clientBase || !tagBase) return true;
+  return clientBase === tagBase;
+}
+function isHashInstalled(sha256) {
+  const installedHash = lastStatusData && lastStatusData.isInstalled && lastStatusData.isLocalized && lastStatusData.installedSha256
+    ? String(lastStatusData.installedSha256).toLowerCase()
+    : '';
+  return Boolean(installedHash && sha256 && installedHash === String(sha256).toLowerCase());
+}
+function isCacheCurrentlyInstalled(cache) {
+  if (!cache || cache.modified || !lastStatusData || !lastStatusData.isInstalled || !lastStatusData.isLocalized) return false;
+  if (lastStatusData.installedSha256 && cache.sha256) return isHashInstalled(cache.sha256);
+  if (lastStatusData.installedCacheId) return lastStatusData.installedCacheId === cache.cacheId;
+  return Boolean(
+    lastReleaseInstallation &&
+    lastReleaseInstallation.cacheId === cache.cacheId &&
+    (!lastReleaseInstallation.asarPath || !lastStatusData.asarPath || lastReleaseInstallation.asarPath === lastStatusData.asarPath)
+  );
+}
+function isReleaseCurrentlyInstalled(item, cache) {
+  if (!lastStatusData || !lastStatusData.isInstalled || !lastStatusData.isLocalized) return false;
+  if (cache && isCacheCurrentlyInstalled(cache)) return true;
+  if (item && item.asset && isHashInstalled(item.asset.sha256)) return true;
+  const installedTag = normalizeVer(lastStatusData.installedReleaseTag);
+  const itemTag = normalizeVer(item && item.tag);
+  if (installedTag && itemTag && installedTag === itemTag) return true;
+  return false;
+}
+
+function computeUpdateState() {
+  const data = lastStatusData;
+  const scriptVer = normalizeVer(
+    localScriptVersion ||
+    (data && (data.releaseVersion || data.currentVersion)) ||
+    (latestCheckResult && (latestCheckResult.releaseVersion || latestCheckResult.currentVersion))
+  );
+  const latestRemoteVersion = latestCheckResult && latestCheckResult.latestVersion
+    ? normalizeVer(latestCheckResult.latestVersion)
+    : '';
+  const controlCenterHasUpdate = Boolean(
+    latestRemoteVersion && scriptVer && compareVersions(latestRemoteVersion, scriptVer) > 0
+  );
+  const installedClientVer = data && data.isInstalled ? normalizeVer(data.installedPackageVersion) : '';
+  const clientBase = baseClientVersion(installedClientVer);
+
+  const stableReleases = releaseItems.filter(item => !item.prerelease);
+  const compatiblePool = (clientBase
+    ? stableReleases.filter(item => isTagCompatibleWithClient(item.tag, installedClientVer))
+    : stableReleases
+  ).slice().sort((a, b) => compareVersions(b.tag, a.tag));
+  const compatibleStable = compatiblePool[0] || null;
+
+  let installedPatchTag = normalizeVer(data && data.installedReleaseTag);
+  if (!installedPatchTag && data && data.isInstalled && data.isLocalized) {
+    if (data.installedSha256) {
+      const lower = String(data.installedSha256).toLowerCase();
+      const matchedCache = cachedFiles.find(f => !f.modified && f.sha256 && f.sha256.toLowerCase() === lower);
+      if (matchedCache && matchedCache.tag) {
+        installedPatchTag = normalizeVer(matchedCache.tag);
+      } else {
+        const matchedRel = releaseItems.find(item => item.asset && item.asset.sha256 && item.asset.sha256.toLowerCase() === lower);
+        if (matchedRel && matchedRel.tag) installedPatchTag = normalizeVer(matchedRel.tag);
+      }
+    }
+    if (!installedPatchTag && lastReleaseInstallation && lastReleaseInstallation.tag) {
+      const sameHash = !lastReleaseInstallation.sha256 || !data.installedSha256 ||
+        String(lastReleaseInstallation.sha256).toLowerCase() === String(data.installedSha256).toLowerCase();
+      if (sameHash) installedPatchTag = normalizeVer(lastReleaseInstallation.tag);
+    }
+  }
+
+  const isClientInstalled = Boolean(data && data.isInstalled);
+  const isClientLocalized = Boolean(data && data.isInstalled && data.isLocalized);
+
+  let patchHasUpdate = false;
+  let availablePatchVersion = '';
+  let targetPatchVersion = '';
+  let targetPatchItem = null;
+  let newerClientRelease = '';
+
+  if (!isClientInstalled) {
+    patchHasUpdate = false;
+  } else if (!isClientLocalized) {
+    patchHasUpdate = false;
+    targetPatchItem = compatibleStable;
+    availablePatchVersion = compatibleStable
+      ? normalizeVer(compatibleStable.tag)
+      : (latestRemoteVersion && isTagCompatibleWithClient(latestRemoteVersion, installedClientVer) ? latestRemoteVersion : '');
+  } else if (compatibleStable) {
+    const compCache = findCacheForRelease(compatibleStable);
+    if (isReleaseCurrentlyInstalled(compatibleStable, compCache)) {
+      patchHasUpdate = false;
+    } else if (installedPatchTag) {
+      patchHasUpdate = compareVersions(compatibleStable.tag, installedPatchTag) > 0;
+    } else if (scriptVer && compareVersions(compatibleStable.tag, scriptVer) <= 0) {
+      patchHasUpdate = false;
+    } else if (!(compatibleStable.asset && compatibleStable.asset.sha256) && installedClientVer && compareVersions(compatibleStable.tag, installedClientVer) <= 0) {
+      patchHasUpdate = false;
+    } else {
+      patchHasUpdate = true;
+    }
+    if (patchHasUpdate) {
+      targetPatchVersion = normalizeVer(compatibleStable.tag);
+      targetPatchItem = compatibleStable;
+    }
+  } else if (latestRemoteVersion) {
+    if (!isTagCompatibleWithClient(latestRemoteVersion, installedClientVer)) {
+      patchHasUpdate = false;
+    } else if (installedPatchTag) {
+      patchHasUpdate = compareVersions(latestRemoteVersion, installedPatchTag) > 0;
+    } else if (latestCheckResult && typeof latestCheckResult.patchHasUpdate === 'boolean') {
+      patchHasUpdate = latestCheckResult.patchHasUpdate;
+    } else if (installedClientVer && compareVersions(latestRemoteVersion, installedClientVer) > 0) {
+      patchHasUpdate = controlCenterHasUpdate;
+    } else {
+      patchHasUpdate = false;
+    }
+    if (patchHasUpdate) {
+      targetPatchVersion = latestRemoteVersion;
+    }
+  }
+
+  if (clientBase && latestRemoteVersion && baseClientVersion(latestRemoteVersion) &&
+      baseClientVersion(latestRemoteVersion) !== clientBase &&
+      compareVersions(latestRemoteVersion, installedClientVer || '0') > 0) {
+    newerClientRelease = latestRemoteVersion;
+  } else if (clientBase && stableReleases[0] && baseClientVersion(stableReleases[0].tag) &&
+             baseClientVersion(stableReleases[0].tag) !== clientBase &&
+             compareVersions(stableReleases[0].tag, installedClientVer || '0') > 0) {
+    newerClientRelease = normalizeVer(stableReleases[0].tag);
+  }
+
+  return {
+    scriptVer,
+    latestRemoteVersion,
+    controlCenterHasUpdate,
+    compatibleStable,
+    installedPatchTag,
+    isClientInstalled,
+    isClientLocalized,
+    patchHasUpdate,
+    availablePatchVersion,
+    targetPatchVersion,
+    targetPatchItem,
+    newerClientRelease,
+  };
+}
+
+function renderVersionIndicators(updateState = computeUpdateState()) {
+  const navDot = $('#nav-dot');
+  if (navDot) {
+    navDot.hidden = !isServiceConnected || (!updateState.patchHasUpdate && !updateState.availablePatchVersion);
+  }
   const vd = releaseElement('version-display');
-  if (vd && !vd.textContent.includes('发现新版')) vd.textContent = `控制中心 v${localScriptVersion}`;
+  const scriptVer = updateState.scriptVer;
+  if (vd && scriptVer) {
+    if (isServiceConnected && updateState.patchHasUpdate && updateState.targetPatchVersion) {
+      vd.textContent = `发现新版补丁 v${updateState.targetPatchVersion}（控制中心 v${scriptVer}）`;
+      vd.title = '发现适用于当前客户端的新版汉化补丁，可前往「版本与补丁」更新';
+    } else if (isServiceConnected && updateState.availablePatchVersion) {
+      vd.textContent = `可安装汉化补丁 v${updateState.availablePatchVersion}（控制中心 v${scriptVer}）`;
+      vd.title = '发现适用于当前客户端的中文补丁，可一键安装或前往「版本与补丁」查看';
+    } else if (isServiceConnected && updateState.controlCenterHasUpdate && updateState.latestRemoteVersion) {
+      vd.textContent = `控制中心 v${scriptVer}（新版 v${updateState.latestRemoteVersion}）`;
+      vd.title = `控制中心脚本当前为 v${scriptVer}，GitHub 已发布 v${updateState.latestRemoteVersion}（如需升级控制中心本身，可下载新版压缩包重启服务）`;
+    } else {
+      vd.textContent = `控制中心 v${scriptVer}`;
+      vd.title = '';
+    }
+  }
+}
+
+function setLocalScriptVersion(version) {
+  localScriptVersion = normalizeVer(version);
+  releaseElement('release-local-version').textContent = `控制中心版本：v${localScriptVersion}`;
+  renderVersionIndicators();
 }
 function formatReleaseBytes(value) {
   const bytes = Number(value);
@@ -1910,10 +2311,14 @@ function updateSummaryCard() {
   const link = $('#summary-link');
 
   if (latestStable) {
+    const latestCache = findCacheForRelease(latestStable);
+    const latestInstalled = isReleaseCurrentlyInstalled(latestStable, latestCache);
     $('#b-ver').textContent = latestStable.tag;
-    $('#b-ver-sub').textContent = releaseSource === 'web-fallback'
-      ? '网页通道 · 点击浏览版本'
-      : (latestStable.prerelease ? '最新预发布版' : '最新正式版 · 点击切换');
+    $('#b-ver-sub').textContent = latestInstalled
+      ? (releaseSource === 'web-fallback' ? '网页通道 · 当前已安装' : '当前已安装 · 点击切换')
+      : (releaseSource === 'web-fallback'
+        ? '网页通道 · 点击浏览版本'
+        : (latestStable.prerelease ? '最新预发布版' : '最新正式版 · 点击切换'));
     tagPill.className = 'pill blue';
     tagPill.textContent = latestStable.tag;
     list.replaceChildren();
@@ -2007,6 +2412,14 @@ document.addEventListener('click', e => {
 $('#rel-search').oninput = e => { relQuery = e.target.value; renderReleasesList(); };
 
 function findCacheForRelease(item) {
+  const itemHash = item && item.asset && item.asset.sha256 ? String(item.asset.sha256).toLowerCase() : '';
+  if (itemHash) {
+    const exactHash = cachedFiles.find(f => !f.modified && f.sha256 && String(f.sha256).toLowerCase() === itemHash);
+    if (exactHash) return exactHash;
+    const sameIdModified = cachedFiles.find(f => f.modified && String(f.releaseId) === String(item.id));
+    if (sameIdModified) return sameIdModified;
+    return null;
+  }
   return cachedFiles.find(f => !f.modified && String(f.releaseId) === String(item.id)) ||
     cachedFiles.find(f => !f.modified && f.tag && item.tag && f.tag === item.tag) ||
     cachedFiles.find(f => String(f.releaseId) === String(item.id)) ||
@@ -2029,7 +2442,9 @@ function renderReleasesList() {
 
   $('#rf-all').textContent = `全部版本 (${releaseItems.length})`;
   $('#rf-cached').textContent = `已缓存 (${cachedFiles.length})`;
-  $('#b-cache').textContent = `${cachedFiles.length} 个版本`;
+  $('#b-cache').textContent = !isServiceConnected && !cachedFiles.length
+    ? '未连接'
+    : (releaseCacheError && !cachedFiles.length ? '读取失败' : `${cachedFiles.length} 个版本`);
 
   const matched = [];
   const usedCacheIds = new Set();
@@ -2062,6 +2477,9 @@ function renderReleasesList() {
     const isFeatured = item === latestStable;
     const itemKey = String(item.id);
     const isExpanded = expandedReleaseIds.has(itemKey);
+    const isInstalledHere = isReleaseCurrentlyInstalled(item, cache);
+    const hasClientVer = Boolean(lastStatusData && lastStatusData.isInstalled && lastStatusData.installedPackageVersion);
+    const isCompatible = !hasClientVer || isTagCompatibleWithClient(item.tag, lastStatusData.installedPackageVersion);
     const card = document.createElement('article');
     card.className = 'rel-card' + (isFeatured ? ' featured' : '') + (isExpanded ? ' expanded' : '');
 
@@ -2078,10 +2496,15 @@ function renderReleasesList() {
     titleRow.appendChild(tagEl);
     if (isFeatured) titleRow.appendChild(makePill('最新正式版', 'blue'));
     if (item.prerelease) titleRow.appendChild(makePill('预发布', 'warn'));
-    if (cache) {
+    if (isInstalledHere) {
+      titleRow.appendChild(makePill('当前已安装', 'green'));
+    } else if (cache) {
       if (cache.modified) titleRow.appendChild(makePill('缓存异常', 'err'));
-      else if (lastReleaseInstallation && lastReleaseInstallation.cacheId === cache.cacheId) titleRow.appendChild(makePill('本次已安装', 'green'));
       else titleRow.appendChild(makePill('已缓存', 'neutral'));
+    }
+    if (!isCompatible) {
+      const targetBase = baseClientVersion(item.tag);
+      titleRow.appendChild(makePill(targetBase ? `仅适配 v${targetBase}` : '版本不匹配', 'neutral'));
     }
 
     const meta = document.createElement('div');
@@ -2104,7 +2527,43 @@ function renderReleasesList() {
 
     const acts = document.createElement('div');
     acts.className = 'rel-acts';
-    if (cache && !cache.modified) {
+    if (isInstalledHere) {
+      const btnDone = document.createElement('button');
+      btnDone.className = 'btn tonal sm sl';
+      btnDone.type = 'button';
+      btnDone.textContent = '已安装';
+      btnDone.disabled = true;
+      btnDone.title = '当前客户端已安装此版本补丁';
+      acts.appendChild(btnDone);
+      if (!cache) {
+        const btnOnly = document.createElement('button');
+        btnOnly.className = 'btn text sm sl';
+        btnOnly.type = 'button';
+        btnOnly.textContent = '仅下载';
+        btnOnly.disabled = busy;
+        btnOnly.onclick = () => startReleaseAction(item, false);
+        acts.appendChild(btnOnly);
+      }
+    } else if (!isCompatible) {
+      if (cache && !cache.modified) {
+        const btnMismatch = document.createElement('button');
+        btnMismatch.className = 'btn outlined sm sl';
+        btnMismatch.type = 'button';
+        btnMismatch.textContent = '版本不匹配';
+        btnMismatch.disabled = true;
+        btnMismatch.title = `此补丁适配 v${baseClientVersion(item.tag)}，当前客户端为 v${normalizeVer(lastStatusData.installedPackageVersion)}`;
+        acts.appendChild(btnMismatch);
+      } else {
+        const btnOnly = document.createElement('button');
+        btnOnly.className = 'btn outlined sm sl';
+        btnOnly.type = 'button';
+        btnOnly.textContent = '仅下载';
+        btnOnly.disabled = busy;
+        btnOnly.title = `此补丁适配 v${baseClientVersion(item.tag)}，当前客户端为 v${normalizeVer(lastStatusData.installedPackageVersion)}，暂仅支持下载缓存`;
+        btnOnly.onclick = () => startReleaseAction(item, false);
+        acts.appendChild(btnOnly);
+      }
+    } else if (cache && !cache.modified) {
       const btnInst = document.createElement('button');
       btnInst.className = `btn ${isFeatured ? 'filled' : 'tonal'} sm sl`;
       btnInst.type = 'button';
@@ -2188,7 +2647,17 @@ function renderReleasesList() {
     const tagEl = document.createElement('span');
     tagEl.className = 'rel-tag';
     tagEl.textContent = cache.tag || cache.filename;
-    titleRow.append(tagEl, makePill(cache.modified ? '缓存异常' : '已缓存', cache.modified ? 'err' : 'neutral'));
+    const isInstalledCache = isCacheCurrentlyInstalled(cache);
+    const hasClientVer = Boolean(lastStatusData && lastStatusData.isInstalled && lastStatusData.installedPackageVersion);
+    const isCompatibleCache = !hasClientVer || !cache.tag || isTagCompatibleWithClient(cache.tag, lastStatusData.installedPackageVersion);
+    titleRow.append(
+      tagEl,
+      makePill(cache.modified ? '缓存异常' : (isInstalledCache ? '当前已安装' : '已缓存'), cache.modified ? 'err' : (isInstalledCache ? 'green' : 'neutral'))
+    );
+    if (!isCompatibleCache) {
+      const targetBase = baseClientVersion(cache.tag);
+      titleRow.appendChild(makePill(targetBase ? `仅适配 v${targetBase}` : '版本不匹配', 'neutral'));
+    }
     const meta = document.createElement('div');
     meta.className = 'rel-meta';
     const s1 = document.createElement('span');
@@ -2205,8 +2674,11 @@ function renderReleasesList() {
     const btnInst = document.createElement('button');
     btnInst.className = 'btn tonal sm sl';
     btnInst.type = 'button';
-    btnInst.textContent = '立即安装';
-    btnInst.disabled = busy || Boolean(cache.modified);
+    btnInst.textContent = isInstalledCache ? '已安装' : (isCompatibleCache ? '立即安装' : '版本不匹配');
+    btnInst.disabled = busy || Boolean(cache.modified) || isInstalledCache || !isCompatibleCache;
+    if (!isCompatibleCache) {
+      btnInst.title = `此缓存适配 v${baseClientVersion(cache.tag)}，当前客户端为 v${normalizeVer(lastStatusData.installedPackageVersion)}`;
+    }
     btnInst.onclick = () => installReleaseCache(cache);
     const btnDel = document.createElement('button');
     btnDel.className = 'icon-btn sl';
@@ -2236,12 +2708,18 @@ function clearInstallFlowDetails() {
 
 function dismissInstallFlow() {
   if (releaseInstallBusy || releaseDownloadStarting || releaseDownload.status === 'downloading') return;
+  const hadDownloadState = releaseDownload.status !== 'idle';
+  installFlowMode = 'idle';
+  installFlowUserInitiated = false;
   $('#install-flow').hidden = true;
   $('#flow-err').hidden = true;
   $('#flow-details').hidden = true;
+  $('#ring-prog').style.strokeDashoffset = '252';
   clearInstallFlowDetails();
-  if (releaseDownload.status !== 'idle') {
+  if (hadDownloadState) {
+    releaseDownloadRevision++;
     releaseDownload = { status: 'idle' };
+    releaseRequest('/api/release-download', { method: 'DELETE' }, false).catch(() => {});
   }
   renderHeroAndStatus();
   updateReleaseControls();
@@ -2249,8 +2727,16 @@ function dismissInstallFlow() {
 
 function updateReleaseControls() {
   $('#btn-release-refresh').disabled = releaseListLoading || releaseInstallBusy;
-  const alreadyInstalled = Boolean(lastReleaseInstallation && releaseDownload.cacheId && lastReleaseInstallation.cacheId === releaseDownload.cacheId);
-  const canInstallCached = releaseDownload.status === 'completed' && Boolean(releaseDownload.cacheId) && !alreadyInstalled;
+  const alreadyInstalled = Boolean(
+    isHashInstalled(releaseDownload.sha256) ||
+    (lastReleaseInstallation && releaseDownload.cacheId && lastReleaseInstallation.cacheId === releaseDownload.cacheId && (!lastStatusData || lastStatusData.isLocalized))
+  );
+  const compatible = !lastStatusData || !lastStatusData.isInstalled || !releaseDownload.tag || isTagCompatibleWithClient(releaseDownload.tag, lastStatusData.installedPackageVersion);
+  const canInstallCached = installFlowMode === 'download' &&
+    releaseDownload.status === 'completed' &&
+    Boolean(releaseDownload.cacheId) &&
+    !alreadyInstalled &&
+    compatible;
   $('#btn-install-cached').hidden = !canInstallCached;
   $('#btn-install-cached').disabled = releaseWriteBusy() || !canInstallCached;
   const busy = releaseInstallBusy || releaseDownloadStarting || releaseDownload.status === 'downloading';
@@ -2312,13 +2798,19 @@ async function loadReleaseCache() {
   if (releaseCacheLoading || deletingReleaseCaches.size) { releaseCacheRefreshPending = true; return; }
   releaseCacheRefreshPending = false;
   releaseCacheLoading = true;
+  releaseCacheError = '';
   try {
     const data = await releaseRequest('/api/release-cache');
     if (!Array.isArray(data.files)) throw new Error('服务返回的缓存列表格式不正确。');
+    releaseCacheError = '';
     cachedFiles = data.files;
+    updateSummaryCard();
+    renderHeroAndStatus();
     renderReleasesList();
   } catch (error) {
+    releaseCacheError = error.message || '读取失败';
     appendLog(`[缓存] 读取缓存失败: ${error.message}`);
+    if (isServiceConnected && !cachedFiles.length) $('#b-cache').textContent = '读取失败';
   } finally {
     releaseCacheLoading = false;
     if (releaseCacheRefreshPending) loadReleaseCache();
@@ -2328,12 +2820,27 @@ async function loadReleaseCache() {
 function refreshAllReleases() {
   const btn = $('#btn-release-refresh');
   btn.classList.add('spin');
-  Promise.all([loadReleases(true), loadReleaseCache(), checkReleaseUpdate(true)]).finally(() => {
+  Promise.all([updateStatus(), loadReleases(true), loadReleaseCache(), checkReleaseUpdate(true)]).finally(() => {
     setTimeout(() => btn.classList.remove('spin'), 400);
   });
 }
 
-function renderReleaseDownload(state) {
+function reconcilePassiveInstallFlow() {
+  if (installFlowUserInitiated || releaseInstallBusy || releaseDownloadStarting) return;
+  if (releaseDownload.status !== 'completed') return;
+  if (initialStatusResolved && isHashInstalled(releaseDownload.sha256)) {
+    $('#install-flow').hidden = true;
+    installFlowMode = 'idle';
+    updateReleaseControls();
+  } else if (installFlowMode === 'download' && !$('#install-flow').hidden && lastStatusData && lastStatusData.isInstalled) {
+    if (!isTagCompatibleWithClient(releaseDownload.tag, lastStatusData.installedPackageVersion)) {
+      $('#flow-verify').textContent = `该缓存适配 Antigravity v${baseClientVersion(releaseDownload.tag)}，与当前客户端版本不一致，已保留为本地缓存。`;
+    }
+    updateReleaseControls();
+  }
+}
+
+function renderReleaseDownload(state, { passive = false } = {}) {
   releaseDownload = state || { status: 'idle' };
   const status = releaseDownload.status;
   const flow = $('#install-flow');
@@ -2341,6 +2848,7 @@ function renderReleaseDownload(state) {
   const details = $('#flow-details');
 
   if (status === 'idle' && !releaseInstallBusy) {
+    installFlowMode = 'idle';
     flow.hidden = true;
     $('#ring-prog').style.strokeDashoffset = 252;
     errEl.hidden = true;
@@ -2350,6 +2858,20 @@ function renderReleaseDownload(state) {
     return;
   }
 
+  if (passive && status === 'completed' && !installFlowUserInitiated && initialStatusResolved && isHashInstalled(releaseDownload.sha256)) {
+    installFlowMode = 'idle';
+    flow.hidden = true;
+    $('#ring-prog').style.strokeDashoffset = '252';
+    errEl.hidden = true;
+    details.hidden = true;
+    renderHeroAndStatus();
+    updateReleaseControls();
+    return;
+  }
+
+  if (!releaseInstallBusy) {
+    installFlowMode = 'download';
+  }
   flow.hidden = false;
   const received = formatReleaseBytes(releaseDownload.receivedBytes || 0);
   const total = Number(releaseDownload.totalBytes);
@@ -2359,7 +2881,7 @@ function renderReleaseDownload(state) {
   const bar = $('#bar-fill');
 
   if (status === 'downloading') {
-    setHeroSteps(1);
+    setHeroSteps(0, 1);
     $('#flow-title').textContent = `正在下载 ${tag || '汉化包'}`;
     $('#flow-stat').textContent = `${received}${total > 0 ? ` / ${formatReleaseBytes(total)}` : ''}${Number.isFinite(percent) ? ` · ${percent.toFixed(0)}%` : ''}`;
     bar.classList.toggle('indet', !Number.isFinite(percent));
@@ -2368,8 +2890,18 @@ function renderReleaseDownload(state) {
     errEl.hidden = true;
     details.hidden = true;
   } else if (status === 'completed') {
-    setHeroSteps(releaseInstallBusy ? 3 : 2);
-    $('#flow-title').textContent = releaseInstallBusy ? `正在备份原版并替换 app.asar (${tag})` : `${tag} 下载完成 · SHA-256 校验通过`;
+    const installedMatch = isHashInstalled(releaseDownload.sha256);
+    const compatible = !lastStatusData || !lastStatusData.isInstalled || !tag || isTagCompatibleWithClient(tag, lastStatusData.installedPackageVersion);
+    if (releaseInstallBusy) {
+      setHeroSteps(2, 3);
+      $('#flow-title').textContent = `正在备份原版并替换 app.asar (${installingReleaseTag || tag})`;
+    } else if (installedMatch) {
+      setHeroSteps(3, 0);
+      $('#flow-title').textContent = `${tag} 已缓存 · 与当前已安装版本一致`;
+    } else {
+      setHeroSteps(2, 0);
+      $('#flow-title').textContent = `${tag} 下载完成 · SHA-256 校验通过`;
+    }
     $('#flow-stat').textContent = `${received} · 100%`;
     bar.classList.remove('indet');
     bar.style.width = '100%';
@@ -2377,11 +2909,18 @@ function renderReleaseDownload(state) {
     errEl.hidden = true;
     details.hidden = false;
     clearInstallFlowDetails();
-    $('#flow-verify').textContent = releaseDownload.verified ? '校验状态：SHA-256 校验通过，文件已安全缓存。' : '校验状态：文件已缓存。';
+    if (!compatible) {
+      $('#flow-verify').textContent = `该缓存适配 Antigravity v${baseClientVersion(tag)}，与当前客户端版本不一致，已保留为本地缓存。`;
+    } else if (installedMatch) {
+      $('#flow-verify').textContent = '校验状态：SHA-256 校验通过，当前客户端已安装此版本。';
+    } else {
+      $('#flow-verify').textContent = releaseDownload.verified ? '校验状态：SHA-256 校验通过，文件已安全缓存。' : '校验状态：文件已缓存。';
+    }
     $('#flow-hash').textContent = releaseDownload.sha256 ? `SHA-256：${releaseDownload.sha256}` : '';
     $('#flow-path').textContent = releaseDownload.path ? `缓存路径：${releaseDownload.path}` : '';
   } else if (status === 'failed') {
     pendingReleaseInstall = null;
+    setHeroSteps(0, 0, 1);
     bar.classList.remove('indet');
     bar.style.width = '0%';
     $('#ring-prog').style.strokeDashoffset = '252';
@@ -2403,7 +2942,7 @@ function scheduleReleaseDownloadPoll(delay = 1000) {
   releaseDownloadTimer = releaseDownload.status === 'downloading' ? setTimeout(readReleaseDownload, delay) : null;
 }
 
-async function readReleaseDownload() {
+async function readReleaseDownload({ passive = false } = {}) {
   if (releaseDownloadPolling) return;
   releaseDownloadPolling = true;
   const requestRevision = releaseDownloadRevision;
@@ -2413,7 +2952,7 @@ async function readReleaseDownload() {
     const data = await releaseRequest('/api/release-download');
     if (requestRevision !== releaseDownloadRevision) return;
     const wasDownloading = releaseDownload.status === 'downloading';
-    renderReleaseDownload(data.download);
+    renderReleaseDownload(data.download, { passive: passive && !wasDownloading });
     if (wasDownloading && releaseDownload.status === 'completed') {
       showToast(`${releaseDownload.tag} 下载完成，文件已缓存。`, 'success');
       loadReleaseCache();
@@ -2435,15 +2974,18 @@ async function readReleaseDownload() {
 async function startReleaseAction(item, installAfterDownload = false) {
   if (!item || releaseWriteBusy()) return;
   switchTab('home', { interactive: true });
+  installFlowMode = 'download';
+  installFlowUserInitiated = true;
   pendingReleaseInstall = installAfterDownload ? { releaseId: item.id, tag: item.tag } : null;
   releaseDownloadStarting = true;
   releaseDownloadRevision++;
   $('#install-flow').hidden = false;
-  setHeroSteps(1);
+  setHeroSteps(0, 1);
   $('#flow-title').textContent = `正在准备下载 ${item.tag}…`;
   $('#flow-stat').textContent = '连接中';
   $('#bar-fill').classList.add('indet');
   $('#bar-fill').style.width = '45%';
+  $('#ring-prog').style.strokeDashoffset = '180';
   $('#flow-err').hidden = true;
   $('#flow-details').hidden = true;
   clearInstallFlowDetails();
@@ -2461,11 +3003,14 @@ async function startReleaseAction(item, installAfterDownload = false) {
     scheduleReleaseDownloadPoll();
   } catch (error) {
     pendingReleaseInstall = null;
+    if (releaseDownload.status !== 'idle') releaseDownload = { status: 'idle' };
+    setHeroSteps(0, 0, 1);
     $('#install-flow').hidden = false;
     $('#flow-title').textContent = `${item.tag} 下载启动失败`;
     $('#flow-stat').textContent = '失败';
     $('#bar-fill').classList.remove('indet');
     $('#bar-fill').style.width = '0%';
+    $('#ring-prog').style.strokeDashoffset = '252';
     $('#flow-err').textContent = error.message;
     $('#flow-err').hidden = false;
     $('#flow-details').hidden = true;
@@ -2495,19 +3040,6 @@ function installDownloadedRelease() {
 
 function setReleaseInstallBusy(busy) {
   releaseInstallBusy = busy;
-  const controls = [
-    'btn-localize', 'btn-restore', 'btn-launch', 'btn-rail-stop', 'btn-kill', 'btn-cache',
-    'btn-detect', 'btn-path-default', 'btn-path-custom', 'btn-auto-restore',
-    'tgt-win-owner', 'chk-default-path', 'input-custom-path',
-    'quick-detect', 'quick-cache', 'quick-restore'
-  ];
-  controls.forEach(id => {
-    const control = releaseElement(id);
-    if (!control) return;
-    if (busy) { releaseInstallControlStates.set(id, control.disabled); control.disabled = true; }
-    else { control.disabled = releaseInstallControlStates.get(id) || false; }
-  });
-  if (!busy) releaseInstallControlStates.clear();
   renderHeroAndStatus();
   updateReleaseControls();
 }
@@ -2520,10 +3052,16 @@ async function installReleaseCache(file) {
   if (document.querySelector('.actions-panel .is-loading')) { showToast('当前有其他操作正在进行，请完成后再安装。', 'warning'); return; }
 
   switchTab('home', { interactive: true });
+  installingReleaseTag = file.tag || '';
+  installFlowMode = 'install';
+  installFlowUserInitiated = true;
   setReleaseInstallBusy(true);
   const flow = $('#install-flow');
   flow.hidden = false;
-  setHeroSteps(3);
+  setHeroSteps(2, 3);
+  $('#bar-fill').classList.add('indet');
+  $('#bar-fill').style.width = '45%';
+  $('#ring-prog').style.strokeDashoffset = '126';
   $('#flow-title').textContent = `正在确认 ${file.tag} 的安装目标…`;
   $('#flow-stat').textContent = '准备中';
   $('#flow-err').hidden = true;
@@ -2540,6 +3078,13 @@ async function installReleaseCache(file) {
       target.isRunning ? '结束进程并安装' : '确认安装'
     );
     if (!confirmed) {
+      if (releaseDownload.status === 'completed' && releaseDownload.cacheId === file.cacheId) {
+        installFlowMode = 'download';
+      }
+      setHeroSteps(2, 0);
+      $('#bar-fill').classList.remove('indet');
+      $('#bar-fill').style.width = '0%';
+      $('#ring-prog').style.strokeDashoffset = '252';
       $('#flow-title').textContent = '已取消安装，下载缓存保留。';
       $('#flow-stat').textContent = '已取消';
       return;
@@ -2556,7 +3101,8 @@ async function installReleaseCache(file) {
     $('#flow-stat').textContent = '100%';
     $('#bar-fill').classList.remove('indet');
     $('#bar-fill').style.width = '100%';
-    setHeroSteps(4);
+    $('#ring-prog').style.strokeDashoffset = '0';
+    setHeroSteps(3, 0);
     $('#flow-details').hidden = false;
     clearInstallFlowDetails();
     $('#flow-verify').textContent = '校验状态：已通过 SHA-256 校验并安全部署。';
@@ -2566,14 +3112,19 @@ async function installReleaseCache(file) {
     if (!skipped) celebrateSparks();
     loadReleaseCache();
   } catch (error) {
+    setHeroSteps(2, 0, 3);
+    $('#bar-fill').classList.remove('indet');
+    $('#bar-fill').style.width = '0%';
+    $('#ring-prog').style.strokeDashoffset = '252';
     $('#flow-title').textContent = confirmed ? '安装未完成，下载缓存保留' : '安装准备未完成';
     $('#flow-stat').textContent = '失败';
     $('#flow-err').textContent = error.message;
     $('#flow-err').hidden = false;
     showToast(`安装未完成：${error.message}`, 'error');
   } finally {
+    installingReleaseTag = '';
     setReleaseInstallBusy(false);
-    updateStatus();
+    await updateStatus();
   }
 }
 
@@ -2597,8 +3148,10 @@ async function deleteReleaseCache(file, button) {
     deletingReleaseCaches.delete(file.cacheId);
     if (button) button.disabled = false;
     if (removed) {
-      if (releaseDownload.path === file.path) {
+      if (releaseDownload.cacheId === file.cacheId || releaseDownload.path === file.path) {
         releaseDownloadRevision++;
+        installFlowMode = 'idle';
+        installFlowUserInitiated = false;
         renderReleaseDownload({ status: 'idle' });
       }
       loadReleaseCache();
@@ -2612,19 +3165,47 @@ async function checkReleaseUpdate(isSilent = false) {
   if (isCheckingRelease) return;
   isCheckingRelease = true;
   try {
-    const data = await releaseRequest('/api/check-release');
+    const params = getParams();
+    const qs = `?username=${encodeURIComponent(params.username)}&useDefault=${params.useDefault}&customPath=${encodeURIComponent(params.customPath)}`;
+    const data = await releaseRequest(`/api/check-release${qs}`);
     latestCheckResult = data;
     const panelVer = data.releaseVersion || data.currentVersion;
     if (panelVer) setLocalScriptVersion(panelVer);
-    const navDot = $('#nav-dot');
-    const vd = $('#version-display');
-    if (data.hasUpdate) {
-      if (navDot) navDot.hidden = false;
-      if (vd) vd.textContent = `发现新版 v${data.latestVersion}（控制中心 v${localScriptVersion}）`;
-      showToast(`发现新版本 v${data.latestVersion}，可在「版本与补丁」中安装。`, 'info', 5000);
-    } else {
-      if (navDot) navDot.hidden = true;
-      if (vd && localScriptVersion) vd.textContent = `控制中心 v${localScriptVersion}`;
+    const updateState = computeUpdateState();
+    renderVersionIndicators(updateState);
+    if (updateState.patchHasUpdate && updateState.targetPatchVersion) {
+      const onReleasesTab = $('#view-releases') && $('#view-releases').classList.contains('active');
+      if (!isSilent || !onReleasesTab) {
+        showToast(
+          onReleasesTab
+            ? `发现适用于当前客户端的新版补丁 v${updateState.targetPatchVersion}`
+            : `发现新版补丁 v${updateState.targetPatchVersion}，可在「版本与补丁」中安装。`,
+          'info',
+          5000
+        );
+      }
+    } else if (!isSilent) {
+      if (!updateState.isClientInstalled) {
+        showToast(
+          updateState.latestRemoteVersion
+            ? `未检测到客户端；GitHub 最新版本为 v${updateState.latestRemoteVersion}`
+            : '未检测到客户端，请先在「系统与维护」配置安装目录',
+          'info',
+          3500
+        );
+      } else if (!updateState.isClientLocalized) {
+        if (updateState.availablePatchVersion) {
+          showToast(`检测到适配当前客户端的中文补丁 v${updateState.availablePatchVersion}，可立即安装。`, 'info', 4000);
+        } else if (updateState.newerClientRelease) {
+          showToast(`当前客户端尚未汉化，暂未发现适配当前版本的补丁（GitHub 最新为 v${updateState.newerClientRelease}）`, 'info', 4000);
+        } else {
+          showToast('当前客户端尚未汉化，暂未发现适配当前版本的在线补丁', 'info', 3500);
+        }
+      } else if (updateState.newerClientRelease) {
+        showToast(`当前客户端汉化已是最新；GitHub 最新补丁 v${updateState.newerClientRelease} 适配新版客户端`, 'info', 3500);
+      } else {
+        showToast('当前客户端汉化已是最新可用版本', 'info', 3000);
+      }
     }
     updateSummaryCard();
     renderHeroAndStatus();
@@ -2648,7 +3229,7 @@ updateStatus();
 fetchLogs();
 startPolling(2500);
 loadReleases(true);
-readReleaseDownload();
+readReleaseDownload({ passive: true });
 loadReleaseCache();
 setTimeout(() => checkReleaseUpdate(true), 1200);
 </script>

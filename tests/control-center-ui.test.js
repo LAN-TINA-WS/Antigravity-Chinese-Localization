@@ -399,6 +399,7 @@ function createHarness({
   addEl(actionsPanel, 'button', { id: 'btn-restore' }, '还原英文原版');
   addEl(actionsPanel, 'button', { id: 'btn-kill' }, '解除后台占用');
   addEl(actionsPanel, 'button', { id: 'btn-cache' }, '清理应用缓存');
+  addEl(viewTools, 'span', { id: 'console-dot', class: 'live-dot' });
   addEl(viewTools, 'div', { id: 'console' });
   addEl(doc.body, 'span', { id: 'release-local-version' });
 
@@ -953,4 +954,725 @@ test('/api/logs 使用进程级唯一 generation 且在 since > logSeq 或 gener
   const staleGen = await getJson(`/api/logs?since=0&gen=1`);
   assert.equal(staleGen.status, 200);
   assert.equal(staleGen.data.reset, true);
+});
+
+test('核心修复：控制中心 v2.38.0.1 + 已装 v2.39.0 汉化补丁时，不误报新版补丁、不显示残留安装条（双顺序到达）', async () => {
+  const hash239 = '7cb8873dbaa7cac4635c491f487178992e837d8cd93c85d1d08c531dacb15bbb';
+  const cacheId239 = `release-v2.39.0-179650333386478-${hash239}`;
+
+  for (const delayDownloadMs of [0, 30]) {
+    const { ctx, doc, timers } = createHarness({
+      fetchImpl: async (url) => {
+        const u = String(url);
+        if (u.includes('/api/status')) {
+          return {
+            ok: true, status: 200,
+            json: async () => ({
+              isInstalled: true, hasBackup: true, isRunning: true,
+              asarPath: 'C:\\Antigravity\\resources\\app.asar',
+              platform: 'win32', defaultUsername: 'Tester',
+              currentVersion: '2.38.0', releaseVersion: '2.38.0.1',
+              installedPackageVersion: '2.39.0', isLocalized: true, isUpdateOverwritten: false,
+              installedSha256: hash239, installedReleaseTag: 'v2.39.0', installedCacheId: cacheId239,
+              patchAvailable: false, patchVersion: null, patchIsMatch: false,
+            })
+          };
+        }
+        if (u.includes('/api/release-download')) {
+          if (delayDownloadMs) await new Promise(r => setTimeout(r, delayDownloadMs));
+          return {
+            ok: true, status: 200,
+            json: async () => ({
+              success: true,
+              download: {
+                status: 'completed', releaseId: 179650333386478, tag: 'v2.39.0',
+                filename: 'app.asar.ready', cacheId: cacheId239,
+                receivedBytes: 9266012, totalBytes: 9266012, percent: 100,
+                path: `C:\\default\\downloads\\${cacheId239}\\app.asar.ready`,
+                sha256: hash239, verified: true, error: ''
+              }
+            })
+          };
+        }
+        if (u.includes('/api/release-cache')) {
+          return {
+            ok: true, status: 200,
+            json: async () => ({
+              success: true,
+              files: [{
+                cacheId: cacheId239, releaseId: 179650333386478, tag: 'v2.39.0',
+                filename: 'app.asar.ready', size: 9266012, modified: false,
+                path: `C:\\default\\downloads\\${cacheId239}\\app.asar.ready`,
+                sha256: hash239, downloadedAt: '2026-12-09T10:39:21.472Z'
+              }]
+            })
+          };
+        }
+        if (u.includes('/api/releases')) {
+          return {
+            ok: true, status: 200,
+            json: async () => ({
+              success: true, page: 1, hasMore: false,
+              releases: [{
+                id: 179650333386478, tag: 'v2.39.0', name: 'Antigravity v2.39.0',
+                publishedAt: '2026-12-09T00:00:00Z', prerelease: false,
+                releaseUrl: 'https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/tag/v2.39.0',
+                body: '- 适配 v2.39.0',
+                asset: { name: 'app.asar.ready', size: 9266012, sha256: hash239 }
+              }]
+            })
+          };
+        }
+        if (u.includes('/api/check-release')) {
+          return {
+            ok: true, status: 200,
+            json: async () => ({
+              success: true, currentVersion: '2.38.0', releaseVersion: '2.38.0.1',
+              latestVersion: '2.39.0', hasUpdate: false, patchHasUpdate: false,
+              controlCenterHasUpdate: true, installedPackageVersion: '2.39.0', installedReleaseTag: 'v2.39.0'
+            })
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({ success: true, logs: [] }) };
+      }
+    });
+
+    await flushMicrotasks();
+    if (delayDownloadMs) await new Promise(r => setTimeout(r, delayDownloadMs + 15));
+    for (const t of timers) {
+      if (!t.cleared && t.ms === 1200) t.fn();
+    }
+    await flushMicrotasks();
+
+    assert.equal(doc.getElementById('hero').dataset.tone, 'ok');
+    assert.equal(doc.getElementById('hero-title').textContent, '中文补丁已生效');
+    assert.ok(doc.getElementById('hero-desc').textContent.includes('v2.39.0'));
+    assert.equal(doc.getElementById('nav-dot').hidden, true, '已安装最新适配补丁时不应点亮「版本与补丁」蓝点');
+    assert.equal(doc.getElementById('version-display').textContent, '控制中心 v2.38.0.1（新版 v2.39.0）');
+    assert.equal(doc.getElementById('install-flow').hidden, true, '刷新后不应再次弹出已安装完成的下载条');
+    assert.equal(doc.getElementById('btn-install-cached').hidden, true);
+    assert.equal(doc.getElementById('b-ver-sub').textContent, '当前已安装 · 点击切换');
+
+    const relCard = doc.getElementById('rel-list').children[0];
+    assert.ok(relCard.textContent.includes('当前已安装'));
+    const relBtns = relCard.querySelectorAll('button');
+    const installedBtn = relBtns.find(b => b.textContent === '已安装');
+    assert.ok(installedBtn && installedBtn.disabled === true, '已安装版本按钮应显示「已安装」并禁用');
+    assert.equal(ctx.releaseWriteBusy(), false);
+  }
+});
+
+test('同客户端热修补丁 (v2.39.0 -> v2.39.0.1) 与跨版本新补丁 (v2.38.0 vs v2.39.0) 分离判定', async () => {
+  const hashOld = 'a'.repeat(64);
+  const hashHotfix = 'b'.repeat(64);
+  const hashNext = 'c'.repeat(64);
+
+  let installedHash = hashOld;
+  let installedTag = 'v2.39.0';
+  const { ctx: ctxA, doc: docA, timers: timersA } = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/api/status')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            isInstalled: true, hasBackup: true, isRunning: false,
+            asarPath: 'C:\\Antigravity\\resources\\app.asar', platform: 'win32', defaultUsername: 'Tester',
+            currentVersion: '2.38.0', releaseVersion: '2.38.0.1',
+            installedPackageVersion: '2.39.0', isLocalized: true, isUpdateOverwritten: false,
+            installedSha256: installedHash, installedReleaseTag: installedTag,
+            patchAvailable: false, patchVersion: null, patchIsMatch: false,
+          })
+        };
+      }
+      if (u.includes('/api/release-install') && opts.method === 'POST') {
+        installedHash = hashHotfix;
+        installedTag = 'v2.39.0.1';
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            success: true,
+            installed: { tag: 'v2.39.0.1', asarPath: 'C:\\Antigravity\\resources\\app.asar', backupPath: 'C:\\bak', sha256: hashHotfix, skipped: false }
+          })
+        };
+      }
+      if (u.includes('/api/releases')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            success: true, page: 1, hasMore: false,
+            releases: [{
+              id: 202, tag: 'v2.39.0.1', name: 'Hotfix', publishedAt: '2026-12-10T00:00:00Z', prerelease: false,
+              releaseUrl: 'https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/tag/v2.39.0.1',
+              body: '- 热修', asset: { name: 'app.asar.ready', size: 1000, sha256: hashHotfix }
+            }]
+          })
+        };
+      }
+      if (u.includes('/api/release-cache')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            success: true,
+            files: [{
+              cacheId: `release-v2.39.0.1-202-${hashHotfix}`, releaseId: 202, tag: 'v2.39.0.1',
+              filename: 'app.asar.ready', size: 1000, modified: false,
+              path: 'C:\\cache\\app.asar.ready', sha256: hashHotfix, downloadedAt: '2026-12-10T00:00:00Z'
+            }]
+          })
+        };
+      }
+      if (u.includes('/api/check-release')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            success: true, currentVersion: '2.38.0', releaseVersion: '2.38.0.1',
+            latestVersion: '2.39.0.1', hasUpdate: installedTag !== 'v2.39.0.1',
+            patchHasUpdate: installedTag !== 'v2.39.0.1', controlCenterHasUpdate: true
+          })
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ success: true, download: { status: 'idle' }, logs: [] }) };
+    }
+  });
+  await flushMicrotasks();
+  for (const t of timersA) if (!t.cleared && t.ms === 1200) t.fn();
+  await flushMicrotasks();
+
+  assert.equal(docA.getElementById('hero').dataset.tone, 'update');
+  assert.equal(docA.getElementById('hero-title').textContent, '发现新版补丁 v2.39.0.1');
+  assert.equal(docA.getElementById('nav-dot').hidden, false);
+  assert.equal(docA.getElementById('hero-actions').children[0].textContent, '安装更新 v2.39.0.1');
+
+  const installPromise = ctxA.installReleaseCache({
+    cacheId: `release-v2.39.0.1-202-${hashHotfix}`, tag: 'v2.39.0.1', path: 'C:\\cache\\app.asar.ready'
+  });
+  await flushMicrotasks();
+  docA.getElementById('modal-btn-confirm').dispatchClick();
+  await installPromise;
+  await flushMicrotasks();
+
+  assert.equal(docA.getElementById('hero').dataset.tone, 'ok');
+  assert.equal(docA.getElementById('hero-title').textContent, '中文补丁已生效');
+  assert.equal(docA.getElementById('nav-dot').hidden, true);
+  assert.equal(docA.getElementById('version-display').textContent, '控制中心 v2.38.0.1（新版 v2.39.0.1）');
+
+  const { doc: docB, timers: timersB } = createHarness({
+    fetchImpl: async (url) => {
+      const u = String(url);
+      if (u.includes('/api/status')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            isInstalled: true, hasBackup: true, isRunning: false,
+            asarPath: 'C:\\Antigravity\\resources\\app.asar', platform: 'win32', defaultUsername: 'Tester',
+            currentVersion: '2.38.0', releaseVersion: '2.38.0.1',
+            installedPackageVersion: '2.38.0', isLocalized: true, isUpdateOverwritten: false,
+            installedSha256: hashOld, installedReleaseTag: 'v2.38.0.1',
+            patchAvailable: false, patchVersion: null, patchIsMatch: false,
+          })
+        };
+      }
+      if (u.includes('/api/releases')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            success: true, page: 1, hasMore: false,
+            releases: [{
+              id: 301, tag: 'v2.39.0', name: 'v2.39.0', publishedAt: '2026-12-09T00:00:00Z', prerelease: false,
+              releaseUrl: 'https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/tag/v2.39.0',
+              body: '- 2.39.0', asset: { name: 'app.asar.ready', size: 1000, sha256: hashNext }
+            }]
+          })
+        };
+      }
+      if (u.includes('/api/check-release')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            success: true, currentVersion: '2.38.0', releaseVersion: '2.38.0.1',
+            latestVersion: '2.39.0', hasUpdate: false, patchHasUpdate: false, controlCenterHasUpdate: true
+          })
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ success: true, download: { status: 'idle' }, files: [], logs: [] }) };
+    }
+  });
+  await flushMicrotasks();
+  for (const t of timersB) if (!t.cleared && t.ms === 1200) t.fn();
+  await flushMicrotasks();
+
+  assert.equal(docB.getElementById('hero').dataset.tone, 'ok');
+  assert.equal(docB.getElementById('hero-title').textContent, '中文补丁已生效');
+  assert.ok(docB.getElementById('hero-desc').textContent.includes('适配新版客户端'));
+  assert.equal(docB.getElementById('nav-dot').hidden, true);
+  const relCardB = docB.getElementById('rel-list').children[0];
+  assert.ok(relCardB.textContent.includes('仅适配 v2.39.0'));
+  const relBtnTextsB = relCardB.querySelectorAll('button').map(b => b.textContent);
+  assert.equal(relBtnTextsB.includes('下载并安装'), false, '不兼容客户端的版本卡片不得提供「下载并安装」');
+  assert.equal(relBtnTextsB.includes('仅下载'), true);
+});
+
+test('未汉化客户端仅推荐兼容版本，且无匹配版本时不渲染无效安装按钮', async () => {
+  const hash238 = 'd'.repeat(64);
+  const hash239 = 'e'.repeat(64);
+  let clientVer = '2.38.0';
+  const { ctx, doc } = createHarness({
+    fetchImpl: async (url) => {
+      const u = String(url);
+      if (u.includes('/api/status')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            isInstalled: true, hasBackup: false, isRunning: false,
+            asarPath: 'C:\\Antigravity\\resources\\app.asar', platform: 'win32', defaultUsername: 'Tester',
+            currentVersion: '2.38.0', releaseVersion: '2.38.0.1',
+            installedPackageVersion: clientVer, isLocalized: false, isUpdateOverwritten: true,
+            patchAvailable: false, patchVersion: null, patchIsMatch: false,
+          })
+        };
+      }
+      if (u.includes('/api/releases')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            success: true, page: 1, hasMore: false,
+            releases: [
+              { id: 2, tag: 'v2.39.0', name: 'v2.39.0', publishedAt: '2026-12-09T00:00:00Z', prerelease: false, releaseUrl: '', body: '', asset: { name: 'app.asar.ready', size: 1000, sha256: hash239 } },
+              { id: 1, tag: 'v2.38.0.1', name: 'v2.38.0.1', publishedAt: '2026-12-06T00:00:00Z', prerelease: false, releaseUrl: '', body: '', asset: { name: 'app.asar.ready', size: 1000, sha256: hash238 } }
+            ]
+          })
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ success: true, download: { status: 'idle' }, files: [], logs: [] }) };
+    }
+  });
+  await flushMicrotasks();
+  assert.equal(doc.getElementById('hero-actions').children[0].textContent, '下载并安装 v2.38.0.1');
+
+  clientVer = '2.40.0';
+  await ctx.updateStatus();
+  assert.deepEqual(doc.getElementById('hero-actions').children.map(b => b.textContent), ['选择版本']);
+});
+
+test('步骤条状态机、dismissInstallFlow 通知后端、跨版本缓存隔离与还原清理', async () => {
+  const hashA = '1'.repeat(64);
+  const hashB = '2'.repeat(64);
+  const cacheIdA = `release-v2.39.0-1-${hashA}`;
+  const cacheIdB = `release-v2.39.0.1-2-${hashB}`;
+  const deleteDownloadCalls = [];
+  let clientLocalized = true;
+  let installedHash = hashA;
+
+  const { ctx, doc } = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/api/status')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            isInstalled: true, hasBackup: true, isRunning: false,
+            asarPath: 'C:\\Antigravity\\resources\\app.asar', platform: 'win32', defaultUsername: 'Tester',
+            currentVersion: '2.38.0', releaseVersion: '2.38.0.1',
+            installedPackageVersion: '2.39.0', isLocalized: clientLocalized, isUpdateOverwritten: !clientLocalized,
+            installedSha256: clientLocalized ? installedHash : '0'.repeat(64),
+            installedReleaseTag: clientLocalized ? (installedHash === hashB ? 'v2.39.0.1' : 'v2.39.0') : null,
+            patchAvailable: false, patchVersion: null, patchIsMatch: false,
+          })
+        };
+      }
+      if (u.includes('/api/release-download') && opts.method === 'DELETE') {
+        deleteDownloadCalls.push(u);
+        return { ok: true, status: 200, json: async () => ({ success: true, download: { status: 'idle' } }) };
+      }
+      if (u.includes('/api/release-install') && opts.method === 'POST') {
+        installedHash = hashB;
+        clientLocalized = true;
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            success: true,
+            installed: { tag: 'v2.39.0.1', asarPath: 'C:\\Antigravity\\resources\\app.asar', backupPath: 'C:\\bak', sha256: hashB, skipped: false }
+          })
+        };
+      }
+      if (u.includes('/api/restore') && opts.method === 'POST') {
+        clientLocalized = false;
+        return { ok: true, status: 200, json: async () => ({ success: true, logs: [] }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ success: true, download: { status: 'idle' }, releases: [], files: [], logs: [] }) };
+    }
+  });
+  await flushMicrotasks();
+
+  ctx.renderReleaseDownload({ status: 'downloading', tag: 'v2.39.0.1', receivedBytes: 50, totalBytes: 100, percent: 50 });
+  assert.equal(doc.getElementById('st-1').classList.contains('active'), true);
+  assert.equal(doc.getElementById('st-2').classList.contains('done'), false);
+
+  ctx.renderReleaseDownload({
+    status: 'completed', tag: 'v2.39.0.1', cacheId: cacheIdB,
+    receivedBytes: 100, totalBytes: 100, percent: 100, sha256: hashB, verified: true, path: 'C:\\b'
+  });
+  assert.equal(doc.getElementById('st-1').classList.contains('done'), true);
+  assert.equal(doc.getElementById('st-2').classList.contains('done'), true, '下载校验通过后第 2 步应为绿色完成态');
+  assert.equal(doc.getElementById('st-3').classList.contains('active'), false);
+  assert.equal(doc.getElementById('btn-install-cached').hidden, false);
+
+  ctx.dismissInstallFlow();
+  await flushMicrotasks();
+  assert.equal(deleteDownloadCalls.length, 1);
+  assert.equal(doc.getElementById('install-flow').hidden, true);
+
+  ctx.renderReleaseDownload({ status: 'failed', tag: 'v2.39.0.1', error: '网络中断' });
+  assert.equal(doc.getElementById('st-1').classList.contains('err'), true);
+
+  ctx.renderReleaseDownload({
+    status: 'completed', tag: 'v2.39.0', cacheId: cacheIdA,
+    receivedBytes: 100, totalBytes: 100, percent: 100, sha256: hashA, verified: true, path: 'C:\\a'
+  });
+  const installB = ctx.installReleaseCache({ cacheId: cacheIdB, tag: 'v2.39.0.1', path: 'C:\\b' });
+  await flushMicrotasks();
+  assert.equal(doc.getElementById('hero-title').textContent, '正在安装 v2.39.0.1');
+  doc.getElementById('modal-btn-confirm').dispatchClick();
+  await installB;
+  await flushMicrotasks();
+  assert.equal(doc.getElementById('st-3').classList.contains('done'), true);
+  assert.equal(doc.getElementById('btn-install-cached').hidden, true, '安装 B 完成后下方不得显示 A 的「安装已下载版本」按钮');
+
+  const restoreP = ctx.restore();
+  await flushMicrotasks();
+  doc.getElementById('modal-btn-confirm').dispatchClick();
+  await restoreP;
+  await flushMicrotasks();
+  assert.equal(doc.getElementById('install-flow').hidden, true);
+  assert.equal(doc.getElementById('hero-title').textContent, '客户端尚未汉化');
+});
+
+test('边界状态：空自定义路径清理旧状态、断连全量禁用与自动重连恢复、triggerAutoRestore 防重入', async () => {
+  let offline = false;
+  let failReleasesAndCache = false;
+  let autoRestoreCalls = 0;
+  let resolveAutoRestore;
+
+  const { ctx, doc } = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      const u = String(url);
+      if (offline) throw new TypeError('Failed to fetch');
+      if (u.includes('/api/status')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            isInstalled: true, hasBackup: true, isRunning: false,
+            asarPath: 'C:\\Antigravity\\resources\\app.asar', platform: 'win32', defaultUsername: 'Tester',
+            currentVersion: '2.38.0', releaseVersion: '2.38.0.1',
+            installedPackageVersion: '2.38.0', isLocalized: false, isUpdateOverwritten: true,
+            patchAvailable: true, patchVersion: '2.38.0', patchIsMatch: true,
+          })
+        };
+      }
+      if (u.includes('/api/releases') || u.includes('/api/release-cache')) {
+        if (failReleasesAndCache) return { ok: false, status: 500, json: async () => ({ success: false, error: '临时错误' }) };
+        return { ok: true, status: 200, json: async () => ({ success: true, releases: [], files: [], page: 1, hasMore: false }) };
+      }
+      if (u.includes('/api/auto-restore') && opts.method === 'POST') {
+        autoRestoreCalls++;
+        return new Promise(resolve => { resolveAutoRestore = resolve; });
+      }
+      return { ok: true, status: 200, json: async () => ({ success: true, download: { status: 'idle' }, logs: ['[系统] ok'] }) };
+    }
+  });
+  await flushMicrotasks();
+
+  doc.getElementById('chk-default-path').checked = false;
+  doc.getElementById('input-custom-path').value = '';
+  const pathRes = await ctx.updateStatus();
+  assert.equal(pathRes, 'missing_path');
+  assert.equal(doc.getElementById('hero-title').textContent, '请填写自定义安装目录');
+  assert.equal(doc.getElementById('rail-state').textContent, '等待配置路径');
+  assert.equal(doc.getElementById('int-client').textContent, '未配置');
+  assert.equal(doc.getElementById('update-banner').hidden, true);
+  assert.equal(doc.getElementById('btn-localize').disabled, true);
+
+  doc.getElementById('chk-default-path').checked = true;
+  await ctx.updateStatus();
+  assert.equal(doc.getElementById('btn-localize').disabled, false);
+
+  const p1 = ctx.triggerAutoRestore();
+  const p2 = ctx.triggerAutoRestore();
+  await flushMicrotasks();
+  assert.equal(autoRestoreCalls, 1, '并发点击一键恢复只允许发出 1 次请求');
+  assert.equal(doc.getElementById('hero-actions').children[0].disabled, true);
+  resolveAutoRestore({ ok: true, status: 200, json: async () => ({ success: true, result: { message: '已恢复' } }) });
+  await Promise.all([p1, p2]);
+  await flushMicrotasks();
+
+  offline = true;
+  await ctx.fetchLogs();
+  assert.equal(doc.getElementById('activity-dot').classList.contains('err'), true);
+  assert.equal(doc.getElementById('console-dot').classList.contains('err'), true);
+  assert.equal(doc.getElementById('b-cache').textContent, '未连接');
+  assert.equal(doc.getElementById('btn-localize').disabled, true);
+  assert.equal(doc.getElementById('btn-kill').disabled, true);
+  assert.equal(doc.getElementById('btn-cache').disabled, true);
+  assert.equal(doc.getElementById('quick-cache').disabled, true);
+
+  offline = false;
+  failReleasesAndCache = true;
+  await ctx.fetchLogs();
+  await flushMicrotasks();
+  assert.equal(doc.getElementById('activity-dot').classList.contains('err'), false);
+  assert.equal(doc.getElementById('b-cache').textContent, '读取失败', '缓存读取失败时不应卡在「正在读取…」');
+});
+
+test('后端 HTTP 集成：/api/status 返回 installedSha256 与 installedReleaseTag，/api/check-release 精准分离补丁与控制中心更新', async (t) => {
+  const http = require('node:http');
+  const os = require('node:os');
+  const crypto = require('node:crypto');
+  const localizerApp = require('../localize');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-ui-http-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  const resDir = path.join(tmpDir, 'resources');
+  fs.mkdirSync(resDir, { recursive: true });
+  const asarPath = path.join(resDir, 'app.asar');
+  const makeAsar = (ver, marker) => {
+    const pkg = Buffer.from(JSON.stringify({ name: 'antigravity', version: ver, marker }), 'utf8');
+    const hdr = Buffer.from(JSON.stringify({ files: { 'package.json': { size: pkg.length, offset: '0' } } }), 'utf8');
+    const pad = (4 - (hdr.length % 4)) % 4;
+    const hdrBuf = Buffer.concat([hdr, Buffer.alloc(pad)]);
+    const pickle = Buffer.alloc(16);
+    pickle.writeUInt32LE(4, 0);
+    pickle.writeUInt32LE(hdrBuf.length + 8, 4);
+    pickle.writeUInt32LE(hdrBuf.length + 4, 8);
+    pickle.writeUInt32LE(hdr.length, 12);
+    return Buffer.concat([pickle, hdrBuf, pkg]);
+  };
+
+  const localized299 = makeAsar('2.99.0', '// Antigravity 2.0 Chinese Localization Engine\n');
+  fs.writeFileSync(asarPath, localized299);
+  const expectedHash = crypto.createHash('sha256').update(localized299).digest('hex');
+
+  const origCheckLatest = localizerApp.releaseManager.checkLatestRelease;
+  const origListFiles = localizerApp.releaseManager.listFiles;
+  localizerApp.releaseManager.listFiles = async () => [{
+    cacheId: `release-v2.99.0-1-${expectedHash}`,
+    releaseId: 1, tag: 'v2.99.0', filename: 'app.asar.ready',
+    size: localized299.length, modified: false, path: asarPath,
+    sha256: expectedHash, downloadedAt: '2026-12-09T00:00:00Z'
+  }];
+  let remoteTag = 'v2.99.0';
+  localizerApp.releaseManager.checkLatestRelease = async () => ({
+    tag: remoteTag, name: remoteTag,
+    releaseUrl: `https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/tag/${remoteTag}`,
+    publishedAt: '2026-12-09T00:00:00Z', body: 'notes', source: 'api'
+  });
+
+  await new Promise(resolve => localizerApp.server.listen(0, '127.0.0.1', resolve));
+  const port = localizerApp.server.address().port;
+  t.after(async () => {
+    localizerApp.releaseManager.checkLatestRelease = origCheckLatest;
+    localizerApp.releaseManager.listFiles = origListFiles;
+    await new Promise(resolve => localizerApp.server.close(resolve));
+  });
+
+  const getJson = (reqPath) => new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port, path: reqPath, headers: { Host: `127.0.0.1:${port}` } }, res => {
+      let body = '';
+      res.on('data', c => { body += c; });
+      res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(body) }));
+    }).on('error', reject);
+  });
+
+  const qs = `useDefault=false&customPath=${encodeURIComponent(tmpDir)}`;
+  const st = await getJson(`/api/status?${qs}`);
+  assert.equal(st.status, 200);
+  assert.equal(st.body.installedSha256, expectedHash);
+  assert.equal(st.body.installedReleaseTag, 'v2.99.0');
+
+  const chk1 = await getJson(`/api/check-release?${qs}`);
+  assert.equal(chk1.body.controlCenterHasUpdate, true);
+  assert.equal(chk1.body.patchHasUpdate, false);
+  assert.equal(chk1.body.hasUpdate, false);
+  assert.equal(chk1.body.installedReleaseTag, 'v2.99.0');
+
+  remoteTag = 'v2.99.0.1';
+  const chk2 = await getJson(`/api/check-release?${qs}`);
+  assert.equal(chk2.body.patchHasUpdate, true);
+  assert.equal(chk2.body.hasUpdate, true);
+
+  remoteTag = 'v2.100.0';
+  const chk3 = await getJson(`/api/check-release?${qs}`);
+  assert.equal(chk3.body.controlCenterHasUpdate, true);
+  assert.equal(chk3.body.patchHasUpdate, false);
+  assert.equal(chk3.body.hasUpdate, false);
+
+  // 未汉化客户端与缺失客户端不应把可安装补丁或新版脚本误报为 patchHasUpdate
+  const unlocalized299 = makeAsar('2.99.0', 'official-english-asar');
+  fs.writeFileSync(asarPath, unlocalized299);
+  remoteTag = 'v2.99.0';
+  const chkUnloc = await getJson(`/api/check-release?${qs}`);
+  assert.equal(chkUnloc.body.patchHasUpdate, false);
+  assert.equal(chkUnloc.body.hasUpdate, false);
+
+  const missingQs = `useDefault=false&customPath=${encodeURIComponent(path.join(tmpDir, 'non-existent'))}`;
+  const chkMissing = await getJson(`/api/check-release?${missingQs}`);
+  assert.equal(chkMissing.body.patchHasUpdate, false);
+  assert.equal(chkMissing.body.hasUpdate, false);
+  assert.equal(chkMissing.body.controlCenterHasUpdate, true);
+});
+
+test('审核回归：孤立缓存卡片正确渲染状态徽章、哈希不一致时不误判已安装、retryConnection 不重复请求 /api/status', async () => {
+  const hashInstalled = 'a'.repeat(64);
+  const hashOther = 'b'.repeat(64);
+  const cacheIdOther = `release-v2.39.0-99-${hashOther}`;
+  let currentInstalledHash = hashOther;
+  let statusCalls = 0;
+
+  const { ctx, doc } = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/api/status')) {
+        statusCalls++;
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            isInstalled: true, hasBackup: true, isRunning: false,
+            asarPath: 'C:\\Antigravity\\resources\\app.asar', platform: 'win32', defaultUsername: 'Tester',
+            currentVersion: '2.38.0', releaseVersion: '2.38.0.1',
+            installedPackageVersion: '2.39.0', isLocalized: true, isUpdateOverwritten: false,
+            installedSha256: currentInstalledHash, installedReleaseTag: null,
+            patchAvailable: false, patchVersion: null, patchIsMatch: false,
+          })
+        };
+      }
+      if (u.includes('/api/release-install') && opts.method === 'POST') {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            success: true,
+            installed: { tag: 'v2.39.0', asarPath: 'C:\\Antigravity\\resources\\app.asar', backupPath: 'C:\\bak', sha256: hashOther, skipped: false }
+          })
+        };
+      }
+      if (u.includes('/api/release-cache')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            success: true,
+            files: [
+              {
+                cacheId: cacheIdOther, releaseId: 99, tag: 'v2.39.0',
+                filename: 'app.asar.ready', size: 1000, modified: false,
+                path: 'C:\\cache\\other.ready', sha256: hashOther, downloadedAt: '2026-12-09T00:00:00Z'
+              },
+              {
+                cacheId: `release-v2.38.0-88-${'c'.repeat(64)}`, releaseId: 88, tag: 'v2.38.0',
+                filename: 'app.asar.ready', size: 1000, modified: true,
+                path: 'C:\\cache\\broken.ready', sha256: 'c'.repeat(64), downloadedAt: '2026-12-08T00:00:00Z'
+              }
+            ]
+          })
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ success: true, releases: [], download: { status: 'idle' }, logs: [] }) };
+    }
+  });
+  await flushMicrotasks();
+
+  ctx.switchTab('releases', { filter: 'cached' });
+  const cards = doc.getElementById('rel-list').children;
+  assert.equal(cards.length, 2);
+  assert.ok(cards[0].textContent.includes('v2.39.0') && cards[0].textContent.includes('当前已安装'));
+  assert.ok(cards[1].textContent.includes('v2.38.0') && cards[1].textContent.includes('缓存异常'));
+
+  const installP = ctx.installReleaseCache({ cacheId: cacheIdOther, tag: 'v2.39.0', path: 'C:\\cache\\other.ready' });
+  await flushMicrotasks();
+  doc.getElementById('modal-btn-confirm').dispatchClick();
+  await installP;
+  await flushMicrotasks();
+
+  currentInstalledHash = hashInstalled;
+  await ctx.updateStatus();
+  const cardsAfter = doc.getElementById('rel-list').children;
+  assert.ok(cardsAfter[0].textContent.includes('已缓存'));
+  assert.equal(cardsAfter[0].textContent.includes('当前已安装'), false, '哈希不一致时即使 cacheId 曾安装过也不得误标「当前已安装」');
+
+  statusCalls = 0;
+  await ctx.retryConnection();
+  await flushMicrotasks();
+  assert.equal(statusCalls, 1, 'retryConnection 不应重复调用 /api/status');
+});
+
+test('边界文案自洽：未汉化与未检测到客户端不误报「发现新版补丁」或「已是最新」', async () => {
+  const buildStatusEnv = ({ isInstalled, isLocalized, clientVer, releases, latestVersion, scriptVer = '2.39.0' }) => createHarness({
+    fetchImpl: async (url) => {
+      const u = String(url);
+      if (u.includes('/api/status')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            isInstalled, hasBackup: false, isRunning: false,
+            asarPath: isInstalled ? 'C:\\Antigravity\\resources\\app.asar' : '',
+            platform: 'win32', defaultUsername: 'Tester',
+            currentVersion: scriptVer, releaseVersion: scriptVer,
+            installedPackageVersion: isInstalled ? clientVer : null,
+            isLocalized, isUpdateOverwritten: false,
+            installedSha256: null, installedReleaseTag: null, installedCacheId: null,
+            patchAvailable: false, patchVersion: null, patchIsMatch: false,
+          })
+        };
+      }
+      if (u.includes('/api/releases')) {
+        return { ok: true, status: 200, json: async () => ({ success: true, releases, page: 1, hasMore: false, source: 'api' }) };
+      }
+      if (u.includes('/api/check-release')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            success: true, currentVersion: scriptVer, releaseVersion: scriptVer,
+            latestVersion, hasUpdate: false, patchHasUpdate: false,
+            controlCenterHasUpdate: latestVersion !== scriptVer,
+          })
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ success: true, files: [], download: { status: 'idle' }, logs: [] }) };
+    }
+  });
+
+  // 场景 1：已安装未汉化 + 有适配补丁 -> 显示「可安装汉化补丁」，静默检查不弹窗，手动检查明确提示可安装
+  const env1 = buildStatusEnv({
+    isInstalled: true, isLocalized: false, clientVer: '2.39.0', latestVersion: '2.39.0',
+    releases: [{ id: 1, tag: 'v2.39.0', name: 'v2.39.0', prerelease: false, publishedAt: '2026-12-09T00:00:00Z', body: '', asset: { size: 1000 } }]
+  });
+  await flushMicrotasks();
+  assert.equal(env1.doc.getElementById('version-display').textContent, '可安装汉化补丁 v2.39.0（控制中心 v2.39.0）');
+  assert.equal(env1.doc.getElementById('nav-dot').hidden, false);
+  env1.doc.getElementById('snack-msg').textContent = '';
+  await env1.ctx.checkReleaseUpdate(true);
+  assert.equal(env1.doc.getElementById('snack-msg').textContent, '', '未汉化客户端静默检查不应弹出「发现新版补丁」');
+  await env1.ctx.checkReleaseUpdate(false);
+  assert.equal(env1.doc.getElementById('snack-msg').textContent, '检测到适配当前客户端的中文补丁 v2.39.0，可立即安装。');
+
+  // 场景 2：已安装未汉化 + 暂无适配补丁 -> 手动检查不误报「已是最新可用版本」
+  const env2 = buildStatusEnv({
+    isInstalled: true, isLocalized: false, clientVer: '2.40.0', latestVersion: '2.39.0',
+    releases: [{ id: 1, tag: 'v2.39.0', name: 'v2.39.0', prerelease: false, publishedAt: '2026-12-09T00:00:00Z', body: '', asset: { size: 1000 } }]
+  });
+  await flushMicrotasks();
+  assert.equal(env2.doc.getElementById('nav-dot').hidden, true);
+  await env2.ctx.checkReleaseUpdate(false);
+  assert.equal(env2.doc.getElementById('snack-msg').textContent, '当前客户端尚未汉化，暂未发现适配当前版本的在线补丁');
+
+  // 场景 3：未检测到客户端 + 脚本有新版 -> 顶部仅提示控制中心新版，手动检查不误报「已是最新」
+  const env3 = buildStatusEnv({
+    isInstalled: false, isLocalized: false, clientVer: null, latestVersion: '2.39.0', scriptVer: '2.38.0.1',
+    releases: [{ id: 1, tag: 'v2.39.0', name: 'v2.39.0', prerelease: false, publishedAt: '2026-12-09T00:00:00Z', body: '', asset: { size: 1000 } }]
+  });
+  await flushMicrotasks();
+  await env3.ctx.checkReleaseUpdate(true);
+  assert.equal(env3.doc.getElementById('version-display').textContent, '控制中心 v2.38.0.1（新版 v2.39.0）');
+  assert.equal(env3.doc.getElementById('nav-dot').hidden, true);
+  await env3.ctx.checkReleaseUpdate(false);
+  assert.equal(env3.doc.getElementById('snack-msg').textContent, '未检测到客户端；GitHub 最新版本为 v2.39.0');
 });

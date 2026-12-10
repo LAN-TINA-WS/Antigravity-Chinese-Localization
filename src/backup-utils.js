@@ -1,12 +1,14 @@
 'use strict';
 
 const fs = require('fs');
+const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
 const { readAsarPackageVersion, readAsarHeader, resolveAsarEntry } = require('../asar-version');
 
 const LOCALIZED_CACHE_MAX = 128;
 const localizedAsarCache = new Map();
+const sha256Cache = new Map();
 const MARKER_ENGINE = Buffer.from('// Antigravity 2.0 Chinese Localization Engine');
 const MARKER_MENU = Buffer.from('menuTranslationMap');
 const MARKER_DOM = Buffer.from('DOM_TRANSLATOR_INJECTION');
@@ -26,12 +28,64 @@ function normalizeVersion(ver) {
   return ver.trim().replace(/^[vV]/, '');
 }
 
+function baseClientVersion(ver) {
+  const clean = normalizeVersion(ver);
+  if (!clean) return '';
+  const core = clean.split('-', 2)[0];
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:\.\d+)*$/.exec(core);
+  if (!m) return '';
+  return `${Number(m[1])}.${Number(m[2])}.${Number(m[3])}`;
+}
+
 async function hashFile(filePath) {
   const hash = crypto.createHash('sha256');
   for await (const chunk of fs.createReadStream(filePath)) {
     hash.update(chunk);
   }
   return hash.digest('hex');
+}
+
+async function getAsarSha256Cached(filePath) {
+  if (typeof filePath !== 'string' || !filePath) return null;
+  const resolved = path.resolve(filePath);
+  try {
+    const stat = await fsp.lstat(resolved);
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      sha256Cache.delete(resolved);
+      return null;
+    }
+    const cached = sha256Cache.get(resolved);
+    if (cached &&
+        cached.size === stat.size &&
+        cached.mtimeMs === stat.mtimeMs &&
+        cached.ctimeMs === stat.ctimeMs) {
+      sha256Cache.delete(resolved);
+      sha256Cache.set(resolved, cached);
+      return cached.sha256;
+    }
+    const sha256 = await hashFile(resolved);
+    const postStat = await fsp.lstat(resolved);
+    if (postStat.isFile() && !postStat.isSymbolicLink() &&
+        postStat.size === stat.size &&
+        postStat.mtimeMs === stat.mtimeMs &&
+        postStat.ctimeMs === stat.ctimeMs) {
+      if (sha256Cache.has(resolved)) {
+        sha256Cache.delete(resolved);
+      } else if (sha256Cache.size >= LOCALIZED_CACHE_MAX) {
+        sha256Cache.delete(sha256Cache.keys().next().value);
+      }
+      sha256Cache.set(resolved, {
+        size: postStat.size,
+        mtimeMs: postStat.mtimeMs,
+        ctimeMs: postStat.ctimeMs,
+        sha256
+      });
+    }
+    return sha256;
+  } catch (_) {
+    sha256Cache.delete(resolved);
+    return null;
+  }
 }
 
 function scanFdRangeForMarkers(fd, startOffset, byteLength) {
@@ -269,9 +323,11 @@ function findValidOfficialBackup({ resourcesDir, targetVersion, isLocalizedAsar 
 
 module.exports = {
   normalizeVersion,
+  baseClientVersion,
   isBackupFilename,
   listBackupCandidates,
   findValidOfficialBackup,
   isLocalizedAsar,
-  hashFile
+  hashFile,
+  getAsarSha256Cached
 };

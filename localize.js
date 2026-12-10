@@ -11,7 +11,7 @@ const { createReleaseManager } = require('./release-manager');
 const { createPackageInstaller } = require('./package-installer');
 const { isAppRunningStrict, stopAntigravityProcesses } = require('./process-check');
 const { readAsarPackageVersion } = require('./asar-version');
-const { findValidOfficialBackup } = require('./src/backup-utils');
+const { findValidOfficialBackup, getAsarSha256Cached, baseClientVersion } = require('./src/backup-utils');
 const {
   httpError,
   isValidLoopbackHostHeader,
@@ -2686,6 +2686,40 @@ function readIndexHtmlTemplate() {
   return content;
 }
 
+async function resolveInstalledPatchInfo(asarPath, { allowReleaseTag = true } = {}) {
+  const result = {
+    installedSha256: null,
+    installedReleaseTag: null,
+    installedCacheId: null,
+  };
+  if (!asarPath) return result;
+  const sha256 = await getAsarSha256Cached(asarPath);
+  if (!sha256) return result;
+  result.installedSha256 = sha256;
+  if (!allowReleaseTag) return result;
+
+  try {
+    const cachedFiles = await releaseManager.listFiles();
+    const matched = cachedFiles.find(
+      (item) => !item.modified && item.sha256 && item.sha256.toLowerCase() === sha256
+    );
+    if (matched) {
+      result.installedReleaseTag = matched.tag || null;
+      result.installedCacheId = matched.cacheId || null;
+      return result;
+    }
+  } catch (_) {}
+
+  try {
+    const readySha256 = await getAsarSha256Cached(path.join(WORKSPACE_DIR, 'app.asar.ready'));
+    if (readySha256 && readySha256 === sha256) {
+      result.installedReleaseTag = `v${RELEASE_VERSION}`;
+    }
+  } catch (_) {}
+
+  return result;
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const activeAddr = server.address();
@@ -2757,6 +2791,12 @@ const server = http.createServer(async (req, res) => {
       });
       const hasBackup = Boolean(backupInfo.match);
       const backupPath = backupInfo.match ? backupInfo.match.path : path.join(resourcesDir, 'app.asar.bak');
+      let patchInfo = { installedSha256: null, installedReleaseTag: null, installedCacheId: null };
+      if (isInstalled) {
+        try {
+          patchInfo = await resolveInstalledPatchInfo(asarPath, { allowReleaseTag: isLocalized });
+        } catch (_) {}
+      }
 
       try {
         const patch = await findAvailablePatch({
@@ -2777,6 +2817,9 @@ const server = http.createServer(async (req, res) => {
           installedPackageVersion,
           isLocalized,
           isUpdateOverwritten,
+          installedSha256: patchInfo.installedSha256,
+          installedReleaseTag: patchInfo.installedReleaseTag,
+          installedCacheId: patchInfo.installedCacheId,
           patchAvailable: Boolean(patch),
           patchVersion: patch ? patch.version : null,
           patchIsMatch: patch ? patch.isMatch : false,
@@ -2795,6 +2838,9 @@ const server = http.createServer(async (req, res) => {
           installedPackageVersion,
           isLocalized,
           isUpdateOverwritten,
+          installedSha256: patchInfo.installedSha256,
+          installedReleaseTag: patchInfo.installedReleaseTag,
+          installedCacheId: patchInfo.installedCacheId,
           patchAvailable: false,
           patchVersion: null,
           patchIsMatch: false,
@@ -2947,13 +2993,59 @@ const server = http.createServer(async (req, res) => {
         const latest = await releaseManager.checkLatestRelease();
         const latestTag = latest.tag || '';
         const cleanLatest = latestTag.replace(/^[vV]/, '');
-        const hasUpdate = compareVersions(cleanLatest, RELEASE_VERSION) > 0;
+        const controlCenterHasUpdate = compareVersions(cleanLatest, RELEASE_VERSION) > 0;
+
+        let isInstalled = false;
+        let installedPackageVersion = null;
+        let isLocalized = false;
+        let installedReleaseTag = null;
+        try {
+          const username = urlObj.searchParams.get('username') || '';
+          const useDefault = urlObj.searchParams.get('useDefault') !== 'false';
+          const customPath = urlObj.searchParams.get('customPath') || '';
+          if (useDefault || customPath.trim()) {
+            const appDir = getAppDir(username, useDefault, customPath);
+            const resourcesDir = getResourcesDir(appDir);
+            const asarPath = path.join(resourcesDir, 'app.asar');
+            isInstalled = fs.existsSync(asarPath);
+            if (isInstalled) {
+              installedPackageVersion = readAsarPackageVersion(asarPath);
+              isLocalized = isLocalizedAsar(asarPath);
+              if (isLocalized) {
+                const patchInfo = await resolveInstalledPatchInfo(asarPath);
+                installedReleaseTag = patchInfo.installedReleaseTag;
+              }
+            }
+          }
+        } catch (_) {}
+
+        let patchHasUpdate = false;
+        if (isInstalled && isLocalized) {
+          const clientBase = baseClientVersion(installedPackageVersion);
+          const latestBase = baseClientVersion(cleanLatest);
+          const sameBase = !clientBase || !latestBase || clientBase === latestBase;
+          if (!sameBase) {
+            patchHasUpdate = false;
+          } else if (installedReleaseTag) {
+            patchHasUpdate = compareVersions(cleanLatest, installedReleaseTag) > 0;
+          } else if (installedPackageVersion) {
+            patchHasUpdate = compareVersions(cleanLatest, installedPackageVersion) > 0 && controlCenterHasUpdate;
+          } else {
+            patchHasUpdate = controlCenterHasUpdate;
+          }
+        }
+        const hasUpdate = patchHasUpdate;
+
         sendJson(res, 200, {
           success: true,
           currentVersion: CURRENT_VERSION,
           releaseVersion: RELEASE_VERSION,
           latestVersion: cleanLatest,
           hasUpdate,
+          patchHasUpdate,
+          controlCenterHasUpdate,
+          installedPackageVersion,
+          installedReleaseTag,
           releaseName: latest.name || latestTag,
           releaseUrl: latest.releaseUrl,
           publishedAt: latest.publishedAt || '',
@@ -3154,5 +3246,6 @@ module.exports = {
   packAsar,
   runLocalizationWorkflow,
   runRestoreWorkflow,
+  releaseManager,
   server,
 };
