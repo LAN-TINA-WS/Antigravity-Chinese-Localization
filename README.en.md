@@ -227,11 +227,11 @@ For complete architectural details on binary trade-offs, history pruning, and dy
 
 ---
 
-## 5,000+ Stars Milestone & Growth History
+## 6,000+ Stars Milestone & Growth History
 
-> **December 6, 2026 at 15:59 CST**: This project officially crossed **5,000 Stars** (`5,950+` Stars, displaying `6k` on GitHub / nearly `300K` total downloads), right alongside **Gemini's 3rd Birthday (2023–2026)**! After reaching 1,000 Stars in 175 days (May 25 – Nov 16, 2026) and transitioning to **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)**, the community doubled to 2,000 Stars in 8.8 days, surged past 3,000 Stars in 45.7 hours, crossed 4,000 Stars in 3.25 days, added another +1,000 Stars past 5,000 in just **5.82 days (139.8 hours)**, and surged right up to the 6,000-Star threshold within 4 more days. Huge thanks to every contributor and stargazer — join the conversation in [GitHub Discussions](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions).
+> **December 10, 2026 at 16:52 CST**: This project officially crossed **6,000 Stars** (`6,200+` Stars / `318K+` total downloads)! After reaching 1,000 Stars on Nov 16, 2026 and transitioning to **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)**, the community crossed 2K (8.8 days), 3K (45.7 hours), 4K (3.25 days), 5K (5.82 days), and then surged past 6,000 Stars in just **3.96 days (94.9 hours)** while surpassing 318K cumulative downloads. Huge thanks to every contributor and stargazer — join the conversation in [GitHub Discussions](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions).
 
-![Antigravity-Chinese-Localization 5,000+ Stars Milestone Growth Curve](docs/star_history_light.png)
+![Antigravity-Chinese-Localization 6,000+ Stars Milestone Growth Curve](docs/star_history_light.png)
 
 > Vector chart archive: [docs/star_history_light.svg](docs/star_history_light.svg) · Full timestamp dataset: [docs/stargazers.json](docs/stargazers.json)
 

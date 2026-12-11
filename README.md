@@ -229,11 +229,11 @@ git clone --depth=1 https://github.com/antigravity-cn-community/Antigravity-Chin
 
 ---
 
-## 5,000+ Stars 五千星里程碑与 Star 增长趋势
+## 6,000+ Stars 六千星里程碑与 Star 增长趋势
 
-> **2026 年 12 月 6 日 15:59（北京时间）**：项目正式突破 **5,000 Stars**（当前 `5,950+` Stars、GitHub 已显示 `6k` / 近 `300K` 累计下载）新里程碑，恰逢 **Gemini 三周年生日（2023.12 - 2026.12）** 双喜临门！自 2026-05-25 第 1 颗星起历时 175 天于 11 月 16 日突破千星并迁入开源社区组织 **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)** 联合运营后，仅用 8.8 天翻倍破双千、45.7 小时冲上 3,000 Stars、3.25 天站上 4,000 Stars，随后在 **5.82 天（139.8 小时）** 内再涨 +1,000 星正式跨越 5K 大关，并在 4 天内强势冲向 6,000 Stars。感谢每一位点星、提 PR 与反馈问题的社区伙伴，欢迎前往 [Discussions 社区讨论区](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions) 参与交流。
+> **2026 年 12 月 10 日 16:52（北京时间）**：项目正式突破 **6,000 Stars**（当前 `6,200+` Stars / `318K+` 累计下载）新里程碑！自 2026-05-25 第 1 颗星起航、11 月 16 日突破千星并迁入开源社区组织 **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)** 联合运营后，先后跨越 2K（8.8 天）、3K（45.7 小时）、4K（3.25 天）、5K（5.82 天），随后仅用 **3.96 天（94.9 小时）** 再涨 +1,000 星正式站上 6K 新高度，累计下载同步突破 31.8 万次。感谢每一位点星、提 PR 与反馈问题的社区伙伴，欢迎前往 [Discussions 社区讨论区](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions) 参与交流。
 
-![Antigravity-Chinese-Localization 5,000+ Stars 五千星里程碑历史增长曲线](docs/star_history_light.png)
+![Antigravity-Chinese-Localization 6,000+ Stars 六千星里程碑历史增长曲线](docs/star_history_light.png)
 
 > 矢量图表存档：[docs/star_history_light.svg](docs/star_history_light.svg) · 全量时间戳数据：[docs/stargazers.json](docs/stargazers.json)
 
