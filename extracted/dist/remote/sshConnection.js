@@ -81,8 +81,6 @@ const STOP_TIMEOUT_MS = 10000;
 const MINT_TIMEOUT_MS = 10000;
 /** How long a failed mint gives a drop to show before blaming the server. */
 const MINT_DROP_GRACE_MS = 500;
-/** remoteActivity(): an answer from memory. */
-const ACTIVITY_TIMEOUT_MS = 10000;
 /** callRemoteLs()'s defaults. */
 const RPC_TIMEOUT_MS = 20000;
 const MAX_RPC_ANSWER_BYTES = 16 * 1024 * 1024;
@@ -598,39 +596,6 @@ class SshConnection extends events_1.EventEmitter {
         }
         this.log(`The Antigravity server gave no UI token: ${why}.`);
         throw new types_1.RemoteError('UNKNOWN', `${this.label} 上的 Antigravity 服务端未向此窗口提供登录令牌 (${why})。`, { explainsItself: true });
-    }
-    /**
-     * What a stop of the remote LS would end, as far as it tells: its loaded
-     * trajectories (GetAllCascadeTrajectories, subagents and hidden ones
-     * included) and its open terminals (ListTerminals), asked at once. Any
-     * trajectory may run an agent or a background task, as that RPC doesn't say
-     * which (it never sets notFullyIdle, hasActivity or backgroundTaskCount,
-     * and its status is only the parent's loop), and any terminal may run a
-     * job. So only none of either means a stop ends nothing the LS knows of.
-     * A count is undefined if it can't tell (an error, a timeout, or an answer
-     * that isn't one).
-     */
-    async remoteActivity() {
-        const [trajectories, terminals] = await Promise.all([
-            this.askRemoteLs('GetAllCascadeTrajectories', 'conversations', countTrajectories),
-            this.askRemoteLs('ListTerminals', 'open terminals', countTerminals),
-        ]);
-        return { trajectories, terminals };
-    }
-    /** `method` with `{}`, read by `read`; undefined (logged) if it can't tell. */
-    async askRemoteLs(method, what, read) {
-        try {
-            const { status, body } = await this.callRemoteLs(method, {}, { timeoutMs: ACTIVITY_TIMEOUT_MS });
-            const value = status === 200 ? read(body) : undefined;
-            if (value === undefined) {
-                this.log(`Can't tell whether the Antigravity server has ${what} (HTTP ${status}).`);
-            }
-            return value;
-        }
-        catch (err) {
-            this.log(`Can't tell whether the Antigravity server has ${what}: ${errorMessage(err)}`);
-            return undefined;
-        }
     }
     /**
      * Whether the remote LS answers its /healthz through the tunnel within
@@ -1645,26 +1610,6 @@ function toRemoteError(err) {
 }
 function errorMessage(err) {
     return err instanceof Error ? err.message : String(err);
-}
-function isRecord(value) {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-/** GetAllCascadeTrajectories' answer: how many; undefined if it isn't one. */
-function countTrajectories(body) {
-    // Proto3 JSON leaves an empty map out; the proto name must not read as one.
-    const summaries = isRecord(body)
-        ? (body.trajectorySummaries ?? body.trajectory_summaries ?? {})
-        : undefined;
-    return isRecord(summaries) ? Object.keys(summaries).length : undefined;
-}
-/** ListTerminals' answer: how many are open; undefined if it isn't one. */
-function countTerminals(body) {
-    if (!isRecord(body)) {
-        return undefined;
-    }
-    // Proto3 JSON leaves an empty list out.
-    const terminals = body.terminals ?? [];
-    return Array.isArray(terminals) ? terminals.length : undefined;
 }
 /** The body as text; fails past `max` bytes (the remote is untrusted). */
 async function readTextCapped(res, max) {

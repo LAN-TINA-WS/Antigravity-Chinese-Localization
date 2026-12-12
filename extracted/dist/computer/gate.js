@@ -16,10 +16,12 @@
  * macOS, `enable-agy-hub-cua-windows` on Windows. Neither OS reads the
  * other's flag, and an OS without a flag is always off.
  *
- * The decision is needed before app ready (the loopback WebRTC switch) and is
- * read once at startup, so it cannot wait for the LS: the server value takes
- * effect on the launch after the Hub first sees it, and a flag turned off
- * stops computer use from the launch after the next poll that sees it off.
+ * Evaluated at startup and re-evaluated live whenever src/mendelFlagSync.ts or
+ * Developer Settings updates app storage (src/main.ts): on Insiders (or when
+ * already enabled at startup), the loopback WebRTC switch and viewer allowlist
+ * are configured before app ready so computer use activates live on the first
+ * Mendel poll and tears down live when turned off, while Stable keeps WebRTC
+ * untouched until enabled and picked up on launch.
  *
  * Storage is renderer-writable, so this is a convenience gate, not a security
  * boundary: the LS's own flag, per-app consent and the macOS TCC grants stay

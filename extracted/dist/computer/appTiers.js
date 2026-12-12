@@ -14,7 +14,7 @@
  * - `normal`: everything else.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.BUNDLE_ID_RE = exports.NEVER_ALWAYS_BUNDLE_IDS = exports.BROWSER_WEB_APP_PREFIXES = exports.BROWSER_BUNDLE_PREFIXES = exports.BROWSER_BUNDLE_IDS = exports.HARD_DENIED_BUNDLE_PREFIXES = exports.HARD_DENIED_BUNDLE_IDS = void 0;
+exports.BUNDLE_ID_RE = exports.NEVER_ALWAYS_BUNDLE_IDS = exports.HARD_DENIED_SYSTEM_UTILITY_BUNDLE_IDS = exports.BROWSER_WEB_APP_PREFIXES = exports.BROWSER_BUNDLE_PREFIXES = exports.BROWSER_BUNDLE_IDS = exports.HARD_DENIED_BUNDLE_PREFIXES = exports.HARD_DENIED_BUNDLE_IDS = void 0;
 exports.appTierOf = appTierOf;
 /**
  * Mirrors desktop-helper/Confinement.swift `denyBundleIds` (lowercased):
@@ -116,14 +116,21 @@ exports.BROWSER_WEB_APP_PREFIXES = [
     'com.kagi.kagimacOS.WebApp.',
     'com.kagi.orion.WebApp.',
 ].map((b) => b.toLowerCase());
+/**
+ * System archive-expansion and disk-image mounter utilities that stay denied
+ * across Hub and helper confinement (mirrors desktop-helper/Confinement.swift
+ * `denySystemUtilityBundleIds` alongside the vendored golden `denyBundleIds`).
+ */
+exports.HARD_DENIED_SYSTEM_UTILITY_BUNDLE_IDS = new Set(['com.apple.archiveutility', 'com.apple.DiskImageMounter'].map((b) => b.toLowerCase()));
 /** Apps that are never "Always" besides browsers. */
 exports.NEVER_ALWAYS_BUNDLE_IDS = new Set(['com.apple.mail', 'com.apple.MobileSMS', 'com.apple.finder'].map((b) => b.toLowerCase()));
 /** A bundle id as macOS allows it (reverse DNS; no spaces or controls). */
-exports.BUNDLE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$/;
+exports.BUNDLE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/;
 /** Pure: the tier of a bundle id (case-insensitive, like macOS). */
 function appTierOf(bundleId) {
     const b = bundleId.toLowerCase();
     if (exports.HARD_DENIED_BUNDLE_IDS.has(b) ||
+        exports.HARD_DENIED_SYSTEM_UTILITY_BUNDLE_IDS.has(b) ||
         exports.HARD_DENIED_BUNDLE_PREFIXES.some((p) => b.startsWith(p)) ||
         exports.BROWSER_BUNDLE_IDS.has(b) ||
         exports.BROWSER_BUNDLE_PREFIXES.some((p) => b.startsWith(p)) ||

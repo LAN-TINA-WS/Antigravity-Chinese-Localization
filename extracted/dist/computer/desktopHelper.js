@@ -76,8 +76,12 @@ async function probeHelperOnce(binaryPath, env, run = runFile, opts = {}) {
     }
     return { ...p, ok: true };
 }
-/** Media fd backlog above which writeMedia drops instead of buffering. */
-exports.MAX_MEDIA_BACKLOG_BYTES = 2 * 1024 * 1024;
+/**
+ * Media fd backlog above which writeMedia drops instead of buffering (8 MiB,
+ * matched to MAX_FRAME_PAYLOAD_BYTES so multi-viewer / multi-stream 2560 px
+ * IDR keyframe bursts pass without spurious drops while keeping memory bounded).
+ */
+exports.MAX_MEDIA_BACKLOG_BYTES = 8 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 20000;
 const MAX_RESTART_DELAY_MS = 10000;
 class DesktopHelper extends events_1.EventEmitter {
@@ -114,15 +118,17 @@ class DesktopHelper extends events_1.EventEmitter {
     }
     /**
      * Writes bytes to the child's fd 3 (`mediaOut`). False, and nothing
-     * written, when the child isn't running or its pipe is backed up: media is
-     * dropped rather than queued.
+     * written, when the child isn't running or appending `buf` would push the
+     * queued backlog past {@link MAX_MEDIA_BACKLOG_BYTES}: media is dropped
+     * rather than buffered beyond the cap, while a single valid record up to
+     * {@link MAX_MEDIA_BACKLOG_BYTES} on an empty queue is admitted.
      */
     writeMedia(buf) {
         const out = this.mediaPipe;
         if (!out || out.destroyed || !out.writable) {
             return false;
         }
-        if (out.writableLength > exports.MAX_MEDIA_BACKLOG_BYTES) {
+        if (out.writableLength + buf.byteLength > exports.MAX_MEDIA_BACKLOG_BYTES) {
             return false;
         }
         out.write(buf);
@@ -283,7 +289,7 @@ class DesktopHelper extends events_1.EventEmitter {
             this.pending.delete(id);
         }
     }
-    call(op, args = {}, timeoutMs = DEFAULT_TIMEOUT_MS) {
+    call(op, args = {}, timeoutMs = DEFAULT_TIMEOUT_MS, opts) {
         if (this.stopped) {
             return Promise.resolve({
                 ok: false,
@@ -291,18 +297,30 @@ class DesktopHelper extends events_1.EventEmitter {
                 error: 'ACTION_FAILED: desktop helper stopped',
             });
         }
+        if (opts?.onlyIfRunning && !this.running) {
+            return Promise.resolve({
+                ok: false,
+                error_code: 'ACTION_FAILED',
+                reason: 'HELPER_NOT_RUNNING',
+                error: 'ACTION_FAILED: desktop helper not running',
+            });
+        }
         const proc = this.ensureStarted();
         const id = this.nextId++;
+        const softTimeout = opts?.softTimeout === true;
         return new Promise((resolve) => {
             const timer = setTimeout(() => {
                 this.pending.delete(id);
                 resolve({
                     ok: false,
                     error_code: 'ACTION_FAILED',
+                    ...(softTimeout ? { reason: 'SOFT_TIMEOUT' } : {}),
                     error: `ACTION_FAILED: helper op '${op}' timed out after ${timeoutMs}ms`,
                 });
-                // A wedged helper would serialize every later op behind this one.
-                proc.kill('SIGKILL');
+                if (!softTimeout) {
+                    // A wedged helper would serialize every later op behind this one.
+                    proc.kill('SIGKILL');
+                }
             }, timeoutMs);
             this.pending.set(id, { resolve, timer });
             proc.stdin.write(JSON.stringify({ ...args, id, op }) + '\n');

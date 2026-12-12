@@ -46,19 +46,28 @@ exports.disconnectedPageAction = disconnectedPageAction;
  * #fragment links.)
  */
 const crypto = __importStar(require("crypto"));
+const customWindowControls_1 = require("../customWindowControls");
 /** Origin of the buttons' links; `.invalid` names never resolve. */
 const ACTION_ORIGIN = 'https://agy-ssh.invalid';
-const BUTTON_LABELS = {
+const BODY_BUTTON_LABELS = {
     reconnect: '重新连接',
     stop: '停止服务端',
     close: '关闭',
 };
-/** The page's buttons, in order; only these can be pressed on it. */
-function actionsOf(page) {
+function hasWindowControls(page) {
+    return page.drawWindowControls === true;
+}
+/** The page's body buttons, in order. */
+function bodyActionsOf(page) {
     if (page.state !== 'disconnected') {
         return ['close'];
     }
     return page.canStop ? ['reconnect', 'stop', 'close'] : ['reconnect', 'close'];
+}
+/** All actions allowed on the page (body buttons plus window controls). */
+function actionsOf(page) {
+    const body = bodyActionsOf(page);
+    return hasWindowControls(page) ? [...body, 'minimize', 'maximize'] : body;
 }
 const HTML_ESCAPES = {
     '&': '&amp;',
@@ -103,9 +112,12 @@ function disconnectedPageUrl(page, token) {
                 : `智能体将在 ${host} 上继续运行（除非其服务端已停止）。`;
     const action = (name) => `${ACTION_ORIGIN}/${name}?page=${encodeURIComponent(token)}`;
     const spinner = connecting ? '<div class="spinner"></div>' : '';
-    const buttons = actionsOf(page)
-        .map((name) => `<a class="button${name === 'reconnect' ? ' primary' : ''}" href="${action(name)}">${BUTTON_LABELS[name]}</a>`)
+    const buttons = bodyActionsOf(page)
+        .map((name) => `<a class="button${name === 'reconnect' ? ' primary' : ''}" href="${action(name)}">${BODY_BUTTON_LABELS[name]}</a>`)
         .join('');
+    const { style: windowControlsStyle, markup: windowControlsMarkup } = hasWindowControls(page)
+        ? (0, customWindowControls_1.windowControlsHtml)(fg, action)
+        : { style: '', markup: '' };
     const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -132,10 +144,11 @@ function disconnectedPageUrl(page, token) {
     border-radius: 50%; animation: spin 1s linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }${windowControlsStyle}
 </style>
 </head>
 <body>
+  ${windowControlsMarkup}
   ${spinner}
   <h1>${heading}</h1>
   ${details.map((d) => `<p>${escapeHtml(d)}</p>`).join('\n  ')}
@@ -143,6 +156,7 @@ function disconnectedPageUrl(page, token) {
   <div class="buttons">${buttons}</div>
 </body>
 </html>`;
+    // eslint-disable-next-line no-restricted-syntax -- draws custom window controls via windowControlsHtml when drawWindowControls is set
     return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
 /** The page last loaded into each window's contents: its token and buttons. */

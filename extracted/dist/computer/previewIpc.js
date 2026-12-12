@@ -1,9 +1,10 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.STOP_CHANNELS = void 0;
+exports.PREVIEW_CHANNELS = exports.STOP_CHANNELS = void 0;
 exports.registerComputerStopIpc = registerComputerStopIpc;
 exports.previewUnavailable = previewUnavailable;
 exports.previewOpenFailed = previewOpenFailed;
+exports.unregisterComputerPreviewIpc = unregisterComputerPreviewIpc;
 exports.registerComputerPreviewIpc = registerComputerPreviewIpc;
 /**
  * Local signaling for the computer pane's live preview (P3-1): the renderer
@@ -25,11 +26,13 @@ exports.registerComputerPreviewIpc = registerComputerPreviewIpc;
 const electron_1 = require("electron");
 const remoteWindowSecurity_1 = require("../remote/remoteWindowSecurity");
 const protocol_1 = require("../desktopHost/protocol");
+const finalScreenshots_1 = require("../desktopHost/finalScreenshots");
+const appTiers_1 = require("./appTiers");
 const index_1 = require("./index");
 const permissionsIpc_1 = require("./permissionsIpc");
 const previewViewers_1 = require("./previewViewers");
 const owners = new Map();
-const watched = new Set();
+const watched = new Map();
 /** Previews whose session closes we already listen to (owner cleanup). */
 const hooked = new WeakSet();
 function checkSender(e) {
@@ -61,11 +64,27 @@ exports.STOP_CHANNELS = Object.freeze({
     stopAll: 'computer-preview:stop-all',
     stopAgent: 'computer-preview:stop-agent',
 });
+exports.PREVIEW_CHANNELS = Object.freeze({
+    open: 'computer-preview:open',
+    getActive: 'computer-preview:get-active',
+    getActiveAgents: 'computer-preview:get-active-agents',
+    getActiveAgentScopes: 'computer-preview:get-active-agent-scopes',
+    getFinalScreenshots: 'computer-preview:get-final-screenshots',
+    dismissFinalScreenshots: 'computer-preview:dismiss-final-screenshots',
+    clearConversationFinalScreenshots: 'computer-preview:clear-conversation-final-screenshots',
+    openFinishedApp: 'computer-preview:open-finished-app',
+    answer: 'computer-preview:answer',
+    renew: 'computer-preview:renew',
+    close: 'computer-preview:close',
+});
 /**
  * Stop all / Stop agent for the Hub UI. With computer use off they resolve
  * as no-ops (nothing can run), so the Agents pane's Stop never errors.
+ * Safe to call repeatedly as computer use toggles on and off live.
  */
 function registerComputerStopIpc(computerUseOn) {
+    electron_1.ipcMain.removeHandler?.(exports.STOP_CHANNELS.stopAll);
+    electron_1.ipcMain.removeHandler?.(exports.STOP_CHANNELS.stopAgent);
     if (!computerUseOn) {
         electron_1.ipcMain.handle(exports.STOP_CHANNELS.stopAll, () => { });
         electron_1.ipcMain.handle(exports.STOP_CHANNELS.stopAgent, () => { });
@@ -110,11 +129,39 @@ function previewOpenFailed(err) {
         : 'OPEN_FAILED';
     return { ok: false, error: { code, message } };
 }
+let permissionsIpcRegistered = false;
+let previewIpcGeneration = 0;
+/**
+ * Removes the live preview and macOS permission IPC handlers, closes any
+ * tracked preview sessions, and detaches per-WebContents listeners.
+ */
+function unregisterComputerPreviewIpc() {
+    previewIpcGeneration++;
+    if (permissionsIpcRegistered) {
+        permissionsIpcRegistered = false;
+        (0, permissionsIpc_1.unregisterComputerPermissionsIpc)();
+    }
+    for (const channel of Object.values(exports.PREVIEW_CHANNELS)) {
+        electron_1.ipcMain.removeHandler?.(channel);
+    }
+    const p = (0, index_1.computerPreview)();
+    for (const sid of [...owners.keys()]) {
+        owners.delete(sid);
+        p?.close(sid);
+    }
+    for (const detach of watched.values()) {
+        detach();
+    }
+    watched.clear();
+}
 function registerComputerPreviewIpc() {
+    unregisterComputerPreviewIpc();
     // The permission onboarding card (macOS TCC); works with the preview off.
     (0, permissionsIpc_1.registerComputerPermissionsIpc)();
-    electron_1.ipcMain.handle('computer-preview:open', async (e) => {
+    permissionsIpcRegistered = true;
+    electron_1.ipcMain.handle(exports.PREVIEW_CHANNELS.open, async (e) => {
         const wc = checkSender(e);
+        const mine = previewIpcGeneration;
         const p = (0, index_1.computerPreview)();
         if (!p) {
             return previewUnavailable((0, index_1.previewSidecarMissing)());
@@ -132,6 +179,10 @@ function registerComputerPreviewIpc() {
             console.warn('[ComputerUse] preview open failed:', err);
             return previewOpenFailed(err);
         }
+        if (mine !== previewIpcGeneration) {
+            p.close(offer.sessionId);
+            return previewUnavailable((0, index_1.previewSidecarMissing)());
+        }
         if (wc.isDestroyed()) {
             // The window went away while the offer was gathered.
             p.close(offer.sessionId);
@@ -139,9 +190,8 @@ function registerComputerPreviewIpc() {
         }
         owners.set(offer.sessionId, wc.id);
         if (!watched.has(wc.id)) {
-            watched.add(wc.id);
             const id = wc.id;
-            wc.once('destroyed', () => {
+            const onDestroyed = () => {
                 watched.delete(id);
                 for (const [sid, owner] of [...owners]) {
                     if (owner === id) {
@@ -149,26 +199,68 @@ function registerComputerPreviewIpc() {
                         (0, index_1.computerPreview)()?.close(sid);
                     }
                 }
+            };
+            wc.once('destroyed', onDestroyed);
+            watched.set(id, () => {
+                if (!wc.isDestroyed()) {
+                    wc.removeListener?.('destroyed', onDestroyed);
+                }
             });
         }
         return { ok: true, ...offer };
     });
-    electron_1.ipcMain.handle('computer-preview:get-active', (e) => {
+    electron_1.ipcMain.handle(exports.PREVIEW_CHANNELS.getActive, (e) => {
         checkSender(e);
         return (0, previewViewers_1.previewAgentsActive)();
     });
-    electron_1.ipcMain.handle('computer-preview:get-active-agents', (e) => {
+    electron_1.ipcMain.handle(exports.PREVIEW_CHANNELS.getActiveAgents, (e) => {
         checkSender(e);
         return (0, previewViewers_1.previewActiveAgents)();
     });
-    electron_1.ipcMain.handle('computer-preview:get-active-agent-scopes', (e) => {
+    electron_1.ipcMain.handle(exports.PREVIEW_CHANNELS.getActiveAgentScopes, (e) => {
         checkSender(e);
         return (0, previewViewers_1.previewActiveAgentScopes)();
     });
-    electron_1.ipcMain.handle('computer-preview:answer', async (e, sessionId, sdp) => {
+    electron_1.ipcMain.handle(exports.PREVIEW_CHANNELS.getFinalScreenshots, (e, rootConversationId) => {
+        checkSender(e);
+        if (!(0, finalScreenshots_1.isFinalRootConversationId)(rootConversationId)) {
+            return [];
+        }
+        return (0, index_1.getComputerFinalScreenshots)(rootConversationId);
+    });
+    electron_1.ipcMain.handle(exports.PREVIEW_CHANNELS.dismissFinalScreenshots, (e, rootConversationId, bundleId) => {
+        checkSender(e);
+        if (!(0, finalScreenshots_1.isFinalRootConversationId)(rootConversationId)) {
+            return;
+        }
+        if (bundleId === undefined) {
+            (0, index_1.dismissComputerFinalScreenshots)(rootConversationId);
+            return;
+        }
+        if (typeof bundleId === 'string' && appTiers_1.BUNDLE_ID_RE.test(bundleId)) {
+            (0, index_1.dismissComputerFinalScreenshots)(rootConversationId, bundleId);
+        }
+    });
+    electron_1.ipcMain.handle(exports.PREVIEW_CHANNELS.clearConversationFinalScreenshots, (e, rootConversationId) => {
+        checkSender(e);
+        if (!(0, finalScreenshots_1.isFinalRootConversationId)(rootConversationId)) {
+            return;
+        }
+        (0, index_1.clearConversationComputerFinalScreenshots)(rootConversationId);
+    });
+    electron_1.ipcMain.handle(exports.PREVIEW_CHANNELS.openFinishedApp, async (e, rootConversationId, bundleId) => {
+        checkSender(e);
+        if (!(0, finalScreenshots_1.isFinalRootConversationId)(rootConversationId) ||
+            typeof bundleId !== 'string' ||
+            !appTiers_1.BUNDLE_ID_RE.test(bundleId)) {
+            return { ok: false, reason: 'invalid_request' };
+        }
+        return (0, index_1.openComputerFinishedApp)(rootConversationId, bundleId);
+    });
+    electron_1.ipcMain.handle(exports.PREVIEW_CHANNELS.answer, async (e, sessionId, sdp) => {
         await preview().answer(owned(e, sessionId), sdp);
     });
-    electron_1.ipcMain.handle('computer-preview:renew', (e, sessionId) => {
+    electron_1.ipcMain.handle(exports.PREVIEW_CHANNELS.renew, (e, sessionId) => {
         const id = owned(e, sessionId);
         const ok = preview().renew(id);
         if (!ok) {
@@ -176,7 +268,7 @@ function registerComputerPreviewIpc() {
         }
         return ok;
     });
-    electron_1.ipcMain.handle('computer-preview:close', (e, sessionId) => {
+    electron_1.ipcMain.handle(exports.PREVIEW_CHANNELS.close, (e, sessionId) => {
         let id;
         try {
             id = owned(e, sessionId);

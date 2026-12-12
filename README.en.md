@@ -9,15 +9,15 @@ Deep Localization & High-Performance Chinese Patch for Google Antigravity
 [![GitHub stars](https://img.shields.io/github/stars/antigravity-cn-community/Antigravity-Chinese-Localization?style=flat&color=gold)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/stargazers)
 [![GitHub Discussions](https://img.shields.io/github/discussions/antigravity-cn-community/Antigravity-Chinese-Localization?style=flat&color=purple)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-blue)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)
-[![Package Size](https://img.shields.io/badge/ASAR%20Size-~8.92%20MiB%20(Official%20Slim)-success)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)
+[![Package Size](https://img.shields.io/badge/ASAR%20Size-~9.28%20MiB%20(Official%20Slim)-success)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)
 [![Node Runtime](https://img.shields.io/badge/Node.js-%3E%3D%2018.18.0-informational)](https://nodejs.org/)
 [![license](https://img.shields.io/github/license/antigravity-cn-community/Antigravity-Chinese-Localization)](LICENSE)
 
-A high-performance, non-destructive deep Chinese localization patch for **Google Antigravity v2.39.0+**, co-maintained by **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)**:
+A high-performance, non-destructive deep Chinese localization patch for **Google Antigravity v2.40.0+**, co-maintained by **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)**:
 
-- **Full-Stack Coverage**: `6,226` zero-duplicate UI entries + `728` first-token-bucketed dynamic rules + native main-process patches covering Conversation Forking, Redesigned Pinned Sidebar, Settings Search Chinese quick-chips, Personal Gemini API Keys, Consolidated `Request Review` Permissions, 5-hour rolling limits, Custom Remote MCP by URL, Computer Use View, and PixelBots.
-- **Absolute Physical Immunity**: Mutates leaf `TextNode` values only (`1.68M QPS` baseline throughput, `4.24x` long-prose speedup) — zero intrusion into code editors, 10 file/directory picker surfaces, user inputs, AI Markdown chat bodies, HTML artifact comments, model names, or thinking chains.
-- **Slim Spec & Version Guard**: Aligned with official slim packaging (`8.84 MiB` on `v2.39.0` release / `~8.92 MiB` on `master`, with `--unpack icon.ico`), backed by streaming partial ASAR detection, version-match guards, dual-track backups, and `87/87` 3-OS CI regression suites.
+- **Full-Stack Coverage**: `6,358` zero-duplicate UI entries + `769` first-token-bucketed dynamic rules + native main-process patches covering the Mode-Based Model Selector, Workspace/Local Chrome Live Browser & Computer Subagent Watch Live, Project Invitations, Org Policies & Cross-Device Plugin Sync, Queued Message Drag & Rewind Steps, ABFS Workspaces, Conversation Forking, Settings Search Chinese quick-chips, and PixelBots.
+- **Absolute Physical Immunity**: Mutates leaf `TextNode` values only (`1.68M QPS` baseline throughput, `4.24x` long-prose speedup) — zero intrusion into code editors, 10 file/directory picker surfaces, user inputs, AI Markdown chat bodies, HTML artifact comments, project invite/agent names, rewind summaries, active update-modal titles, model names, or thinking chains.
+- **Slim Spec & Version Guard**: Aligned with official slim packaging (`~9.28 MiB` on `v2.40.0`, with `--unpack icon.ico`), backed by streaming partial ASAR detection, decoupled patch/script update checks, version-match guards, dual-track backups, and `88/88` 3-OS CI regression suites.
 
 > [Download Latest Release](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/latest) · [Quick Installation](#quick-installation) · [Core Features](#core-features) · [Discussions](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions) · [Issues & Feedback](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues)
 
@@ -104,11 +104,11 @@ node localize.js --now # Or deploy directly via headless CLI
 
 | Area | Metrics & Scope | Highlights |
 | :--- | :--- | :--- |
-| **Full UI & Workflow** | `6,226` entries + `728` rules | Covers Conversation Forking, Redesigned Pinned Sidebar & `Settings Search`, Personal Gemini API Keys, Consolidated `Request Review`, 5-hour limits & Prepaid AI Credits, Custom Remote MCP by URL, Computer Use View, PixelBots, Inbox Snooze, Chrome Cookie Import, and `Swarm` sidebars. |
-| **Physical Sandbox Guard** | Leaf `TextNode` React Safety | Shields Monaco Editor, 10 file/directory picker surfaces, Diff views, `INPUT`/`TEXTAREA`, user prompts, AI Markdown bodies (`[data-markdown-root]`), HTML artifact comments & inline code; preserves native English for model names (Gemini 4 / Orchestrator / Claude), relative timestamps, and thinking chains. |
+| **Full UI & Workflow** | `6,358` entries + `769` rules | Covers Mode-Based Model Selector, Workspace/Local Chrome Live Browser, Project Invitations, Org Policies & Plugin Sync, Queued Drag & Rewind Steps, Conversation Forking, Redesigned Pinned Sidebar & `Settings Search`, Personal Gemini API Keys, Consolidated `Request Review`, 5-hour limits, Computer Use View, PixelBots, and `Swarm` sidebars. |
+| **Physical Sandbox Guard** | Leaf `TextNode` React Safety | Shields Monaco Editor, 10 file/directory picker surfaces, Diff views, `INPUT`/`TEXTAREA`, user prompts, AI Markdown bodies (`[data-markdown-root]`), HTML artifact comments, custom model names, update-modal conversation titles, project invite/agent names, rewind summaries & queued messages; preserves native English for model names and thinking chains. |
 | **High-Throughput Engine** | `1.68M QPS` · `4.24x` Prose Speedup | Modularized `src/dictionary.js` & `src/dom-translator.js` with `O(1)` Map lookups, `DYNAMIC_PREFIX_BUCKETS` first-token indexing, `WeakMap` text/attribute memoization & `longMissCache`, ASCII bypass, DOM ancestor pruning, `queueMicrotask` batching, and `118`-word `coreWords` anti-Chinglish guards. |
-| **Loopback & Slim Spec** | `~8.92 MiB` official parity | Strictly binds dashboard to `127.0.0.1` with per-process CSRF auth, Material 3 2-state theme, and incremental log polling; streaming partial ASAR detection + batched file I/O patching; `--unpack icon.ico` & `--unpack-dir` match official distribution size. |
-| **TDD Automated Gate** | `87/87` Suites + 3-OS CI | Regressions across long-conversation zero-reflow, AI Markdown & file/dir name isolation, combined sentences & accessibility, main-process sandboxes, AST syntax, pure corpus export, and zero-Node offline Windows batch bridge. |
+| **Loopback & Slim Spec** | `~9.28 MiB` official parity | Strictly binds dashboard to `127.0.0.1` with per-process CSRF auth, Material 3 2-state theme, decoupled patch/script update checks, and incremental log polling; streaming partial ASAR detection + batched file I/O patching; `--unpack icon.ico` & `--unpack-dir` match official distribution size. |
+| **TDD Automated Gate** | `88/88` Suites + 3-OS CI | Regressions across long-conversation zero-reflow, AI Markdown, file/dir & `v2.40.0` user-content isolation, combined sentences & accessibility, main-process sandboxes, AST syntax, pure corpus export, and zero-Node offline Windows batch bridge. |
 
 ---
 
@@ -140,8 +140,8 @@ This project is not a simple string replacement script, but an industrial-grade 
 
 ```text
 [ Modular Build Layer: src/ ]
-  • src/dictionary.js (6,226 zero-duplicate entries + 118 coreWords)
-  • src/dom-translator.js (728 first-token-bucketed rules + live translator)
+  • src/dictionary.js (6,358 zero-duplicate entries + 118 coreWords)
+  • src/dom-translator.js (769 first-token-bucketed rules + live translator)
   • src/build-injection.js & localize.js (batched file I/O patching & validation)
   • src/http-security.js & src/backup-utils.js (127.0.0.1 auth & streaming ASAR checks)
         │
@@ -178,8 +178,8 @@ Detailed architectural designs, benchmarks (1.68M qps), and engineering practice
 
 | Document | Language | Core Technical Highlights |
 | :--- | :--- | :--- |
-| [architecture.md](docs/architecture.md) | 中文 | 基础算力层重构 ($O(1)$ Map 哈希、728 规则首词分桶与 `WeakMap` / `longMissCache` 多级缓存)、DOM 调度层优化 (联合流式正则与祖先剪枝)、菜单兄弟节点防毒化与 React 切片拼合、流式局部 ASAR 检测、批处理注入 I/O、10 类文件目录名与 AI 正文隔离及控制中心增量轮询 |
-| [architecture.en.md](docs/architecture.en.md) | English | Deep engineering breakdown: $O(1)$ precompiled Map lookups, 728-rule first-token bucketing, `WeakMap` & `longMissCache` multi-tier caching, DOM ancestor pruning, sibling-stack anti-poisoning, streaming ASAR detection, batched injection I/O, 10-surface file/dir & AI body immunity, and incremental log polling |
+| [architecture.md](docs/architecture.md) | 中文 | 基础算力层重构 ($O(1)$ Map 哈希、769 规则首词分桶与 `WeakMap` / `longMissCache` 多级缓存)、DOM 调度层优化 (联合流式正则与祖先剪枝)、菜单兄弟节点防毒化与 React 切片拼合、流式局部 ASAR 检测、批处理注入 I/O、10 类文件目录名与 AI 正文隔离及控制中心增量轮询 |
+| [architecture.en.md](docs/architecture.en.md) | English | Deep engineering breakdown: $O(1)$ precompiled Map lookups, 769-rule first-token bucketing, `WeakMap` & `longMissCache` multi-tier caching, DOM ancestor pruning, sibling-stack anti-poisoning, streaming ASAR detection, batched injection I/O, 10-surface file/dir & AI body immunity, and incremental log polling |
 
 ---
 
@@ -187,7 +187,7 @@ Detailed architectural designs, benchmarks (1.68M qps), and engineering practice
 
 Only recent major releases are summarized below; for `v2.34.0` and all earlier releases with full engineering notes, see [CHANGELOG.en.md](CHANGELOG.en.md) (Chinese: [CHANGELOG.md](CHANGELOG.md)):
 
-- **[Unreleased (master)](CHANGELOG.en.md#unreleased-master)** (2026-12-10): Integrated PR #139 (`@Justin-Mai`) and PR #153 (`@liominsb`) — streaming partial ASAR header-offset detection, per-file batched injection I/O, first-token bucketing across `728` dynamic rules (`4.24x` speedup on unmatched prose) plus `translatedAttrs`/`longMissCache`, incremental Control Center log polling with background pause; plus decoupled patch vs. Control Center script update checks, TOCTOU-safe `app.asar` SHA-256 caching, `DELETE /api/release-download`, and full Control Center UI state consistency fixes (`8.92 MiB` on `master`, 87/87 ALL GREEN).
+- **[v2.40.0](CHANGELOG.en.md#v2400-2026-12-12)** (2026-12-12): Full official `v2.40.0` adaptation integrating PR #139 (`@Justin-Mai`), PR #153 (`@liominsb`), and curated PR #156 (`@renayorha`) — adapted main-process `customWindowControls.js` / `BODY_BUTTON_LABELS` / `SERVER_TOO_OLD` refactors, localized Mode-Based Model Selector, Workspace/Local Chrome Live Browser, Project Invitations, Plugin Sync, Rewind/Queue plus 10 new user-content shields, fixed `artifact-review-popup` trailing plural `s`, combined with streaming ASAR detection, `769`-rule first-token bucketing (`4.24x` prose speedup), and decoupled Control Center patch/script update checks (`6,358` entries, `9.28 MiB`, 88/88 ALL GREEN).
 - **[v2.39.0](CHANGELOG.en.md#v2390-2026-12-08)** (2026-12-08): Full official `v2.39.0` adaptation integrating PR #136/#137/#143/#144 (`@liominsb`), fixing 3 main-process tray anchors & `--unpack icon.ico`, retiring legacy sidebar drag hijack, fixing `N% used` / 5-hour rolling limit / menu combined-sentence regressions, adding 10-surface file/dir protection & v2.39.0 user-content shields, Settings Search generic breadcrumbs + Chinese quick-chips, Material 3 Control Center, and complete v2.39.0 UI coverage (`6,226` entries, `8.84 MiB`, 87/87 ALL GREEN).
 - **[v2.38.0.1](CHANGELOG.en.md#v23801-2026-12-06)** (2026-12-06): Integrated PR #127–#135 (`@12cjn` / `@yanhualengleng` / `@angel12538` / `@renayorha`), scoped context-usage `Free → 剩余` & `Orchestrator Model → 编排器模型`, localized onboarding, Marketplace, MCP empty search & conversation accessibility, and added `npm run build:ready` (`5,895` entries, `8.56 MiB`, 84/84 ALL GREEN).
 - **[v2.38.0](CHANGELOG.en.md#v2380-2026-12-04)** (2026-12-04): Full official `v2.38.0` adaptation (curating PR #122/#123) covering Chrome Cookie Import, Windows native Computer Use tray & sensitive-action confirmation, Gemini API Keys, Banked Resets, and Workspace Trust (`5,806` entries, 79/79 ALL GREEN).
@@ -219,7 +219,7 @@ Click "还原英文原版" in the dashboard; alternatively, copy the previously 
 > Make sure Antigravity is fully closed before copying, otherwise the file may be locked. Keeping a copy of `app.asar.bak` also lets you re-localize later.
 
 ### Q4: Will tracking app.asar.ready bloat the repository over time?
-No for end users. Release assets and GitHub "Download ZIP" archives are clean snapshots (`~8.92 MiB` on current `master`; `8.84 MiB` on `v2.39.0` release) with zero Git history. Developers cloning the repository can use shallow clones to avoid downloading past binary history:
+No for end users. Release assets and GitHub "Download ZIP" archives are clean snapshots (`~9.28 MiB` on `v2.40.0`) with zero Git history. Developers cloning the repository can use shallow clones to avoid downloading past binary history:
 ```bash
 git clone --depth=1 https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization.git
 ```

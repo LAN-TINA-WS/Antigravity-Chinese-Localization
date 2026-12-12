@@ -192,7 +192,7 @@ function nodeTransportFactory(opts) {
     const host = opts.host ?? exports.LS_HOST;
     const pinned = opts.pinnedCertsPem ?? pinnedLsCert_1.PINNED_LS_CERTS_PEM;
     let current;
-    const factory = () => {
+    const ensureSession = () => {
         const port = opts.getPort();
         if (!Number.isInteger(port) || port <= 0 || port > 65535) {
             throw new Error(`invalid language server port: ${port}`);
@@ -202,6 +202,7 @@ function nodeTransportFactory(opts) {
             current?.manager.abort(new Error('language server port changed'));
             current = {
                 port,
+                baseUrl,
                 manager: new connect_node_1.Http2SessionManager(baseUrl, { pingIntervalMs: 15000, pingTimeoutMs: 10000 }, {
                     createConnection: () => createPinnedConnection({
                         host,
@@ -212,17 +213,22 @@ function nodeTransportFactory(opts) {
                 }),
             };
         }
+        return current;
+    };
+    const factory = () => {
+        const { baseUrl, manager } = ensureSession();
         return (0, connect_node_1.createConnectTransport)({
             baseUrl,
             httpVersion: '2',
             useBinaryFormat: true,
-            sessionManager: current.manager,
+            sessionManager: manager,
             interceptors: [csrfInterceptor(opts.getCsrfToken)],
         });
     };
     return Object.assign(factory, {
-        close: () => {
-            current?.manager.abort(new Error('actuator transport closed'));
+        getSessionManager: () => ensureSession().manager,
+        close: (reason = 'actuator transport closed') => {
+            current?.manager.abort(new Error(reason));
             current = undefined;
         },
     });

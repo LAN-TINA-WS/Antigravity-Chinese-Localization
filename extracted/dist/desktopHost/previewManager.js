@@ -18,7 +18,13 @@
  * Node-only, no Electron.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.PreviewManager = exports.PREVIEW_HOLD_FRAMES = exports.PREVIEW_RETRY_MS = exports.CROWDED_LONG_EDGE_PX = exports.PREVIEW_BUDGET_TIERS = exports.MAX_PREVIEW_STREAMS = void 0;
+exports.PreviewManager = exports.PREVIEW_HOLD_FRAMES = exports.CONFIGURE_RETRY_MAX_MS = exports.CONFIGURE_RETRY_BASE_MS = exports.PREVIEW_RETRY_MS = exports.CROWDED_LONG_EDGE_PX = exports.PREVIEW_BUDGET_TIERS = exports.MIN_SUPPORTED_H264_LEVEL = exports.H264_LEVEL_1B = exports.REMOTE_PREVIEW_MAX_BITRATE_BPS = exports.REMOTE_PREVIEW_MAX_FPS = exports.REMOTE_PREVIEW_MAX_LONG_EDGE_PX = exports.PREVIEW_MAX_BITRATE_BPS = exports.PREVIEW_MIN_BITRATE_BPS = exports.PREVIEW_MAX_LONG_EDGE_PX = exports.PREVIEW_MIN_LONG_EDGE_PX = exports.PREVIEW_MAX_FPS = exports.PREVIEW_MIN_FPS = exports.MAX_PREVIEW_STREAMS = void 0;
+exports.h264LevelRank = h264LevelRank;
+exports.isValidH264Level = isValidH264Level;
+exports.isSupportedH264ReceiveLevel = isSupportedH264ReceiveLevel;
+exports.clampPreviewBitrateBps = clampPreviewBitrateBps;
+exports.clampPreviewFps = clampPreviewFps;
+exports.clampPreviewLongEdgePx = clampPreviewLongEdgePx;
 exports.previewBudget = previewBudget;
 exports.previewPolicyKey = previewPolicyKey;
 exports.isBenignNoWindowPreviewRefusal = isBenignNoWindowPreviewRefusal;
@@ -27,12 +33,137 @@ const protocol_1 = require("./protocol");
 /** The default number of streams (and video slots). */
 exports.MAX_PREVIEW_STREAMS = protocol_1.DEFAULT_VIDEO_SLOTS;
 /**
- * The capture and H.264 budget per stream by how many streams are wanted
- * (K), so the total stays near 4 x 1280 px at 30 fps:
- * K <= 4: 1280 px at 30 fps; K 5..8: 960 px at 24 fps; K 9..12: 640 px at
- * 15 fps.
+ * Frame-rate and long-edge limits mirrored 1:1 with desktop-helper/Preview.swift
+ * (`kPreviewFpsRange` and `kPreviewLongEdgeRange`).
+ */
+exports.PREVIEW_MIN_FPS = 1;
+exports.PREVIEW_MAX_FPS = 30;
+exports.PREVIEW_MIN_LONG_EDGE_PX = 256;
+exports.PREVIEW_MAX_LONG_EDGE_PX = 2560;
+/**
+ * H.264 target bitrate bounds (bps) mirrored 1:1 with desktop-helper/Preview.swift
+ * (`kPreviewMinBitrateBps` and `kPreviewMaxBitrateBps`).
+ */
+exports.PREVIEW_MIN_BITRATE_BPS = 1000000;
+exports.PREVIEW_MAX_BITRATE_BPS = 12000000;
+/**
+ * Conservative WAN budget enforced whenever any remote viewer session is
+ * attached, independent of how high a level the remote viewer's SDP declares.
+ */
+exports.REMOTE_PREVIEW_MAX_LONG_EDGE_PX = 1280;
+exports.REMOTE_PREVIEW_MAX_FPS = 30;
+exports.REMOTE_PREVIEW_MAX_BITRATE_BPS = 4000000;
+/** Special sentinel for ITU-T H.264 Annex A Level 1b (between 1.0 and 1.1). */
+exports.H264_LEVEL_1B = 9;
+/**
+ * Minimum negotiated ITU-T H.264 Annex A receive level supported by preview
+ * streaming (Level 2.0: MaxFS 396 MBs = 352x288@15, MaxBR 2 Mbps >= 1 Mbps
+ * encoder floor). Sub-L2.0 levels (1.0/1b/1.1/1.2/1.3) are rejected fail-closed.
+ */
+exports.MIN_SUPPORTED_H264_LEVEL = 20;
+/** Valid ITU-T H.264 Annex A Table A-1 level identifiers (`level_idc`, plus 9 for 1b). */
+const VALID_H264_LEVELS = new Set([
+    exports.H264_LEVEL_1B,
+    10,
+    11,
+    12,
+    13,
+    20,
+    21,
+    22,
+    30,
+    31,
+    32,
+    40,
+    41,
+    42,
+    50,
+    51,
+    52,
+    60,
+    61,
+    62,
+]);
+/** Monotonic rank for comparing valid H.264 levels (1.0 < 1b < 1.1 < ... < 6.2). */
+function h264LevelRank(level) {
+    return level === exports.H264_LEVEL_1B ? 10.5 : level;
+}
+/** True iff `level` is a known ITU-T H.264 Annex A Table A-1 level identifier. */
+function isValidH264Level(level) {
+    return (typeof level === 'number' &&
+        Number.isInteger(level) &&
+        VALID_H264_LEVELS.has(level));
+}
+/** True iff `level` is a valid Annex A level >= Level 2.0 (`level_idc >= 20`). */
+function isSupportedH264ReceiveLevel(level) {
+    return (isValidH264Level(level) &&
+        h264LevelRank(level) >= h264LevelRank(exports.MIN_SUPPORTED_H264_LEVEL));
+}
+/**
+ * Clamps a requested preview bitrate cap (bps) to
+ * PREVIEW_MIN_BITRATE_BPS..PREVIEW_MAX_BITRATE_BPS.
+ */
+function clampPreviewBitrateBps(v, fallback = exports.PREVIEW_MAX_BITRATE_BPS) {
+    const fb = Number.isFinite(fallback)
+        ? Math.trunc(fallback)
+        : exports.PREVIEW_MAX_BITRATE_BPS;
+    const n = typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : fb;
+    return Math.max(exports.PREVIEW_MIN_BITRATE_BPS, Math.min(exports.PREVIEW_MAX_BITRATE_BPS, n));
+}
+/**
+ * Helper-facing `max_h264_level` cap: levels below 5.1 can constrain macroblock
+ * area/rate below `2560x2560@30` and are forwarded explicitly; levels >= 5.1
+ * (or omitted) map to `0` (already satisfied by `PREVIEW_MAX_LONG_EDGE_PX@30`).
+ */
+function effectiveHelperH264Level(level) {
+    if (!isValidH264Level(level)) {
+        return 0;
+    }
+    return h264LevelRank(level) < h264LevelRank(51) ? level : 0;
+}
+function sanitizeViewerCap(cap) {
+    if (!cap) {
+        return undefined;
+    }
+    const maxH264Level = cap.maxH264Level === undefined
+        ? undefined
+        : isValidH264Level(cap.maxH264Level)
+            ? cap.maxH264Level
+            : 31;
+    return {
+        longEdgePx: clampPreviewLongEdgePx(cap.longEdgePx),
+        fps: clampPreviewFps(cap.fps),
+        maxBitrateBps: clampPreviewBitrateBps(cap.maxBitrateBps),
+        ...(maxH264Level !== undefined ? { maxH264Level } : {}),
+    };
+}
+/** Clamps a requested preview frame rate to PREVIEW_MIN_FPS..PREVIEW_MAX_FPS. */
+function clampPreviewFps(v, fallback = exports.PREVIEW_MAX_FPS) {
+    const fb = Number.isFinite(fallback) ? Math.trunc(fallback) : exports.PREVIEW_MAX_FPS;
+    const n = typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : fb;
+    return Math.max(exports.PREVIEW_MIN_FPS, Math.min(exports.PREVIEW_MAX_FPS, n));
+}
+/**
+ * Clamps a requested preview long edge (px) to
+ * PREVIEW_MIN_LONG_EDGE_PX..PREVIEW_MAX_LONG_EDGE_PX.
+ */
+function clampPreviewLongEdgePx(v, fallback = exports.PREVIEW_MAX_LONG_EDGE_PX) {
+    const fb = Number.isFinite(fallback)
+        ? Math.trunc(fallback)
+        : exports.PREVIEW_MAX_LONG_EDGE_PX;
+    const n = typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : fb;
+    return Math.max(exports.PREVIEW_MIN_LONG_EDGE_PX, Math.min(exports.PREVIEW_MAX_LONG_EDGE_PX, n));
+}
+/**
+ * The capture and H.264 budget per stream by how many streams are wanted (K):
+ * K <= 1: 2560 px at 30 fps (native Retina/QHD sharpness for single focus);
+ * K == 2: 1920 px at 30 fps; K 3..4: 1280 px at 30 fps; K 5..8: 960 px at
+ * 24 fps; K >= 9: 640 px at 15 fps. The helper never upscales windows smaller
+ * than the tier cap.
  */
 exports.PREVIEW_BUDGET_TIERS = Object.freeze([
+    { maxStreams: 1, longEdgePx: 2560, fps: 30 },
+    { maxStreams: 2, longEdgePx: 1920, fps: 30 },
     { maxStreams: 4, longEdgePx: 1280, fps: 30 },
     { maxStreams: 8, longEdgePx: 960, fps: 24 },
     { maxStreams: Infinity, longEdgePx: 640, fps: 15 },
@@ -41,7 +172,8 @@ exports.PREVIEW_BUDGET_TIERS = Object.freeze([
 exports.CROWDED_LONG_EDGE_PX = 960;
 /** The budget tier for `wanted` streams. */
 function previewBudget(wanted) {
-    const t = exports.PREVIEW_BUDGET_TIERS.find((x) => wanted <= x.maxStreams) ??
+    const k = Number.isFinite(wanted) ? Math.max(1, Math.ceil(wanted)) : Infinity;
+    const t = exports.PREVIEW_BUDGET_TIERS.find((x) => k <= x.maxStreams) ??
         exports.PREVIEW_BUDGET_TIERS[exports.PREVIEW_BUDGET_TIERS.length - 1];
     return { longEdgePx: t.longEdgePx, fps: t.fps };
 }
@@ -49,6 +181,9 @@ const START_TIMEOUT_MS = 10000;
 const STOP_TIMEOUT_MS = 5000;
 /** After a failed start or an ended stream, wait before trying that again. */
 exports.PREVIEW_RETRY_MS = 5000;
+/** Bounded exponential backoff for transient `preview_configure` failures. */
+exports.CONFIGURE_RETRY_BASE_MS = 250;
+exports.CONFIGURE_RETRY_MAX_MS = exports.PREVIEW_RETRY_MS;
 /**
  * The helper's PreviewGate keeps the first frames of every live period black
  * (kPreviewQueueDepth, Preview.swift): that many redacted frames after a start
@@ -125,6 +260,18 @@ class PreviewManager {
          * parent window kept when a transient child popup is requested).
          */
         this.streamWindowIds = new Map();
+        /** Stream id -> last budget acknowledged (`ok: true`) by `preview_start`/`preview_configure`. */
+        this.ackedBudgets = new Map();
+        /** Stream id -> tightest target budget currently fenced awaiting configure ack. */
+        this.fencedBudgets = new Map();
+        /** Streams awaiting their first key AU after an acknowledged step-down `preview_configure`. */
+        this.awaitingStepDownKey = new Set();
+        /** Stream id -> bounded backoff state after a transient `preview_configure` failure. */
+        this.configureRetries = new Map();
+        /** Monotonic configure-generation counter shared with step-down demand fences. */
+        this.nextConfigGen = 0;
+        /** Latest step-down generation required for running streams. */
+        this.requiredConfigGen = 0;
         /** Stream key -> host time before which it is not started again. */
         this.retryAfter = new Map();
         /** The last refusal logged per stream key (logged again only if it changes). */
@@ -133,8 +280,9 @@ class PreviewManager {
         this.pendingStops = [];
         this.running = Promise.resolve();
         this.dirty = false;
-        this.maxFps = opts.maxFps ?? 30;
-        this.maxLongEdgePx = opts.maxLongEdgePx ?? 1280;
+        this.maxFps = clampPreviewFps(opts.maxFps, exports.PREVIEW_MAX_FPS);
+        this.maxLongEdgePx = clampPreviewLongEdgePx(opts.maxLongEdgePx, exports.PREVIEW_MAX_LONG_EDGE_PX);
+        this.maxBitrateBps = clampPreviewBitrateBps(opts.maxBitrateBps, exports.PREVIEW_MAX_BITRATE_BPS);
         this.maxStreams = (0, protocol_1.clampVideoSlots)(opts.maxStreams ?? exports.MAX_PREVIEW_STREAMS);
         this.log = opts.log ?? (() => { });
         this.now = opts.now ?? (() => Date.now());
@@ -144,10 +292,15 @@ class PreviewManager {
             // The next helper may be another build: probe it again.
             this.configureProbe = undefined;
             this.noConfigureOp = false;
+            this.configureRetries.clear();
+            this.clearConfigureRetryTimer();
             // The helper's streams died with it; start over after its restart.
             if (this.streams.size) {
                 this.streams.clear();
                 this.policies.clear();
+                this.ackedBudgets.clear();
+                this.fencedBudgets.clear();
+                this.awaitingStepDownKey.clear();
                 this.emitStreams();
             }
             this.schedule();
@@ -155,17 +308,25 @@ class PreviewManager {
     }
     /** The number of connected local viewers. */
     setViewers(n) {
-        this.setDemand(n, [...this.remoteRoots]);
+        this.setDemand(n, [...this.remoteRoots], this.viewerCap);
     }
     /**
      * Who is watching: local viewers see every agent (and the display during a
      * foreground turn); remote viewers only their roots' agents' windows.
-     * Nobody watching stops every stream.
+     * Optional `viewerCap` applies the minimum negotiated H.264 receive level
+     * and transport cap across active viewers; any attached remote viewer also
+     * caps effective streaming to `<= 1280@30 / 4 Mbps`. Nobody watching stops
+     * every stream.
      */
-    setDemand(localViewers, remoteRoots) {
+    setDemand(localViewers, remoteRoots, viewerCap, configGen) {
         this.viewers = Math.max(0, localViewers);
         this.remoteRoots = new Set(remoteRoots.filter((r) => !!r));
+        this.viewerCap =
+            this.viewers > 0 || this.remoteRoots.size > 0
+                ? sanitizeViewerCap(viewerCap)
+                : undefined;
         this.prune();
+        this.syncStepDownFence(configGen);
         this.schedule();
     }
     /**
@@ -179,6 +340,7 @@ class PreviewManager {
         this.paused = paused;
         this.userStopped = userStopped;
         this.prune();
+        this.syncStepDownFence();
         this.applyUserControl();
         this.schedule();
     }
@@ -206,6 +368,8 @@ class PreviewManager {
             clearTimeout(this.retryTimer);
             this.retryTimer = undefined;
         }
+        this.configureRetries.clear();
+        this.clearConfigureRetryTimer();
         this.prune();
         await this.running;
         const stops = this.pendingStops;
@@ -219,7 +383,9 @@ class PreviewManager {
     desired() {
         if (this.stopped ||
             this.userStopped ||
-            (this.viewers === 0 && this.remoteRoots.size === 0)) {
+            (this.viewers === 0 && this.remoteRoots.size === 0) ||
+            (this.viewerCap?.maxH264Level !== undefined &&
+                !isSupportedH264ReceiveLevel(this.viewerCap.maxH264Level))) {
             return [];
         }
         // Agents whose every allowed app for a display target already has an active
@@ -372,11 +538,26 @@ class PreviewManager {
         // #2070 P3-8).
         const tierNow = this.budgetFor(this.streams.size);
         const tierNext = this.budgetFor(want.length);
-        if (tierNext.longEdgePx < tierNow.longEdgePx ||
-            tierNext.fps < tierNow.fps) {
-            await this.rebudget(want.length);
-        }
+        const stepsDown = PreviewManager.budgetStepsDown(tierNow, tierNext) ||
+            [...this.streams.values()].some((s) => {
+                const ref = this.ackedBudgets.get(s.streamId) ??
+                    (s.budget
+                        ? {
+                            fps: s.budget.fps,
+                            longEdgePx: s.budget.longEdgePx,
+                            maxBitrateBps: s.budget.maxBitrateBps ?? exports.PREVIEW_MAX_BITRATE_BPS,
+                            maxH264Level: s.budget.maxH264Level ?? 0,
+                        }
+                        : undefined);
+                return (ref !== undefined && PreviewManager.budgetStepsDown(ref, tierNext));
+            });
         const now = this.now();
+        if (stepsDown) {
+            const hasReadyStart = this.freeSlot() >= 0 &&
+                want.some((d) => !this.streams.has(d.key) && (this.retryAfter.get(d.key) ?? 0) <= now);
+            this.syncStepDownFence();
+            await this.rebudget(want.length, !hasReadyStart);
+        }
         let nextRetry = Infinity;
         for (const d of want) {
             if (this.streams.has(d.key)) {
@@ -393,7 +574,7 @@ class PreviewManager {
             }
             await this.startStream(d, slot, this.budgetFor(want.length));
         }
-        // The tier follows how many are wanted (4 <-> 5, 8 <-> 9).
+        // The tier follows how many are wanted (1 <-> 2, 2 <-> 3, 4 <-> 5, 8 <-> 9).
         await this.rebudget(want.length);
         if (nextRetry < Infinity && !this.retryTimer && !this.stopped) {
             this.retryTimer = setTimeout(() => {
@@ -402,57 +583,339 @@ class PreviewManager {
             }, Math.max(0, nextRetry - now));
         }
     }
-    /** The budget for `wanted` streams, within the host's caps. */
+    /**
+     * The budget for `wanted` streams, capped by host options, active remote
+     * viewer budget (`<= 1280@30 / 4 Mbps`), and minimum negotiated viewer level.
+     */
     budgetFor(wanted) {
         const b = previewBudget(wanted);
+        let fps = Math.min(b.fps, this.maxFps);
+        let longEdgePx = Math.min(b.longEdgePx, this.maxLongEdgePx);
+        let maxBitrateBps = this.maxBitrateBps;
+        let maxH264Level = 0;
+        if (this.remoteRoots.size > 0) {
+            fps = Math.min(fps, exports.REMOTE_PREVIEW_MAX_FPS);
+            longEdgePx = Math.min(longEdgePx, exports.REMOTE_PREVIEW_MAX_LONG_EDGE_PX);
+            maxBitrateBps = Math.min(maxBitrateBps, exports.REMOTE_PREVIEW_MAX_BITRATE_BPS);
+        }
+        if (this.viewerCap) {
+            fps = Math.min(fps, this.viewerCap.fps);
+            longEdgePx = Math.min(longEdgePx, this.viewerCap.longEdgePx);
+            maxBitrateBps = Math.min(maxBitrateBps, this.viewerCap.maxBitrateBps);
+            maxH264Level = effectiveHelperH264Level(this.viewerCap.maxH264Level);
+        }
         return {
-            fps: Math.min(b.fps, this.maxFps),
-            longEdgePx: Math.min(b.longEdgePx, this.maxLongEdgePx),
+            fps: clampPreviewFps(fps),
+            longEdgePx: clampPreviewLongEdgePx(longEdgePx),
+            maxBitrateBps: clampPreviewBitrateBps(maxBitrateBps),
+            maxH264Level,
         };
+    }
+    static levelTightens(prevLevel, nextLevel) {
+        if (nextLevel <= 0) {
+            return false;
+        }
+        const prev = prevLevel ?? 0;
+        return prev <= 0 || h264LevelRank(nextLevel) < h264LevelRank(prev);
+    }
+    static budgetStepsDown(prev, next) {
+        return (next.longEdgePx < prev.longEdgePx ||
+            next.fps < prev.fps ||
+            next.maxBitrateBps < prev.maxBitrateBps ||
+            PreviewManager.levelTightens(prev.maxH264Level, next.maxH264Level));
+    }
+    /**
+     * Synchronously fences running streams whose last helper-acknowledged budget
+     * exceeds the newly required budget (`s.configGen > s.ackedConfigGen`) so no
+     * pre-ack AU is forwarded before `preview_configure` resolves `ok: true`.
+     */
+    syncStepDownFence(minGen) {
+        const provided = typeof minGen === 'number' && Number.isInteger(minGen) && minGen > 0
+            ? minGen
+            : undefined;
+        let advanced = false;
+        if (provided !== undefined && provided > this.nextConfigGen) {
+            this.nextConfigGen = provided;
+            this.requiredConfigGen = provided;
+            advanced = true;
+        }
+        if (this.noConfigureOp) {
+            this.releaseNoConfigureOpFences();
+            return;
+        }
+        if (this.streams.size === 0) {
+            return;
+        }
+        const want = this.desired();
+        if (want.length === 0) {
+            return;
+        }
+        const next = this.budgetFor(want.length);
+        let needsNewGen = false;
+        for (const s of this.streams.values()) {
+            const acked = this.ackedBudgets.get(s.streamId);
+            if (!acked || !PreviewManager.budgetStepsDown(acked, next)) {
+                continue;
+            }
+            const fenced = this.fencedBudgets.get(s.streamId);
+            const tightensInFlight = fenced !== undefined && PreviewManager.budgetStepsDown(fenced, next);
+            if (!advanced &&
+                ((s.ackedConfigGen ?? 0) >= (s.configGen ?? 0) || tightensInFlight)) {
+                needsNewGen = true;
+                break;
+            }
+        }
+        if (needsNewGen) {
+            this.requiredConfigGen = ++this.nextConfigGen;
+        }
+        const targetGen = Math.max(this.requiredConfigGen, this.nextConfigGen);
+        for (const s of this.streams.values()) {
+            const acked = this.ackedBudgets.get(s.streamId);
+            if (!acked) {
+                continue;
+            }
+            if (PreviewManager.budgetStepsDown(acked, next)) {
+                this.fencedBudgets.set(s.streamId, next);
+                s.configGen = Math.max(s.configGen ?? 0, targetGen);
+            }
+            else {
+                this.fencedBudgets.delete(s.streamId);
+                const ack = Math.max(s.ackedConfigGen ?? 0, s.configGen ?? 0, targetGen);
+                s.configGen = ack;
+                s.ackedConfigGen = ack;
+            }
+        }
+    }
+    static budgetMatches(cur, next) {
+        if (!cur) {
+            return false;
+        }
+        return (cur.fps === next.fps &&
+            cur.longEdgePx === next.longEdgePx &&
+            (cur.maxBitrateBps ?? exports.PREVIEW_MAX_BITRATE_BPS) === next.maxBitrateBps &&
+            (cur.maxH264Level ?? 0) === next.maxH264Level);
+    }
+    static toStreamBudget(b) {
+        return {
+            fps: b.fps,
+            longEdgePx: b.longEdgePx,
+            ...(b.maxBitrateBps < exports.PREVIEW_MAX_BITRATE_BPS
+                ? { maxBitrateBps: b.maxBitrateBps }
+                : {}),
+            ...(b.maxH264Level > 0 ? { maxH264Level: b.maxH264Level } : {}),
+        };
+    }
+    static budgetKey(b) {
+        return `${b.fps}:${b.longEdgePx}:${b.maxBitrateBps}:${b.maxH264Level}`;
+    }
+    clearConfigureRetryTimer() {
+        if (this.configureRetryTimer) {
+            clearTimeout(this.configureRetryTimer);
+            this.configureRetryTimer = undefined;
+        }
+    }
+    syncConfigureRetryTimer() {
+        this.clearConfigureRetryTimer();
+        if (this.stopped ||
+            this.noConfigureOp ||
+            this.configureRetries.size === 0) {
+            return;
+        }
+        const live = new Set([...this.streams.values()].map((s) => s.streamId));
+        let earliest = Infinity;
+        for (const [id, entry] of [...this.configureRetries]) {
+            if (!live.has(id)) {
+                this.configureRetries.delete(id);
+                continue;
+            }
+            earliest = Math.min(earliest, entry.until);
+        }
+        if (earliest < Infinity) {
+            this.configureRetryTimer = setTimeout(() => {
+                this.configureRetryTimer = undefined;
+                this.schedule();
+            }, Math.max(0, earliest - this.now()));
+            this.configureRetryTimer.unref?.();
+        }
+    }
+    releaseNoConfigureOpFences() {
+        this.configureRetries.clear();
+        this.clearConfigureRetryTimer();
+        this.fencedBudgets.clear();
+        this.awaitingStepDownKey.clear();
+        const floor = Math.max(this.requiredConfigGen, this.nextConfigGen);
+        for (const s of this.streams.values()) {
+            const ack = Math.max(s.ackedConfigGen ?? 0, s.configGen ?? 0, floor);
+            s.configGen = ack;
+            s.ackedConfigGen = ack;
+        }
+    }
+    scheduleConfigureRetry(s, bKey, why, logRefusal) {
+        const prev = this.configureRetries.get(s.streamId);
+        const delayMs = prev && prev.targetKey === bKey
+            ? Math.min(exports.CONFIGURE_RETRY_MAX_MS, prev.delayMs * 2)
+            : exports.CONFIGURE_RETRY_BASE_MS;
+        this.configureRetries.set(s.streamId, {
+            until: this.now() + delayMs,
+            delayMs,
+            targetKey: bKey,
+            lastWhy: why,
+        });
+        if (logRefusal &&
+            (!prev || prev.targetKey !== bKey || prev.lastWhy !== why)) {
+            this.log(`[DesktopHost] preview_configure ${s.key} refused: ${why}`);
+        }
     }
     /**
      * Moves the running streams to the budget for `wanted` streams in place
      * (same stream id and slot) when the tier changed; an older helper without
      * preview_configure keeps the budget each stream started with.
      */
-    async rebudget(wanted) {
-        const b = this.budgetFor(wanted);
-        const stale = [...this.streams.values()].filter((s) => s.budget?.fps !== b.fps || s.budget?.longEdgePx !== b.longEdgePx);
-        if (stale.length === 0 || this.noConfigureOp) {
+    async rebudget(wanted, armProbeRetry = true) {
+        if (this.noConfigureOp) {
+            this.releaseNoConfigureOpFences();
             return;
         }
+        if (wanted <= 0 || this.streams.size === 0) {
+            this.configureRetries.clear();
+            this.clearConfigureRetryTimer();
+            return;
+        }
+        const b = this.budgetFor(wanted);
+        const bKey = PreviewManager.budgetKey(b);
+        const now = this.now();
+        const stale = [];
+        for (const s of this.streams.values()) {
+            const pending = this.configureRetries.get(s.streamId);
+            if (PreviewManager.budgetMatches(s.budget, b)) {
+                if (pending) {
+                    this.configureRetries.delete(s.streamId);
+                }
+                continue;
+            }
+            if (pending && pending.targetKey !== bKey) {
+                // Newer target budget supersedes the previous failed target's backoff.
+                this.configureRetries.delete(s.streamId);
+            }
+            else if (pending && pending.until > now) {
+                continue;
+            }
+            stale.push(s);
+        }
+        if (stale.length === 0) {
+            this.syncConfigureRetryTimer();
+            return;
+        }
+        const batchGen = Math.max(this.requiredConfigGen, this.nextConfigGen);
         // Feature-detect from the probe (an older helper would queue the unknown
         // op behind its foreground work, rt #2070 P3-9).
         const supported = this.helper.probe
             ? await this.configureSupported()
             : true;
         if (supported === undefined) {
+            if (armProbeRetry && !this.stopped) {
+                for (const s of stale) {
+                    if (this.streams.get(s.key) === s &&
+                        !PreviewManager.budgetMatches(s.budget, b)) {
+                        this.scheduleConfigureRetry(s, bKey, 'probe unavailable', false);
+                    }
+                }
+                this.syncConfigureRetryTimer();
+            }
             return;
         }
         if (!supported) {
             this.noConfigureOp = true;
+            this.releaseNoConfigureOpFences();
             this.log('[DesktopHost] the helper has no preview_configure: streams keep their start budget');
             return;
         }
         for (const s of stale) {
-            if (this.noConfigureOp) {
-                return;
+            if (this.noConfigureOp || this.stopped) {
+                break;
             }
-            const cur = s.budget;
-            if (cur && cur.fps === b.fps && cur.longEdgePx === b.longEdgePx) {
+            if (this.streams.get(s.key) !== s) {
                 continue;
             }
-            // Asked once per tier change, whatever the reply.
-            s.budget = { ...b };
-            const r = await this.helper.call('preview_configure', { stream_id: s.streamId, max_fps: b.fps, max_long_edge_px: b.longEdgePx }, STOP_TIMEOUT_MS);
-            if (!r.ok && /unknown op|unsupported|no such op/i.test(r.error ?? '')) {
+            const cur = s.budget;
+            if (PreviewManager.budgetMatches(cur, b)) {
+                this.configureRetries.delete(s.streamId);
+                continue;
+            }
+            const prevBitrate = cur?.maxBitrateBps ?? exports.PREVIEW_MAX_BITRATE_BPS;
+            const prevLevel = cur?.maxH264Level ?? 0;
+            const acked = this.ackedBudgets.get(s.streamId);
+            const isStepDown = acked !== undefined && PreviewManager.budgetStepsDown(acked, b);
+            const targetGen = Math.max(s.ackedConfigGen ?? 0, Math.min(s.configGen ?? batchGen, batchGen));
+            const cfgArgs = {
+                stream_id: s.streamId,
+                max_fps: b.fps,
+                max_long_edge_px: b.longEdgePx,
+            };
+            if (b.maxBitrateBps < exports.PREVIEW_MAX_BITRATE_BPS ||
+                prevBitrate < exports.PREVIEW_MAX_BITRATE_BPS) {
+                cfgArgs['max_bitrate_bps'] = b.maxBitrateBps;
+            }
+            if (b.maxH264Level > 0 || prevLevel > 0) {
+                cfgArgs['max_h264_level'] = b.maxH264Level;
+            }
+            let r;
+            try {
+                r = await this.helper.call('preview_configure', cfgArgs, STOP_TIMEOUT_MS);
+            }
+            catch (err) {
+                r = { ok: false, error: String(err) };
+            }
+            if (r.ok && this.streams.get(s.key) === s) {
+                // Commit applied budget only once preview_configure succeeds.
+                s.budget = PreviewManager.toStreamBudget(b);
+                this.ackedBudgets.set(s.streamId, b);
+                this.configureRetries.delete(s.streamId);
+                const curWant = this.desired();
+                const curNext = curWant.length > 0 ? this.budgetFor(curWant.length) : undefined;
+                if (!curNext || !PreviewManager.budgetStepsDown(b, curNext)) {
+                    this.fencedBudgets.delete(s.streamId);
+                    const ack = Math.max(s.ackedConfigGen ?? 0, s.configGen ?? 0, targetGen, this.requiredConfigGen);
+                    s.configGen = ack;
+                    s.ackedConfigGen = ack;
+                    if (isStepDown) {
+                        this.awaitingStepDownKey.add(s.streamId);
+                        void this.helper.call('preview_keyframe', { stream_id: s.streamId }, STOP_TIMEOUT_MS);
+                    }
+                }
+                else {
+                    // A tighter step-down arrived while this configure ran: advance only
+                    // to `targetGen` and guarantee `s.configGen > s.ackedConfigGen` until
+                    // the tighter configure itself is acknowledged.
+                    const nextAck = Math.max(s.ackedConfigGen ?? 0, targetGen);
+                    s.ackedConfigGen = nextAck;
+                    if ((s.configGen ?? 0) <= nextAck) {
+                        this.nextConfigGen =
+                            Math.max(this.nextConfigGen, this.requiredConfigGen, nextAck) + 1;
+                        this.requiredConfigGen = this.nextConfigGen;
+                        s.configGen = this.requiredConfigGen;
+                    }
+                    this.fencedBudgets.set(s.streamId, curNext);
+                    if (isStepDown) {
+                        this.awaitingStepDownKey.add(s.streamId);
+                    }
+                    this.schedule();
+                }
+            }
+            else if (!r.ok &&
+                /unknown op|unsupported|no such op/i.test(r.error ?? '')) {
                 this.noConfigureOp = true;
+                this.releaseNoConfigureOpFences();
                 this.log(`[DesktopHost] preview_configure refused (${r.error ?? ''}): streams keep their start budget`);
             }
-            else if (!r.ok && this.streams.get(s.key) === s) {
-                this.log(`[DesktopHost] preview_configure ${s.key} refused: ${r.error_code ?? ''} ${r.error ?? ''}`);
+            else if (!r.ok && this.streams.get(s.key) === s && !this.stopped) {
+                // Keep `s.budget` at the last applied budget and `ackedConfigGen < configGen`
+                // fail-closed, scheduling a bounded exponential-backoff retry.
+                const why = `${r.error_code ?? ''} ${r.error ?? ''}`;
+                this.scheduleConfigureRetry(s, bKey, why, true);
             }
         }
+        this.syncConfigureRetryTimer();
     }
     /** Whether the helper has preview_configure; undefined if it couldn't say. */
     async configureSupported() {
@@ -477,10 +940,15 @@ class PreviewManager {
     }
     async startStream(d, slot, budget) {
         const t = d.target;
+        const startGen = Math.max(this.requiredConfigGen, this.nextConfigGen);
         const args = {
             mode: t.mode,
             max_fps: budget.fps,
             max_long_edge_px: budget.longEdgePx,
+            ...(budget.maxBitrateBps < exports.PREVIEW_MAX_BITRATE_BPS
+                ? { max_bitrate_bps: budget.maxBitrateBps }
+                : {}),
+            ...(budget.maxH264Level > 0 ? { max_h264_level: budget.maxH264Level } : {}),
             actor: { id: t.actorId },
             ...t.policyArgs,
         };
@@ -530,7 +998,9 @@ class PreviewManager {
             // frames black (PREVIEW_HOLD_FRAMES), and a static window may send none.
             state: r['minimized'] === true ? 'minimized' : 'redacted',
             targetWindowId: t.mode === 'window' ? (t.windowId ?? 0) : 0,
-            budget: { ...budget },
+            budget: PreviewManager.toStreamBudget(budget),
+            configGen: startGen,
+            ackedConfigGen: startGen,
         };
         if (s.state === 'redacted') {
             s.redactReason = protocol_1.REDACT_STARTING;
@@ -552,7 +1022,9 @@ class PreviewManager {
         }
         this.streams.set(d.key, s);
         this.policies.set(d.key, d.policyJson);
+        this.ackedBudgets.set(s.streamId, budget);
         this.holdLeft.set(s.streamId, exports.PREVIEW_HOLD_FRAMES);
+        this.syncStepDownFence();
         if (s.mode === 'window') {
             const actualWid = positiveWindowId(w?.windowId) || positiveWindowId(s.targetWindowId);
             if (actualWid) {
@@ -660,6 +1132,8 @@ class PreviewManager {
             void this.helper.call('preview_user_control', { stream_id: s.streamId, on: true }, STOP_TIMEOUT_MS);
         }
         // The helper's gate starts over on the new window.
+        this.configureRetries.delete(s.streamId);
+        this.syncConfigureRetryTimer();
         this.holdLeft.set(s.streamId, exports.PREVIEW_HOLD_FRAMES);
         s.state = r['minimized'] === true ? 'minimized' : 'redacted';
         if (s.state === 'redacted') {
@@ -750,6 +1224,17 @@ class PreviewManager {
         if (changed) {
             this.emitStreams();
         }
+        if (r.payload.length > 0 && this.awaitingStepDownKey.has(s.streamId)) {
+            if (!r.key) {
+                // Drop trailing pre-configure non-key AUs until the post-ack IDR lands;
+                // still emit updated metadata via a state-only record if needed.
+                this.sink.onFrame(s, { ...r, key: false, payload: Buffer.alloc(0) });
+                return;
+            }
+            if ((s.ackedConfigGen ?? 0) >= (s.configGen ?? 0)) {
+                this.awaitingStepDownKey.delete(s.streamId);
+            }
+        }
         this.sink.onFrame(s, r);
     }
     onState(m) {
@@ -801,6 +1286,31 @@ class PreviewManager {
             if (!live.has(id)) {
                 this.streamWindowIds.delete(id);
             }
+        }
+        for (const id of [...this.ackedBudgets.keys()]) {
+            if (!live.has(id)) {
+                this.ackedBudgets.delete(id);
+            }
+        }
+        for (const id of [...this.fencedBudgets.keys()]) {
+            if (!live.has(id)) {
+                this.fencedBudgets.delete(id);
+            }
+        }
+        for (const id of [...this.awaitingStepDownKey]) {
+            if (!live.has(id)) {
+                this.awaitingStepDownKey.delete(id);
+            }
+        }
+        let prunedRetry = false;
+        for (const id of [...this.configureRetries.keys()]) {
+            if (!live.has(id)) {
+                this.configureRetries.delete(id);
+                prunedRetry = true;
+            }
+        }
+        if (prunedRetry) {
+            this.syncConfigureRetryTimer();
         }
         try {
             this.sink.onStreams(this.current());

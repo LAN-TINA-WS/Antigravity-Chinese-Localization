@@ -5,29 +5,35 @@ const driver_1 = require("../computerActuator/driver");
 const macComputerDriver_1 = require("./macComputerDriver");
 /**
  * The AGY Hub's Windows computer surface (Layer 3 of the computer actuator):
- * the vendored ComputerSurfaceDriver contract on top of the Windows desktop
- * helper (`agy-desktop-helper.exe`, a C++ prototype that speaks the Swift
- * helper's JSON-lines protocol; desktopHelper.ts supervises it).
+ * implements the vendored ComputerSurfaceDriver and ComputerBackgroundDriver
+ * contracts on top of the Windows desktop helper (`agy-desktop-helper.exe`,
+ * speaking the Swift helper's JSON-lines protocol; desktopHelper.ts supervises
+ * it).
  *
- * It is much less than the Mac surface, and says so instead of pretending:
+ * Capabilities and fail-closed boundaries:
  *
- * - Background only. The helper has bind_app, ax_snapshot, ax_press,
- *   ax_set_value and window_screenshot, none of which activates a window,
- *   moves the cursor or synthesizes input. Every other primitive of the
- *   contract (display capture, mouse, key, text, focusApp, axSelect,
- *   axScroll, and `confirm` on axSetValue) rejects with a
- *   ComputerDriverError whose reason is {@link UNSUPPORTED_REASON}; gated
- *   calls (`InputOptions.gate`) fail closed with `GATE_UNSUPPORTED`; no helper
- *   op is sent for any of them.
- * - No confinement. The helper enforces no deny list, no per-call allowed
- *   apps and no browser page policy, so describe() reports
- *   `appConfinementVersion: 0` ({@link WINDOWS_APP_CONFINEMENT_VERSION}),
- *   whatever a helper probe claims. Layer 2 sends no input to a level-0
- *   surface: every batch is answered CONFINEMENT_OUTDATED. So today this
- *   surface registers, describes itself and can be stopped, and nothing
- *   else; the background methods below are reached only once the helper
- *   enforces the policy and that constant is raised with it.
- * - Single agent: the helper keeps no per-agent queues, refs or fences, so
+ * - Background ops: bind_app, ax_snapshot, ax_press, ax_set_value, and
+ *   window_screenshot (none activates a window, moves the cursor, or
+ *   synthesizes HID input). Unsupported background ops (axSelect, axScroll,
+ *   axSetValue with `confirm`, and axSnapshot with `includeMenubar`) reject
+ *   with a ComputerDriverError whose reason is {@link UNSUPPORTED_REASON}
+ *   before any helper op is sent.
+ * - Foreground and window-coordinate ops: capture (`screenshot`), mouse
+ *   (`click`, `double_click`, `right_click`, `move`, `drag`, `scroll`), key,
+ *   text (`type`), focusApp (`focus_app`), and fgRestore (`fg_restore`).
+ *   Gated calls (`InputOptions.gate`) fail closed with `GATE_UNSUPPORTED`,
+ *   background-only pointer calls (`InputOptions.backgroundOnly`) fail closed
+ *   with `ACTION_NOT_SUPPORTED` and structured `unsupported` (never silently
+ *   escalating to foreground), and window-scoped pointer ops fail closed when
+ *   the live helper does not advertise `window_coordinates`.
+ * - Confinement and live capability verification: describe() validates
+ *   `confinement_version` (capped at {@link WINDOWS_APP_CONFINEMENT_VERSION}),
+ *   `window_coordinates`, and `fg_restore` as positive integers and fails
+ *   closed otherwise. Non-live idle describes may read `idleProbe` before the
+ *   helper starts without mutating live capability caches; execution-time
+ *   `describe({live: true})` probes the real binary and updates those caches,
+ *   which reset on helper exit.
+ * - Single agent: the helper keeps no per-agent queues, refs, or fences, so
  *   this is not a ComputerMultiAgentDriver and abort() fences everything.
  * - No live preview targets, no clickRef, no resolveApp.
  *
@@ -38,23 +44,30 @@ const macComputerDriver_1 = require("./macComputerDriver");
  * Kept free of Electron imports so it can be unit tested.
  */
 /**
- * The app-confinement level this surface reports. 0 ("none") until the
- * Windows helper enforces the deny list, the per-call allowed apps and the
- * browser page policy before it touches an app. Raise it only together with
- * that enforcement.
+ * Maximum app-confinement level this surface reports. Each probe's
+ * `confinement_version` is validated as a positive integer and capped at this
+ * version; missing or invalid values fail closed to 0.
  */
-exports.WINDOWS_APP_CONFINEMENT_VERSION = 0;
+exports.WINDOWS_APP_CONFINEMENT_VERSION = 3;
 /** The `reason` of every primitive the Windows helper doesn't have. */
 exports.UNSUPPORTED_REASON = 'UNSUPPORTED_ON_WINDOWS';
+const INPUT_TIMEOUT_MS = 10000;
+const FOCUS_APP_TIMEOUT_MS = 25000;
+const CAPTURE_TIMEOUT_MS = 15000;
+const FG_RESTORE_TIMEOUT_MS = 8000;
 /** bind_app may launch the app and wait for its first window. */
 const BIND_APP_TIMEOUT_MS = 25000;
 const AX_SNAPSHOT_TIMEOUT_MS = 10000;
 const AX_ACTION_TIMEOUT_MS = 10000;
 const WINDOW_CAPTURE_TIMEOUT_MS = 15000;
 const FOCUSED_TIMEOUT_MS = 5000;
+/** Returns `v` when it is a positive integer, or 0 otherwise. */
+function positiveInt(v) {
+    return typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : 0;
+}
 /** The error for a primitive the Windows helper doesn't have. */
 function unsupported(what) {
-    return new driver_1.ComputerDriverError('ACTION_FAILED', `ACTION_FAILED: ${what} is not supported on Windows yet. The Windows desktop helper only works on apps in the background (bind an app, read its accessibility snapshot, press an element, set a value, capture a window). Report this to the parent agent.`, { reason: exports.UNSUPPORTED_REASON });
+    return new driver_1.ComputerDriverError('ACTION_FAILED', `ACTION_FAILED: ${what} is not supported on Windows yet.`, { reason: exports.UNSUPPORTED_REASON });
 }
 /** See the file overview. */
 class WindowsComputerSurfaceDriver {
@@ -66,6 +79,8 @@ class WindowsComputerSurfaceDriver {
         this.opts = opts;
         this.inputListeners = new Set();
         this.executorListeners = new Set();
+        this.windowCoordinatesSupported = false;
+        this.fgRestoreSupported = false;
         helper.onTakeover((ev) => {
             const e = { reason: ev.reason, observedAtMs: ev.observed_at_unix_ms };
             for (const l of [...this.inputListeners]) {
@@ -73,14 +88,28 @@ class WindowsComputerSurfaceDriver {
             }
         });
         helper.onReady(() => this.emitExecutor({ state: 'ready' }));
-        helper.onExit?.((reason) => this.emitExecutor({ state: 'exited', reason }));
+        helper.onExit?.((reason) => {
+            this.windowCoordinatesSupported = false;
+            this.fgRestoreSupported = false;
+            this.emitExecutor({ state: 'exited', reason });
+        });
     }
-    async describe() {
+    async describe(o) {
         const idle = this.opts.idleProbe;
-        // As on macOS: idle answers only for a helper that never started.
-        const p = idle && this.helper.running === false && this.helper.started !== true
-            ? await idle()
-            : await this.helper.probe();
+        // Idle answers only for non-live describes of a helper that never started:
+        // execution-time `live: true` probes the real binary so a synthetic idle
+        // probe can never let an outdated helper accept the first batch.
+        const fromIdle = !o?.live &&
+            !!idle &&
+            this.helper.running === false &&
+            this.helper.started !== true;
+        const p = fromIdle ? await idle() : await this.helper.probe();
+        const windowCoordinates = positiveInt(p.window_coordinates) >= 1;
+        const fgRestore = positiveInt(p.fg_restore) >= 1;
+        if (!fromIdle) {
+            this.windowCoordinatesSupported = windowCoordinates;
+            this.fgRestoreSupported = fgRestore;
+        }
         return {
             mainDisplay: (0, macComputerDriver_1.geometryOf)(p.geometry),
             permissions: {
@@ -91,27 +120,101 @@ class WindowsComputerSurfaceDriver {
             },
             osVersion: p.os_version,
             executorVersion: p.helper_version,
-            // Never the probe's confinement_version: see the constant.
-            appConfinementVersion: exports.WINDOWS_APP_CONFINEMENT_VERSION,
+            appConfinementVersion: Math.min(positiveInt(p.confinement_version), exports.WINDOWS_APP_CONFINEMENT_VERSION),
+            ...(windowCoordinates ? { windowCoordinates: true } : {}),
+            ...(fgRestore ? { fgRestore: true } : {}),
         };
     }
-    // ---- foreground: the helper has none of it ----
-    async capture(_o) {
-        throw unsupported('capturing the whole display');
+    // ---- foreground ----
+    async capture(o) {
+        const r = await this.op('screenshot', {
+            max_long_edge_px: o.maxLongEdgePx,
+            ...(0, macComputerDriver_1.policyArgs)(o.policy),
+            ...(0, macComputerDriver_1.actorArgs)(o),
+        }, CAPTURE_TIMEOUT_MS);
+        const g = r['geometry'];
+        const offDisplay = r['window_off_display'];
+        return {
+            png: new Uint8Array(Buffer.from(String(r['png_b64'] ?? ''), 'base64')),
+            widthPx: Number(r['width_px'] ?? 0),
+            heightPx: Number(r['height_px'] ?? 0),
+            display: g ? (0, macComputerDriver_1.geometryOf)(g) : undefined,
+            focused: (0, macComputerDriver_1.focusedOf)(r['focused']),
+            windowOffDisplay: typeof offDisplay === 'string' && offDisplay ? offDisplay : undefined,
+        };
     }
-    async mouse(_action, _o) {
-        throw unsupported('pointer input (click, move, drag, scroll)');
+    async mouse(action, o) {
+        this.assertNoGate(o);
+        const { op, args } = (0, macComputerDriver_1.mouseOp)(action);
+        if (o.backgroundOnly === true) {
+            // Windows has no background window pointer route: fail closed rather than
+            // escalating a background-only pointer op into foreground input.
+            throw new driver_1.ComputerDriverError('ACTION_FAILED', `ACTION_FAILED: background ${op} unavailable (unsupported on Windows); try accessibility actions or a distinct background route.`, {
+                reason: 'ACTION_NOT_SUPPORTED',
+                unsupported: {
+                    reason: 'NO_AX_ACTION',
+                    fallback: 'FOREGROUND_STEP',
+                    code: 'bg_input_unavailable',
+                    ref: '',
+                },
+            });
+        }
+        if (action.window && !this.windowCoordinatesSupported) {
+            throw new driver_1.ComputerDriverError('ACTION_FAILED', `ACTION_FAILED: window-scoped ${op} is not supported by this Windows desktop helper, so this action was not performed.`, { reason: 'ACTION_NOT_SUPPORTED' });
+        }
+        const r = await this.op(op, {
+            ...args,
+            ...(0, macComputerDriver_1.policyArgs)(o.policy),
+            ...(0, macComputerDriver_1.actorArgs)(o),
+            ...this.fgSessionArgs(o),
+        }, INPUT_TIMEOUT_MS);
+        return (0, macComputerDriver_1.mouseOutcomeOf)(r, false);
     }
-    async key(_keys, _o) {
-        throw unsupported('key presses');
+    async key(keys, o) {
+        this.assertNoGate(o);
+        await this.op('key', {
+            keys,
+            ...(0, macComputerDriver_1.policyArgs)(o.policy),
+            ...(0, macComputerDriver_1.actorArgs)(o),
+            ...this.fgSessionArgs(o),
+        }, INPUT_TIMEOUT_MS);
     }
-    async text(_text, _o) {
-        throw unsupported('typing into the focused element');
+    async text(text, o) {
+        this.assertNoGate(o);
+        await this.op('type', {
+            text,
+            ...(0, macComputerDriver_1.policyArgs)(o.policy),
+            ...(0, macComputerDriver_1.actorArgs)(o),
+            ...this.fgSessionArgs(o),
+        }, (0, macComputerDriver_1.typeTimeoutMs)(text));
     }
-    async focusApp(_app, _o) {
-        throw unsupported('bringing an app to the foreground');
+    async focusApp(app, o) {
+        const wid = positiveInt(o?.windowId);
+        const r = await this.op('focus_app', {
+            app,
+            ...(0, macComputerDriver_1.actorArgs)(o),
+            ...this.fgSessionArgs(o),
+            ...(o?.noLaunch ? { no_launch: true } : {}),
+            ...(wid ? { window_id: wid } : {}),
+        }, FOCUS_APP_TIMEOUT_MS);
+        return { appId: String(r['resolved_bundle_id'] ?? '') };
     }
-    /** Read-only: the foreground app, which the helper never changes. */
+    /** fg_session for a helper that restores foreground batches. */
+    fgSessionArgs(o) {
+        return this.fgRestoreSupported && o?.fgSession
+            ? { fg_session: o.fgSession }
+            : {};
+    }
+    async fgRestore(session, o) {
+        if (!this.fgRestoreSupported || !session || this.helper.running === false) {
+            return undefined;
+        }
+        // Bypass op(): cleanup runs after a Stop too (where the helper reports
+        // skipped: 'fenced'), and restore failures never fail the caller.
+        const r = await this.helper.call('fg_restore', { fg_session: session, ...(0, macComputerDriver_1.actorArgs)(o) }, FG_RESTORE_TIMEOUT_MS);
+        return r.ok ? (0, macComputerDriver_1.foregroundStepOf)(r['foreground_step']) : undefined;
+    }
+    /** Read-only: the foreground app. */
     async focused() {
         const r = await this.helper.call('focused', {}, FOCUSED_TIMEOUT_MS);
         return r.ok
@@ -248,13 +351,15 @@ class WindowsComputerSurfaceDriver {
             l(e);
         }
     }
-    /** An element action on a ref: resolves with the element's app and frame. */
-    async element(op, args, o) {
+    /** P0-1B fail closed: gated calls must never run unchecked on Windows. */
+    assertNoGate(o) {
         if (o.gate) {
-            // P0-1B fail closed: the Windows helper does not support the
-            // sensitive-action gate, so a gated call must never run unchecked.
             throw new driver_1.ComputerDriverError('ACTION_FAILED', 'ACTION_FAILED: the Windows desktop helper does not support sensitive-action confirmation, so this action was not performed.', { reason: 'GATE_UNSUPPORTED' });
         }
+    }
+    /** An element action on a ref: resolves with the element's app and frame. */
+    async element(op, args, o) {
+        this.assertNoGate(o);
         const r = await this.op(op, { ...args, ...(0, macComputerDriver_1.policyArgs)(o.policy), ...(0, macComputerDriver_1.actorArgs)(o) }, AX_ACTION_TIMEOUT_MS);
         const t = { appId: String(r['bundle_id'] ?? '') };
         const b = (0, macComputerDriver_1.boundsOf)(r['bounds']);

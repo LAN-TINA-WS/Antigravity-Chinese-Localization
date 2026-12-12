@@ -35,6 +35,7 @@ const META_OPS = new Set([
     'arm_takeover',
     'abort',
     'clear_abort',
+    'resolve_apps',
 ]);
 /**
  * Records every call under the op names of the AGY Hub's helper protocol
@@ -80,6 +81,22 @@ class FakeComputerDriver {
         this.fgRestoreOn = false;
         /** DRAG intermediate waypoints (describe's dragWaypoints). */
         this.dragWaypoints = false;
+        /** Extended window pointer ops (describe's extendedWindowPointer). */
+        this.extendedWindowPointer = false;
+        /** Background file opening (describe's backgroundOpenFile, OPEN_FILE). */
+        this.backgroundOpenFile = false;
+        /** Read-only pre-consent batch app lookup (describe's appPrecheck). */
+        this.appPrecheck = false;
+        /** Table for `resolveApps`: lowercased trimmed query -> resolution entry. */
+        this.resolveAppsTable = {};
+        /** Non-denied running `.regular` app candidates for `not_found` lookups. */
+        this.runningAppCandidates = [];
+        /** Background menu-bar invocation (describe's axMenu, MENU / app.menu). */
+        this.axMenuCap = false;
+        /** Number of non-blocking {@link prewarm} calls received. */
+        this.prewarmCalls = 0;
+        /** Whether {@link dispose} was called. */
+        this.disposed = false;
         /** What fgRestore answers (the default: restored). */
         this.fgRestoreResult = {
             app: 'com.apple.TextEdit',
@@ -97,6 +114,7 @@ class FakeComputerDriver {
         this.inputListeners = new Set();
         this.executorListeners = new Set();
         this.capabilityListeners = new Set();
+        this.windowBoundsListeners = new Set();
         /** Optional live global mouse outcomes per op (e.g. click, drag, scroll). */
         this.mouseOutcomes = {};
     }
@@ -122,7 +140,19 @@ class FakeComputerDriver {
             ...(this.backgroundWindowPointer ? { backgroundWindowPointer: true } : {}),
             ...(this.fgRestoreOn ? { fgRestore: true } : {}),
             ...(this.dragWaypoints ? { dragWaypoints: true } : {}),
+            ...(this.extendedWindowPointer ? { extendedWindowPointer: true } : {}),
+            ...(this.backgroundOpenFile ? { backgroundOpenFile: true } : {}),
+            ...(this.appPrecheck ? { appPrecheck: true } : {}),
+            ...(this.axMenuCap ? { axMenu: true } : {}),
         };
+    }
+    prewarm() {
+        if (!this.disposed) {
+            this.prewarmCalls++;
+        }
+    }
+    dispose() {
+        this.disposed = true;
     }
     async capture(o) {
         this.noteActor('screenshot', o);
@@ -144,12 +174,21 @@ class FakeComputerDriver {
     async mouse(action, o) {
         let op = action.type;
         if (action.type === 'click') {
-            op =
-                action.button === 'right'
-                    ? 'right_click'
-                    : action.clickCount === 2
-                        ? 'double_click'
-                        : 'click';
+            if (action.button === 'right') {
+                op = 'right_click';
+            }
+            else if (action.button === 'middle') {
+                op = 'middle_click';
+            }
+            else if (action.clickCount === 3) {
+                op = 'triple_click';
+            }
+            else if (action.clickCount === 2) {
+                op = 'double_click';
+            }
+            else {
+                op = 'click';
+            }
         }
         this.noteActor(op, o);
         this.checkGate(op, o);
@@ -158,6 +197,7 @@ class FakeComputerDriver {
             policy: o.policy,
             ...(o.fgSession ? { fgSession: o.fgSession } : {}),
             ...(o.backgroundOnly ? { backgroundOnly: true } : {}),
+            ...(o.forceForeground ? { forceForeground: true } : {}),
             ...(o.batchVerify ? { batchVerify: o.batchVerify } : {}),
         });
         return this.mouseOutcomes[op];
@@ -195,7 +235,10 @@ class FakeComputerDriver {
             return undefined;
         }
         this.noteActor('fg_restore', o ?? {});
-        this.record('fg_restore', { session });
+        this.record('fg_restore', {
+            session,
+            ...(o?.teardown ? { teardown: true } : {}),
+        });
         return { ...this.fgRestoreResult };
     }
     async focused() {
@@ -240,6 +283,17 @@ class FakeComputerDriver {
     emitCapabilityChange() {
         for (const l of [...this.capabilityListeners]) {
             l();
+        }
+    }
+    onWindowBoundsChange(listener) {
+        this.windowBoundsListeners.add(listener);
+        return () => {
+            this.windowBoundsListeners.delete(listener);
+        };
+    }
+    emitWindowBoundsChange(ev) {
+        for (const l of [...this.windowBoundsListeners]) {
+            l(ev);
         }
     }
     /** Simulates real user input (the surface fences itself first). */
@@ -365,6 +419,11 @@ class FakeBackgroundComputerDriver extends FakeComputerDriver {
             height: 24,
         };
         this.window = { ...exports.FAKE_WINDOW };
+        /** Default window details returned by {@link openFile}. */
+        this.openFileWindow = {
+            windowId: exports.FAKE_BOUND.pid > 0 ? 101 : 0,
+            windowTitle: 'Untitled',
+        };
         /** Display names resolveApp knows (bundle ids resolve to themselves). */
         this.appNames = {
             textedit: exports.FAKE_BOUND.appId,
@@ -376,8 +435,72 @@ class FakeBackgroundComputerDriver extends FakeComputerDriver {
     }
     async bindApp(app, o) {
         this.noteActor('bind_app', o);
-        await this.run('bind_app', { app });
+        await this.run('bind_app', {
+            app,
+            ...(o?.blockedAppIds?.length
+                ? { blockedAppIds: [...o.blockedAppIds] }
+                : {}),
+        });
         return { ...exports.FAKE_BOUND };
+    }
+    async openFile(app, filePath, o) {
+        this.noteActor('open_file', o);
+        const resolved = app.includes('.')
+            ? app
+            : (this.appNames[app.toLowerCase()] ?? exports.FAKE_BOUND.appId);
+        if (resolved.toLowerCase() === 'com.apple.finder') {
+            throw new driver_1.ComputerDriverError('APP_DENIED', 'APP_DENIED: com.apple.finder cannot be targeted by open_file', { appId: 'com.apple.finder' });
+        }
+        if (o.blockedAppIds?.some((id) => id.toLowerCase() === resolved.toLowerCase())) {
+            throw new driver_1.ComputerDriverError('APP_BLOCKED_BY_USER', `APP_BLOCKED_BY_USER: ${resolved} is blocked by user policy`, { appId: resolved });
+        }
+        if (!o.policy.allowedAppIds.some((id) => id.toLowerCase() === resolved.toLowerCase())) {
+            throw new driver_1.ComputerDriverError('APP_NOT_ALLOWED', `APP_NOT_ALLOWED: ${resolved} is not allowed in this conversation`, { appId: resolved });
+        }
+        await this.run('open_file', {
+            app,
+            filePath,
+            policy: o.policy,
+            ...(o.blockedAppIds?.length ? { blockedAppIds: [...o.blockedAppIds] } : {}),
+        });
+        const appName = resolved === exports.FAKE_BOUND.appId
+            ? exports.FAKE_BOUND.appName
+            : app.includes('.')
+                ? (app.split('.').pop() ?? app)
+                : app;
+        return {
+            appId: resolved,
+            appName,
+            pid: exports.FAKE_BOUND.pid,
+            windowId: this.openFileWindow.windowId,
+            windowTitle: this.openFileWindow.windowTitle,
+        };
+    }
+    async axMenu(app, menuPath, o) {
+        this.noteActor('ax_menu', o);
+        const resolved = app.includes('.')
+            ? app
+            : (this.appNames[app.toLowerCase()] ?? exports.FAKE_BOUND.appId);
+        if (o.blockedAppIds?.some((id) => id.toLowerCase() === resolved.toLowerCase())) {
+            throw new driver_1.ComputerDriverError('APP_BLOCKED_BY_USER', `APP_BLOCKED_BY_USER: ${resolved} is blocked by user policy`, { appId: resolved });
+        }
+        if (!o.policy.allowedAppIds.some((id) => id.toLowerCase() === resolved.toLowerCase())) {
+            throw new driver_1.ComputerDriverError('APP_NOT_ALLOWED', `APP_NOT_ALLOWED: ${resolved} is not allowed in this conversation`, { appId: resolved });
+        }
+        const path = menuPath.map((s) => s.trim());
+        await this.run('ax_menu', {
+            app,
+            menuPath: path,
+            policy: o.policy,
+            ...(o.gate ? { gate: o.gate } : {}),
+            ...(o.blockedAppIds?.length ? { blockedAppIds: [...o.blockedAppIds] } : {}),
+        });
+        this.checkGate('ax_menu', o);
+        return {
+            appId: resolved,
+            selected: path[path.length - 1] ?? '',
+            path,
+        };
     }
     notePreviewTarget(appId, o) {
         this.previewTargets.push({
@@ -421,6 +544,53 @@ class FakeBackgroundComputerDriver extends FakeComputerDriver {
     async resolveApp(app) {
         this.record('resolve_app', { app });
         return app.includes('.') ? app : this.appNames[app.toLowerCase()];
+    }
+    async resolveApps(apps, o) {
+        this.record('resolve_apps', {
+            apps: [...apps],
+            ...(o?.blockedAppIds ? { blockedAppIds: [...o.blockedAppIds] } : {}),
+        });
+        const blocked = new Set((o?.blockedAppIds ?? []).map((b) => b.toLowerCase()));
+        let sawNotFound = false;
+        const resolvedApps = apps.map((query) => {
+            const hit = this.resolveAppsTable[query.trim().toLowerCase()];
+            if (!hit) {
+                sawNotFound = true;
+                return {
+                    query,
+                    status: 'not_found',
+                    bundleId: '',
+                    appName: '',
+                };
+            }
+            const bundleId = hit.bundleId ?? '';
+            const status = hit.status === 'found' &&
+                bundleId &&
+                blocked.has(bundleId.toLowerCase())
+                ? 'blocked_by_user'
+                : hit.status;
+            if (status === 'not_found') {
+                sawNotFound = true;
+            }
+            return {
+                query,
+                status,
+                bundleId: status === 'not_found' ? '' : bundleId,
+                appName: status === 'not_found' ? '' : (hit.appName ?? ''),
+            };
+        });
+        const allowCands = o?.includeRunningCandidates === true;
+        const consented = o?.consentedBundleIds !== undefined
+            ? new Set(o.consentedBundleIds.map((b) => b.toLowerCase()))
+            : undefined;
+        const runningCandidates = sawNotFound && allowCands
+            ? this.runningAppCandidates
+                .filter((c) => !blocked.has(c.bundleId.toLowerCase()) &&
+                (consented === undefined ||
+                    consented.has(c.bundleId.toLowerCase())))
+                .slice(0, 5)
+            : [];
+        return { resolvedApps, runningCandidates };
     }
     async clickRef(ref, o) {
         this.noteActor('click_ref', o);

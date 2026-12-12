@@ -2346,10 +2346,24 @@
       let _rx;
       if ((_rx = /^Where the agent runs, current: (.+)$/.exec(trimmed))) {
             const fixed = ((_m, current) => {
-              const mLoc = current.match(/^(This Computer|Remote)(?=$| \()/);
-              const locCn = mLoc
-                ? (mLoc[1] === 'This Computer' ? '本机' : '远程') + current.slice(mLoc[1].length)
+              const locMap = { 'This Computer': '本机', Remote: '远程', Cloud: '云端' };
+              const statusMap = {
+                cloning: '正在克隆',
+                starting: '正在启动',
+                ready: '已就绪',
+                connecting: '正在连接',
+                offline: '离线',
+                provisioning: '正在配置环境',
+                disconnected: '已断开连接'
+              };
+              const mLoc = current.match(/^(This Computer|Remote|Cloud)(?=$| \()/);
+              let locCn = mLoc
+                ? locMap[mLoc[1]] + current.slice(mLoc[1].length)
                 : current;
+              const mTail = locCn.match(/^(.*?) \(([a-z]+)\)$/);
+              if (mTail && Object.prototype.hasOwnProperty.call(statusMap, mTail[2])) {
+                locCn = mTail[1] + '（' + statusMap[mTail[2]] + '）';
+              }
               return '智能体运行位置，当前：' + locCn;
             }).apply(null, _rx);
             cacheSet(trimmed, fixed);
@@ -5313,7 +5327,7 @@
       if ((_rx = /^Redeemed ([^\r\n!]{1,80})!\s*([^\r\n]{1,120}) (?:is|are) back to 100%\.?$/.exec(trimmed))) {
             const fixed = ((_m, label, limits) => {
                 const labelCn = Object.prototype.hasOwnProperty.call(dictionary, label) ? dictionary[label] : (lowerDictionary.get(label.toLowerCase()) || label);
-                const limitsCn = Object.prototype.hasOwnProperty.call(dictionary, limits) ? dictionary[limits] : (lowerDictionary.get(limits.toLowerCase()) || limits);
+                const limitsCn = Object.prototype.hasOwnProperty.call(dictionary, limits) ? dictionary[limits] : (lowerDictionary.get(limits.toLowerCase()) || translateString(limits));
                 return padCjk('已兑换', labelCn, '！') + padCjk('', limitsCn, '已恢复至 100%。');
               }).apply(null, _rx);
             cacheSet(trimmed, fixed);
@@ -7068,6 +7082,404 @@
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
+    }],
+    // ===== v2.40.0 新增动态规则：模式化模型选择器、备用配额、实时浏览器、项目邀请、排队/回退与自动化 =====
+    [["model"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Model:\s*([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '模型：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["mode"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Mode:\s*([^\r\n]{1,80})$/.exec(trimmed))) {
+        const fixed = '模式：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["choose"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Choose model for ([^\r\n]{1,80})$/.exec(trimmed))) {
+        const fixed = '为 ' + _rx[1] + ' 选择模型';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["models"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Models for ([^\r\n]{1,80})$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 的可用模型';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["back"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Back to modes, choose model for ([^\r\n]{1,80})$/.exec(trimmed))) {
+        const fixed = '返回模式列表，为 ' + _rx[1] + ' 选择模型';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Back to reference (\d+)$/.exec(trimmed))) {
+        const fixed = '返回引用 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["change"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Change ([^\r\n]{1,80}?) model, currently ([^\r\n]{1,120}?)(?:\.\s+([^\r\n]{1,160}))?$/.exec(trimmed))) {
+        const quotaTail = _rx[3] ? '。' + translateString(_rx[3]) : '';
+        const fixed = '更改 ' + _rx[1] + ' 模型，当前为 ' + _rx[2] + quotaTail;
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["thinking"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Thinking effort for ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 的思考深度';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["out"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Out of quota · resets in ([^\r\n]{1,40})$/.exec(trimmed))) {
+        const dur = _rx[1].trim();
+        let durCn = dur;
+        let dm;
+        if (dur === '<1m') {
+          durCn = '不到 1 分钟';
+        } else if ((dm = /^(\d+)d\s+(\d+)h$/.exec(dur))) {
+          durCn = dm[1] + ' 天 ' + dm[2] + ' 小时';
+        } else if ((dm = /^(\d+)h\s+(\d+)m$/.exec(dur))) {
+          durCn = dm[1] + ' 小时 ' + dm[2] + ' 分钟';
+        } else if ((dm = /^(\d+)d$/.exec(dur))) {
+          durCn = dm[1] + ' 天';
+        } else if ((dm = /^(\d+)h$/.exec(dur))) {
+          durCn = dm[1] + ' 小时';
+        } else if ((dm = /^(\d+)m$/.exec(dur))) {
+          durCn = dm[1] + ' 分钟';
+        }
+        const fixed = '配额已用尽 · ' + durCn + ' 后重置';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["low", "medium", "high", "extra", "max"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^(Low|Medium|High|Extra|Max)[–-](Low|Medium|High|Extra|Max)$/.exec(trimmed))) {
+        const eMap = { Low: '低', Medium: '中', High: '高', Extra: '超高', Max: '最高' };
+        const fixed = eMap[_rx[1]] + '–' + eMap[_rx[2]];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["__digit__"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^(\d+) left$/.exec(trimmed))) {
+        const fixed = '剩余 ' + _rx[1] + ' 次';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) invites?$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 条邀请';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) invites?, review project invitations$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 条邀请，查看项目邀请';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) project invitations?$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 条项目邀请';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["gemini"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Gemini (\d+(?:-hour|-day|h|d)(?:\s*(?:and|\+)\s*\d+(?:-hour|-day|h|d))?) (?:limit|limits)$/.exec(trimmed))) {
+        const winCn = _rx[1]
+          .replace(/(\d+)(?:-hour|h)\b/g, '$1 小时')
+          .replace(/(\d+)(?:-day|d)\b/g, '$1 天')
+          .replace(/\s*(?:and|\+)\s*/g, '与 ');
+        const fixed = 'Gemini ' + winCn + '限额';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if (trimmed === 'Gemini limits' || trimmed === 'Gemini limit') {
+        const fixed = 'Gemini 限额';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["blocked"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Blocked or slow to embed\. Open it in ([^\r\n.]{1,60}) instead\.$/.exec(trimmed))) {
+        const lbl = _rx[1] === 'Workspace' ? '工作区' : _rx[1];
+        const fixed = '嵌入受阻或加载缓慢。请改为在 ' + lbl + ' 中打开。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["pages"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Pages load without iframe restrictions\. Take control at any time to pause the agent, or open a ([^\r\n]{1,60}) tab when a site needs your personal sign-in or security key\.$/.exec(trimmed))) {
+        const lbl = _rx[1] === 'Local Chrome' ? '本地 Chrome' : _rx[1];
+        const fixed = '页面加载不受 iframe 限制。您可随时接管以暂停智能体；若网站需要您的个人登录态或安全密钥，请打开“' + lbl + '”标签页。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["starting", "started"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^(Starting|Started) ([^\r\n,]{1,80}), Watch live$/.exec(trimmed))) {
+        const opCn = _rx[1] === 'Starting' ? '正在启动' : '已启动';
+        const t = _rx[2];
+        const tCn = t === 'Computer Use' ? '桌面控制' : (t === 'Browser Use' ? '浏览器控制' : ' ' + t);
+        const fixed = opCn + tCn + '，实时观看';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(Starting|Started) (Computer Use|Browser Use)$/.exec(trimmed))) {
+        const opCn = _rx[1] === 'Starting' ? '正在启动' : '已启动';
+        const fixed = opCn + (_rx[2] === 'Computer Use' ? '桌面控制' : '浏览器控制');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["opening"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Opening ((?:https?:\/\/)?[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?:\/[^\s\r\n]{0,100})?|localhost(?::\d+)?(?:\/[^\s\r\n]{0,100})?)$/.exec(trimmed))) {
+        const fixed = '正在打开 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["pressing"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Pressing ([A-Za-z0-9_+\- ]{1,24})$/.exec(trimmed))) {
+        const fixed = '正在按下 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["accept", "decline"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^(Accept|Decline) invitation to ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = (_rx[1] === 'Accept' ? '接受' : '拒绝') + '加入 ' + _rx[2] + ' 的邀请';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["joined"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Joined ([^\r\n.!?]{1,120})$/.exec(trimmed))) {
+        const fixed = '已加入 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["declined"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Declined invite to ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '已拒绝加入 ' + _rx[1] + ' 的邀请';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["hold"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Hold ([A-Za-z0-9⌘⌥⌃⇧+ ]{1,24}) to upload$/.exec(trimmed))) {
+        const fixed = '按住 ' + _rx[1] + ' 以上传';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["question"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Question (\d+) of (\d+)$/.exec(trimmed))) {
+        const fixed = '第 ' + _rx[1] + ' / ' + _rx[2] + ' 个问题';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["maximum"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Maximum (\d+) attachments reached$/.exec(trimmed))) {
+        const fixed = '已达最大附件数量上限（' + _rx[1] + ' 个）';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["recording"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Recording exceeds 15MB limit \(([\d.]+MB)\)$/.exec(trimmed))) {
+        const fixed = '录音超过 15MB 限制（' + _rx[1] + '）';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["cancel"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Cancel sending message: ([^\r\n]{1,200})$/.exec(trimmed))) {
+        const fixed = '取消发送消息：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["moved"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Moved queued message to position (\d+) of (\d+)$/.exec(trimmed))) {
+        const fixed = '已将排队消息移至第 ' + _rx[1] + ' / ' + _rx[2] + ' 位';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Moved ([^\r\n]{1,120}) (up|down)$/.exec(trimmed))) {
+        const fixed = '已将 ' + _rx[1] + (_rx[2] === 'up' ? ' 上移' : ' 下移');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["reorder"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Reorder: ([^\r\n]{1,200})$/.exec(trimmed))) {
+        const fixed = '调整顺序：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["remove"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Remove context from ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '移除来自 ' + _rx[1] + ' 的上下文';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["rewind"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Rewind to before ([^\r\n]{1,160})$/.exec(trimmed))) {
+        const fixed = '回退至 ' + _rx[1] + ' 之前';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["topic"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Topic: ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '话题：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["no"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^No automations match [“"]([^\r\n]{1,160})[”"]\.?$/.exec(trimmed))) {
+        const fixed = '未找到与“' + _rx[1] + '”匹配的自动化任务。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["an"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^An automation with (?:the )?ID [“"]?([^\r\n“”"]{1,120})[”"]? already exists\.$/.exec(trimmed))) {
+        const fixed = 'ID 为“' + _rx[1] + '”的自动化任务已存在。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["every"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Every hour, ([^\r\n,]{1,40}) to ([^\r\n,]{1,40}), on ([^\r\n]{1,80})$/.exec(trimmed))) {
+        const fixed = '每小时一次，' + _rx[1] + ' 至 ' + _rx[2] + '，' + _rx[3];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["connected", "added"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^(Connected|Added) "([^\r\n]{1,120})"\. Please continue\.$/.exec(trimmed))) {
+        const fixed = (_rx[1] === 'Connected' ? '已连接' : '已添加') + '“' + _rx[2] + '”。请继续。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["exceeded"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Exceeded the customization token budget \(([\d,]+) tokens\) and was excluded from context\.$/.exec(trimmed))) {
+        const fixed = '超出自定义配置 Token 预算（' + _rx[1] + ' Token），已从上下文中排除。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["move"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Move this conversation to "([^\r\n]{1,160})"$/.exec(trimmed))) {
+        const fixed = '将此对话移动到“' + _rx[1] + '”';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["in"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^In review · Code-Review ([^\r\n]{1,20})$/.exec(trimmed))) {
+        const fixed = '审核中 · Code-Review ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["approved"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Approved · Code-Review \+(\d+)$/.exec(trimmed))) {
+        const fixed = '已批准 · Code-Review +' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["source"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Source (\d+)$/.exec(trimmed))) {
+        const fixed = '来源 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["failed"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Failed to load trajectory: ([^\r\n]{1,200})$/.exec(trimmed))) {
+        const fixed = '加载执行轨迹失败：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["deleted"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Deleted (\d+) recordings? \(([\d.]+ MB)\)$/.exec(trimmed))) {
+        const fixed = '已删除 ' + _rx[1] + ' 条录音（' + _rx[2] + '）';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [null, (trimmed, text) => {
+      let _rx;
+      if (trimmed.includes(' · ') && (_rx = /^([^\r\n·]{2,80}) · (Low|Medium|High|Extra|Max)$/.exec(trimmed))) {
+        const eMap = { Low: '低', Medium: '中', High: '高', Extra: '超高', Max: '最高' };
+        const fixed = _rx[1] + ' · ' + eMap[_rx[2]];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if (trimmed.endsWith(' (Disabled)') && (_rx = /^([^\r\n]{1,120}) \(Disabled\)$/.exec(trimmed))) {
+        const fixed = _rx[1] + '（已禁用）';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
     }]
   ];
 
@@ -8169,12 +8581,15 @@
     return false;
   }
 
-  // 4) FileTitle（E2）中的真实文件名与相对目录路径（<Ntb>）：严格区分 <JJ> 与 <AZ>/dA(stroke-[1.5])，放行 Fcd 产物 overrideLabel
+  // 4) FileTitle（E2）中的真实文件名与相对目录路径（<Ntb>）：严格区分 <JJ> 与 <AZ>/dA(stroke-[1.5])，放行 Fcd 产物 overrideLabel；无 data-file-uri 的裸 file-title-name 同样保护
   function isFileTitlePathOrNameSelf(cur) {
-    if (!cur || cur.nodeType !== Node.ELEMENT_NODE || !cur.parentElement || !hasAttr(cur.parentElement, 'data-file-uri')) {
+    if (!cur || cur.nodeType !== Node.ELEMENT_NODE) {
       return false;
     }
     const tag = (cur.tagName || '').toUpperCase();
+    if (!cur.parentElement || !hasAttr(cur.parentElement, 'data-file-uri')) {
+      return tag === 'SPAN' && Boolean(cur.getAttribute && cur.getAttribute('data-testid') === 'file-title-name');
+    }
     if (tag === 'DIV') {
       if (!isNtbTruncatedPathDiv(cur)) return false;
       const prev = getPreviousElementSibling(cur);
@@ -8292,6 +8707,7 @@
     'new worktree', '新建工作树',
     'unknown worktree', '未知工作树'
   ]);
+  const FORK_PARENT_PREFIXES = new Set(['Forked from', '派生自', '分叉自', '分支来源']);
   const FORK_PARENT_WHITELIST = new Set([
     'original conversation', '原对话',
     'deleted conversation', '已删除的对话'
@@ -8305,8 +8721,16 @@
     'branch-repo-label',
     'jj-previous-worktree-option',
     'diff-view-mode-detail',
-    'agent-remote-session-search-result'
+    'agent-remote-session-search-result',
+    'mobile-deployment-name'
   ]);
+  const MODEL_SELECTOR_LABEL_WHITELIST = new Set([
+    'default (gemini pro)', '默认（gemini pro）'
+  ]);
+  const COORDINATOR_LABEL_WHITELIST = new Set([
+    'coordinator', '协调器'
+  ]);
+  const QUEUED_PLACEHOLDER_RE = /^(?:Empty message|空消息|\d+\s+(?:comments?|条?评论)|Rewind(?:\s+to\s+before\b.*)?|回退.*)$/i;
 
   function readDirectSingleText(el) {
     if (!el || !el.childNodes || el.childNodes.length !== 1) return '';
@@ -8368,12 +8792,116 @@
           return true;
         }
         // Fork 横幅 "Forked from" 紧邻的父对话标题按钮（放行通用占位文案）
-        if (tag === 'BUTTON' && (prevTxt === 'Forked from' || prevTxt === '派生自')) {
+        if (tag === 'BUTTON' && FORK_PARENT_PREFIXES.has(prevTxt)) {
           const btnTxt = readElementLabelWithoutIcons(cur).trim().toLowerCase();
           return Boolean(btnTxt) && !FORK_PARENT_WHITELIST.has(btnTxt);
         }
       }
     }
+    return false;
+  }
+
+  // 12) v2.40.0 新增用户内容与动态名称防误译（模型基名/自定义模型名、更新确认弹窗活跃对话标题、项目邀请名/身份、回退步骤摘要、拖拽/排队消息正文、协调器/侧栏智能体名称）
+  function hasAncestorTestIdWithin(el, matcher, maxHops) {
+    let anc = el && el.parentElement;
+    let hop = 0;
+    while (anc && anc !== document.body && hop < maxHops) {
+      if (anc.getAttribute) {
+        const atid = anc.getAttribute('data-testid') || '';
+        if (atid && matcher(atid, anc)) return true;
+      }
+      anc = anc.parentElement;
+      hop++;
+    }
+    return false;
+  }
+
+  function hasAncestorAttrWithin(el, attrName, maxHops) {
+    let anc = el && el.parentElement;
+    let hop = 0;
+    while (anc && anc !== document.body && hop < maxHops) {
+      if (hasAttr(anc, attrName)) return true;
+      anc = anc.parentElement;
+      hop++;
+    }
+    return false;
+  }
+
+  function isProtectedV240UserContentSelf(cur) {
+    if (!cur || cur.nodeType !== Node.ELEMENT_NODE) return false;
+    const tag = (cur.tagName || '').toUpperCase();
+    const tid = cur.getAttribute ? (cur.getAttribute('data-testid') || '') : '';
+
+    // 1) 模型选择器模型基名（放行 "Default (Gemini Pro)" 等官方带括号说明项）与自定义模型名
+    if (tid === 'model-selector-row-label-text') {
+      const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim().toLowerCase();
+      return Boolean(txt) && !MODEL_SELECTOR_LABEL_WHITELIST.has(txt);
+    }
+    if (tid === 'model-selector-row-label' && hasAncestorTestIdWithin(cur, t => t === 'model-selector-custom-item', 2)) {
+      return true;
+    }
+
+    // 2) 更新确认弹窗中正在进行的对话标题列表 <ul><li>{g.title}</li></ul>
+    if (tag === 'LI' && cur.parentElement && (cur.parentElement.tagName || '').toUpperCase() === 'UL') {
+      if (hasAncestorTestIdWithin(cur, t => t === 'update-confirm-modal', 6)) {
+        return true;
+      }
+    }
+
+    // 3) 协调器菜单显示项（放行兜底文案 "Coordinator"）
+    if (tid === 'coordinators-show-item') {
+      const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim().toLowerCase();
+      return Boolean(txt) && !COORDINATOR_LABEL_WHITELIST.has(txt);
+    }
+
+    // 4) 排队消息剪裁容器与拖拽浮层正文（仅放行 Empty message / N comments / Rewind 与操作栏）
+    if (hasAttr(cur, 'data-queued-text-clip')) {
+      return true;
+    }
+    if (tag === 'DIV' && cur.parentElement && cur.parentElement.getAttribute && cur.parentElement.getAttribute('data-testid') === 'queued-message-drag-overlay') {
+      return !hasAttr(cur, 'data-no-drag') && tid !== 'queued-decorators';
+    }
+    if (tag === 'DIV' && cur.classList && cur.classList.contains('line-clamp-2')) {
+      if (hasAncestorAttrWithin(cur, 'data-queued-msg-id', 4) || hasAncestorTestIdWithin(cur, t => t === 'queued-message-drag-overlay', 3)) {
+        return true;
+      }
+    }
+    if (tag === 'SPAN' && cur.classList && cur.classList.contains('line-clamp-2')) {
+      if (cur.parentElement && cur.parentElement.getAttribute && cur.parentElement.getAttribute('data-testid') === 'queued-message-drag-overlay') {
+        const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim();
+        return Boolean(txt) && !QUEUED_PLACEHOLDER_RE.test(txt);
+      }
+    }
+
+    if (tag === 'SPAN' && cur.classList && cur.classList.contains('truncate')) {
+      // 5) 回退步骤中的用户消息摘要 <span class="truncate" title={a}>{a}</span>（同时保护其 title 属性）
+      if (hasAncestorTestIdWithin(cur, t => t === 'rewind-request-step', 4)) {
+        const prev = getPreviousElementSibling(cur);
+        const prevTxt = prev ? readDirectSingleText(prev).trim() : '';
+        if (prevTxt === 'Rewind to before' || prevTxt === '回退至此前' || hasAttr(cur, 'title')) {
+          return true;
+        }
+      }
+      // 6) 项目邀请列表中的项目名（font-medium）与执行身份（font-mono），放行 Admin/Member 与 Invited by @
+      if (
+        (cur.classList.contains('font-medium') || cur.classList.contains('font-mono')) &&
+        hasAncestorTestIdWithin(cur, t => t === 'project-invites-list' || t.startsWith('project-invite-row-'), 6)
+      ) {
+        return true;
+      }
+      // 7) 侧栏智能体菜单中的智能体名称与身份（放行同级 Non-admin 徽章）
+      if (hasAncestorTestIdWithin(cur, t => t === 'sidebar-agents-show-item', 4)) {
+        return true;
+      }
+      // 8) 侧栏智能体行中的智能体名称（放行 provisioning-status / shared-icon / trailing / status-dot）
+      if (
+        tid !== 'sidebar-agent-row-provisioning-status' &&
+        hasAncestorTestIdWithin(cur, t => t.startsWith('sidebar-agent-row-'), 5)
+      ) {
+        return true;
+      }
+    }
+
     return false;
   }
 
@@ -8389,7 +8917,8 @@
       isLocalFileOrDirectoryInlinePillSelf(cur) ||
       isWorkspaceTrustFolderSelf(cur) ||
       isTerminalCwdSelf(cur) ||
-      isProtectedV239UserContentSelf(cur)
+      isProtectedV239UserContentSelf(cur) ||
+      isProtectedV240UserContentSelf(cur)
     );
   }
 
@@ -9116,6 +9645,39 @@
           translatedNodes.set(children[1], c1);
           return true;
         }
+        // v2.40.0 artifact-review-popup 两段 TextNode：{"Submit comment"}{"" | "s"}
+        if ((raw0 === 'Submit comment' || raw0 === '提交评论') && (c1 === '' || c1 === 's')) {
+          setTextNodeValueIfChanged(children[0], '提交评论');
+          setTextNodeValueIfChanged(children[1], '');
+          return true;
+        }
+        // v2.40.0 project-invites-list 两段 TextNode：{"Invited by @"}{username}（严格锁定用户名节点）
+        if (raw0 === 'Invited by @' || raw0 === '邀请人：@') {
+          setTextNodeValueIfChanged(children[0], '邀请人：@');
+          translatedNodes.set(children[1], c1);
+          return true;
+        }
+      }
+      // v2.40.0 artifact-review-popup 三段/四段 TextNode：{"Review "}{N}{" comment"}{"" | "s"}
+      if ((children.length === 3 || children.length === 4) && children.every(c => c.nodeType === Node.TEXT_NODE)) {
+        const r0 = children[0].nodeValue || '';
+        const r1 = (children[1].nodeValue || '').trim();
+        const r2 = children[2].nodeValue || '';
+        const r3 = children.length === 4 ? (children[3].nodeValue || '') : '';
+        if (
+          /^\d+$/.test(r1) &&
+          (r0 === 'Review ' || r0 === '审查 ') &&
+          (r2 === ' comment' || r2 === ' 评论' || r2 === ' 条评论') &&
+          (r3 === '' || r3 === 's')
+        ) {
+          setTextNodeValueIfChanged(children[0], '审查 ');
+          translatedNodes.set(children[1], children[1].nodeValue);
+          setTextNodeValueIfChanged(children[2], ' 条评论');
+          if (children.length === 4) {
+            setTextNodeValueIfChanged(children[3], '');
+          }
+          return true;
+        }
       }
       // 2) v2.38.0 三段 TextNode：Import cookies from Chrome / Always isn't offered / Finish in / Already turned on / Error: Artifacts from
       if (children.length === 3 && children.every(c => c.nodeType === Node.TEXT_NODE)) {
@@ -9759,6 +10321,26 @@
       const fixed = '筛选技能与规则：' + (catMap[catRaw] || translateString(catRaw));
       return replaceTrimmed(text, trimmed, fixed);
     }
+    const mTabAction = trimmed.match(/^(Mute|Unmute|Unpin) ([^\r\n]{1,120})$/);
+    if (mTabAction) {
+      const opMap = { Mute: '静音', Unmute: '取消静音', Unpin: '取消固定' };
+      const targetMap = { Browser: '浏览器', Tab: '标签页', Preview: '预览', Terminal: '终端', Project: '项目', Workspace: '工作区' };
+      const rawTarget = mTabAction[2];
+      const mapped = targetMap[rawTarget];
+      const fixed = mapped ? opMap[mTabAction[1]] + mapped : opMap[mTabAction[1]] + ' ' + rawTarget;
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+    const mTabRole = trimmed.match(/^(Browser|Preview|Files|Review|Changes|Overview|Terminal|Artifacts|Console|Output|Problems|Side Question) tab(?:,\s*([^\r\n]{1,60}))?$/);
+    if (mTabRole) {
+      const tabMap = {
+        Browser: '浏览器', Preview: '预览', Files: '文件', Review: '审核', Changes: '变更',
+        Overview: '概览', Terminal: '终端', Artifacts: '产物', Console: '控制台',
+        Output: '输出', Problems: '问题', 'Side Question': '侧边提问'
+      };
+      const suffix = mTabRole[2] ? '，' + translateString(mTabRole[2]) : '';
+      const fixed = tabMap[mTabRole[1]] + '标签页' + suffix;
+      return replaceTrimmed(text, trimmed, fixed);
+    }
     return text;
   }
 
@@ -9779,9 +10361,15 @@
       if ((original === 'Open image preview' || original === 'Open video preview') && el.matches(MEDIA_PREVIEW_TRIGGER)) {
         translated = original === 'Open image preview' ? '打开图片预览' : '打开视频预览';
       } else if (el.matches(MEDIA_PREVIEW_TRIGGER)) {
-        const mediaNamed = /^(Open image preview|Open video preview)\s+([^\r\n]{1,160})$/.exec(original);
-        if (mediaNamed) {
-          translated = (mediaNamed[1] === 'Open image preview' ? '打开图片预览：' : '打开视频预览：') + mediaNamed[2];
+        const mediaIndexed = /^(Open image preview|Open video preview)\s+(\d+)\s+of\s+(\d+)(?:,\s*([^\r\n]{1,160}))?$/.exec(original);
+        if (mediaIndexed) {
+          const head = (mediaIndexed[1] === 'Open image preview' ? '打开图片预览 ' : '打开视频预览 ') + mediaIndexed[2] + ' / ' + mediaIndexed[3];
+          translated = mediaIndexed[4] ? head + '：' + mediaIndexed[4] : head;
+        } else {
+          const mediaNamed = /^(Open image preview|Open video preview)\s+([^\r\n]{1,160})$/.exec(original);
+          if (mediaNamed) {
+            translated = (mediaNamed[1] === 'Open image preview' ? '打开图片预览：' : '打开视频预览：') + mediaNamed[2];
+          }
         }
       }
     }
@@ -9832,6 +10420,25 @@
     if (!original) return;
     const cachedSnap = translatedAttrs.get(el);
     if (cachedSnap && cachedSnap[attrName] === original) return;
+    if (attrName === 'title') {
+      const testId = el.getAttribute('data-testid') || '';
+      // 侧栏智能体菜单外层 span[title] 为智能体名称/身份，禁止误翻
+      if (el.parentElement && el.parentElement.getAttribute && el.parentElement.getAttribute('data-testid') === 'sidebar-agents-show-item') {
+        rememberAttrState(el, attrName, original);
+        return;
+      }
+      // 侧栏智能体行 title 仅汉化末尾 (Disabled) 后缀，严格保留前置智能体名/身份
+      if (testId.startsWith('sidebar-agent-row-')) {
+        if (original.endsWith(' (Disabled)')) {
+          const fixedTitle = original.slice(0, -11) + '（已禁用）';
+          el.setAttribute(attrName, fixedTitle);
+          rememberAttrState(el, attrName, fixedTitle);
+        } else {
+          rememberAttrState(el, attrName, original);
+        }
+        return;
+      }
+    }
     if (attrName === 'aria-label') {
       const testId = el.getAttribute('data-testid');
       if (el.tagName === 'INPUT' && testId === 'agent-remote-session-search-input' &&

@@ -51,7 +51,6 @@ exports.startLanguageServer = startLanguageServer;
 exports.setIntentionalTermination = setIntentionalTermination;
 exports.startAndMonitorLanguageServer = startAndMonitorLanguageServer;
 exports.killLanguageServer = killLanguageServer;
-exports.setupLocalCertTrust = setupLocalCertTrust;
 const child_process_1 = require("child_process");
 const electron_1 = require("electron");
 const fs = __importStar(require("fs"));
@@ -113,8 +112,9 @@ function getLsCL() {
         });
     });
 }
-// Pattern: "listening on <proto> port at <N> for HTTP or HTTPS"
-const PORT_PATTERN = /listening on \w+ port at (\d+) for HTTP(S)?\b/i;
+// Patterns: "listening on <proto> port at <N> for HTTPS (gRPC)" and "for HTTP"
+const HTTPS_PORT_PATTERN = /listening on \w+ port at (\d+) for HTTPS\b/i;
+const HTTP_PORT_PATTERN = /listening on \w+ port at (\d+) for HTTP\b(?!S)/i;
 // Pattern: OAuth authorization URL
 const AUTH_URL_PATTERN = /https:\/\/accounts\.google\.com\/o\/oauth2\/auth\S+/;
 // Pattern: URL the LS asks the host to open (printed instead of opening a
@@ -149,7 +149,7 @@ function getLsPort() {
 function getLsCsrfToken() {
     return (0, authBootstrap_1.getActiveLsCsrfToken)();
 }
-/** Returns the base URL (e.g. `https://127.0.0.1:54321`) of the active language server, if running. */
+/** Returns the base URL (e.g. `http://127.0.0.1:54321`) of the active language server, if running. */
 function getLsBaseUrl() {
     return (0, authBootstrap_1.getActiveLsBaseUrl)();
 }
@@ -260,7 +260,9 @@ async function startLanguageServer(port, csrf, options = {}) {
         const args = [
             ...(0, lsDefaults_1.baseLsArgs)({
                 ideVersion: electron_1.app.getVersion(),
-                httpsServerPort: port,
+                // Keep an ephemeral HTTPS listener for main-process CUA until migrated to h2c.
+                httpsServerPort: 0,
+                httpServerPort: port,
                 appDataDir: (0, paths_1.getAppDataDirName)(),
             }),
             '--enable_sidecars',
@@ -365,6 +367,8 @@ async function startLanguageServer(port, csrf, options = {}) {
             }
         });
         let resolved = false;
+        let httpPort;
+        let httpsPort;
         let logStreamEnded = false;
         const timer = setTimeout(() => {
             if (!resolved) {
@@ -384,14 +388,21 @@ async function startLanguageServer(port, csrf, options = {}) {
                 logStream.write(line + '\n');
             }
             if (!resolved) {
-                const m = PORT_PATTERN.exec(line);
-                if (m) {
+                const httpsMatch = HTTPS_PORT_PATTERN.exec(line);
+                if (httpsMatch) {
+                    httpsPort = parseInt(httpsMatch[1], 10);
+                }
+                const httpMatch = HTTP_PORT_PATTERN.exec(line);
+                if (httpMatch) {
+                    httpPort = parseInt(httpMatch[1], 10);
+                }
+                if (httpPort !== undefined && httpsPort !== undefined) {
                     resolved = true;
                     clearTimeout(timer);
-                    const actualPort = parseInt(m[1], 10);
-                    (0, authBootstrap_1.setActiveLanguageServerAuth)({ port: actualPort, csrfToken: csrf });
+                    (0, authBootstrap_1.setActiveLanguageServerAuth)({ port: httpPort, csrfToken: csrf });
                     resolve({
-                        port: actualPort,
+                        port: httpPort,
+                        httpsPort,
                         process: _lsProcess,
                         exitPromise,
                     });
@@ -449,7 +460,12 @@ async function startAndMonitorLanguageServer(port, csrf, options = {}) {
     const handle = await startLanguageServer(port, csrf, options);
     (0, authBootstrap_1.setActiveLanguageServerAuth)({ port: handle.port, csrfToken: csrf });
     if (options.onPortChanged) {
-        options.onPortChanged(handle.port);
+        if (handle.httpsPort !== undefined) {
+            options.onPortChanged(handle.port, handle.httpsPort);
+        }
+        else {
+            options.onPortChanged(handle.port);
+        }
     }
     monitorLsCrashInternal(handle, port, csrf, options);
     return handle;
@@ -502,7 +518,12 @@ function monitorLsCrashInternal(handle, port, csrf, options) {
             const newHandle = await startLanguageServer(port, csrf, options);
             (0, authBootstrap_1.setActiveLanguageServerAuth)({ port: newHandle.port, csrfToken: csrf });
             if (options.onPortChanged) {
-                options.onPortChanged(newHandle.port);
+                if (newHandle.httpsPort !== undefined) {
+                    options.onPortChanged(newHandle.port, newHandle.httpsPort);
+                }
+                else {
+                    options.onPortChanged(newHandle.port);
+                }
             }
             // Recurse
             monitorLsCrashInternal(newHandle, port, csrf, options);
@@ -579,18 +600,4 @@ async function killLanguageServer() {
         _killLsPromise = null;
     });
     return _killLsPromise;
-}
-/**
- * Sets up certificate verification in Electron to trust local connections
- * (127.0.0.1 or localhost) used by the language server.
- */
-function setupLocalCertTrust() {
-    electron_1.session.defaultSession.setCertificateVerifyProc((request, callback) => {
-        if (request.hostname === '127.0.0.1' || request.hostname === 'localhost') {
-            callback(0); // Accept
-        }
-        else {
-            callback(-3); // Default validation
-        }
-    });
 }

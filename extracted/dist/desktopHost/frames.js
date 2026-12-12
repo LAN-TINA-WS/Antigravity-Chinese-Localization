@@ -20,7 +20,11 @@ exports.encodeFrameRecord = encodeFrameRecord;
 exports.FRAME_MAGIC = Buffer.from('AGYF', 'ascii');
 /** Headers are small JSON objects. */
 exports.MAX_FRAME_HEADER_BYTES = 16 * 1024;
-/** An access unit at 1280 px is well below this; a 4K keyframe too. */
+/**
+ * Maximum H.264 Annex B access-unit size (8 MiB, mirrored in
+ * desktop-helper/Preview.swift and agy-desktop-rtc); comfortably covers
+ * 2560 px Retina/QHD and 4K IDR keyframes.
+ */
 exports.MAX_FRAME_PAYLOAD_BYTES = 8 * 1024 * 1024;
 const REDACT_REASON = /^[a-z][a-z_]{0,31}$/;
 /** A redaction reason as viewers accept it ([a-z_], <= 32), else undefined. */

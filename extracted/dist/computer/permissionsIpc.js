@@ -37,6 +37,7 @@ exports.ATTENTION_MAX_ACTORS = exports.PERMISSIONS_CHANNELS = void 0;
 exports.parkedConfirmationResponse = parkedConfirmationResponse;
 exports.parseAttentionSnapshot = parseAttentionSnapshot;
 exports.defaultPermissionGuide = defaultPermissionGuide;
+exports.unregisterComputerPermissionsIpc = unregisterComputerPermissionsIpc;
 exports.registerComputerPermissionsIpc = registerComputerPermissionsIpc;
 /**
  * @fileoverview IPC for the Hub UI's macOS permission onboarding card
@@ -147,15 +148,15 @@ function existingHelperPath() {
     return fs.existsSync(p) ? p : undefined;
 }
 /** The guide with the real helper, app bundle and Hub quit. */
-function defaultPermissionGuide() {
+function defaultPermissionGuide(onQuit = (cb) => (0, index_1.onComputerUseTeardown)(cb)) {
     return new permissionGuide_1.PermissionGuide({
         helperPath: existingHelperPath,
         app: () => (0, permissionGuide_1.resolveGuideApp)(process.execPath, electron_1.app.isPackaged),
         fallbackName: () => electron_1.app.getName(),
         env: () => (0, gate_1.helperEnv)(process.env, electron_1.app.isPackaged),
-        // The confirmed quit only (not 'before-quit', which runs before the
-        // Cmd+Q confirmation, so Cancel would close the guide too).
-        onQuit: (cb) => (0, index_1.onComputerUseTeardown)(cb),
+        // The confirmed quit / computer-use teardown only (not 'before-quit', which
+        // runs before the Cmd+Q confirmation, so Cancel would close the guide too).
+        onQuit,
     });
 }
 const defaultReadGrants = () => ({
@@ -179,15 +180,30 @@ function defaultRelaunch() {
     // relaunch.
     electron_1.app.quit();
 }
-/** Registers the handlers; samples the grants now (process start). */
+let cleanupPermissionsIpc;
+/** Removes all computer-permissions IPC handlers and tears down active state. */
+function unregisterComputerPermissionsIpc() {
+    const cleanup = cleanupPermissionsIpc;
+    cleanupPermissionsIpc = undefined;
+    cleanup?.();
+    for (const channel of Object.values(exports.PERMISSIONS_CHANNELS)) {
+        electron_1.ipcMain.removeHandler?.(channel);
+    }
+}
+/** Registers the handlers; samples the grants now. */
 function registerComputerPermissionsIpc(deps = {}) {
+    unregisterComputerPermissionsIpc();
     const tracker = new permissions_1.PermissionTracker(deps.readGrants ?? defaultReadGrants);
     const isHubUi = deps.isHubUi ?? defaultIsHubUi;
     const openExternal = deps.openExternal ?? ((url) => electron_1.shell.openExternal(url));
     const relaunch = deps.relaunch ?? defaultRelaunch;
     const refreshHello = deps.refreshHello ?? index_1.refreshComputerHello;
     const readGrants = deps.readGrants ?? defaultReadGrants;
-    const guide = deps.guide ?? defaultPermissionGuide();
+    const unsubTeardowns = [];
+    const guide = deps.guide ??
+        defaultPermissionGuide((cb) => {
+            unsubTeardowns.push((0, index_1.onComputerUseTeardown)(cb));
+        });
     const grants = deps.grants ?? index_1.actuatorGrants;
     /** What the card shows now (no TCC read but the Hub's passive one). */
     const cardGrants = () => grants.card((0, permissions_1.readGrantsSafely)(readGrants));
@@ -198,6 +214,8 @@ function registerComputerPermissionsIpc(deps = {}) {
      * pane gets one.
      */
     let generation = 0;
+    let policyWriteEpoch = 0;
+    let guideShown = false;
     /** What an Open reports: the pane's grant, read passively; never asks. */
     const paneState = (pane) => {
         const granted = cardGrants()[pane];
@@ -279,36 +297,65 @@ function registerComputerPermissionsIpc(deps = {}) {
         if (result.registered === 'already-granted') {
             // Nothing to add or turn on: no guide over System Settings (nor the
             // other pane's, beside this one).
+            guideShown = false;
             guide.close();
             return { ...result, guide: 'unavailable', appName: guide.appName() };
         }
         // Nothing asked macOS to list the app, so the guide starts with the
         // drag tile (its text also covers an app that is already listed).
+        guideShown = true;
         return { ...result, ...guide.show(p, 'add') };
     });
     electron_1.ipcMain.handle(exports.PERMISSIONS_CHANNELS.closeGuide, (e) => {
         check(e);
         generation++;
+        guideShown = false;
         guide.close();
     });
     // Attention snapshots, one per renderer. A renderer that reloads,
     // navigates, crashes or goes away waits on nothing (its next snapshot, if
     // any, restores what is still up).
     const syncAttention = deps.syncAttention ?? index_1.syncComputerAgentAttention;
-    const watched = new WeakSet();
+    const watched = new Map();
+    cleanupPermissionsIpc = () => {
+        generation++;
+        policyWriteEpoch++;
+        if (guideShown) {
+            guideShown = false;
+            guide.close();
+        }
+        for (const unsub of unsubTeardowns.splice(0)) {
+            unsub();
+        }
+        for (const detach of watched.values()) {
+            detach();
+        }
+        watched.clear();
+    };
     electron_1.ipcMain.handle(exports.PERMISSIONS_CHANNELS.syncAttention, (e, state) => {
         check(e);
         const snapshot = parseAttentionSnapshot(state);
         const wc = e.sender;
         const source = `wc:${wc.id}`;
         if (!watched.has(wc)) {
-            watched.add(wc);
             const drop = () => syncAttention(source, null);
+            const onDestroyed = () => {
+                watched.delete(wc);
+                drop();
+            };
             // did-navigate: main-frame, cross-document only (a reload too), not
             // the Hub UI's in-page route changes.
             wc.on('did-navigate', drop);
             wc.on('render-process-gone', drop);
-            wc.once('destroyed', drop);
+            wc.once('destroyed', onDestroyed);
+            watched.set(wc, () => {
+                if (!wc.isDestroyed()) {
+                    wc.removeListener?.('did-navigate', drop);
+                    wc.removeListener?.('render-process-gone', drop);
+                    wc.removeListener?.('destroyed', onDestroyed);
+                }
+                drop();
+            });
         }
         syncAttention(source, snapshot);
     });
@@ -372,7 +419,6 @@ function registerComputerPermissionsIpc(deps = {}) {
         }));
         return { status: s.status(), apps };
     });
-    let policyWriteEpoch = 0;
     electron_1.ipcMain.handle(exports.PERMISSIONS_CHANNELS.setAppPolicy, async (e, bundleId, choice, name) => {
         check(e);
         if (!isFocused(e.sender)) {

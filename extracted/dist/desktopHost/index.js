@@ -23,4 +23,5 @@ var host_1 = require("./host");
 Object.defineProperty(exports, "startDesktopHost", { enumerable: true, get: function () { return host_1.startDesktopHost; } });
 var actuatorClient_1 = require("./actuatorClient");
 Object.defineProperty(exports, "createNodeActuatorClient", { enumerable: true, get: function () { return actuatorClient_1.createNodeActuatorClient; } });
+__exportStar(require("./finalScreenshots"), exports);
 __exportStar(require("./protocol"), exports);

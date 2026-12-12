@@ -4,7 +4,7 @@ exports.VALID_PARTITION_RE = exports.CUSTOM_FLAG_OVERRIDES_STORAGE_KEY = exports
 /** Pass 0 to the LS so the OS assigns an available port automatically. */
 exports.DYNAMIC_PORT = 0;
 exports.LS_LOG_FILE_NAME = 'language_server.log';
-exports.WINDOW_ORIGIN = 'https://127.0.0.1';
+exports.WINDOW_ORIGIN = 'http://127.0.0.1';
 exports.WCV_THREE_LAYER_STACK_FLAG = 'enable-wcv-three-layer-stack';
 /**
  * Whether local Windows and Linux Hub windows draw their own window buttons

@@ -17,11 +17,12 @@
  * Node-only, no static Electron import (tested directly in Vitest).
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.FG_STAGE_GAP_PT = exports.FG_STAGE_HUB_RATIO = void 0;
+exports.FG_STAGE_MIN_DISPLAY_WIDTH_PT = exports.FG_STAGE_GAP_PT = exports.FG_STAGE_HUB_RATIO = void 0;
 exports.fgStageLayout = fgStageLayout;
 exports.createHubFgStageController = createHubFgStageController;
 exports.FG_STAGE_HUB_RATIO = 0.38;
 exports.FG_STAGE_GAP_PT = 12;
+exports.FG_STAGE_MIN_DISPLAY_WIDTH_PT = 1280;
 /**
  * Pure: computes non-overlapping left Hub (~38%) + right controlled-app (~62%)
  * rectangles with a `gap` pt gutter inside `workArea`.
@@ -218,7 +219,12 @@ function createHubFgStageController(opts) {
             return { hubFullscreen: false };
         }
         const workArea = opts.getPrimaryWorkArea();
-        if (!workArea || workArea.width < 100 || workArea.height < 100) {
+        if (!workArea ||
+            !Number.isFinite(workArea.width) ||
+            !Number.isFinite(workArea.height) ||
+            workArea.width < exports.FG_STAGE_MIN_DISPLAY_WIDTH_PT ||
+            workArea.height < 100) {
+            exit();
             return { hubFullscreen: false };
         }
         if (!tiledForSession) {

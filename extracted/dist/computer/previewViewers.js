@@ -14,6 +14,7 @@ exports.previewActiveAgentScopes = previewActiveAgentScopes;
 exports.setPreviewActiveAgents = setPreviewActiveAgents;
 exports.setPreviewActiveAgentScopes = setPreviewActiveAgentScopes;
 exports.notifyPreviewStopAll = notifyPreviewStopAll;
+exports.notifyPreviewFinalScreenshots = notifyPreviewFinalScreenshots;
 exports.registerPreviewViewer = registerPreviewViewer;
 /**
  * Which WebContents may use loopback WebRTC (the computer pane's preview,
@@ -29,6 +30,7 @@ exports.registerPreviewViewer = registerPreviewViewer;
  */
 const electron_1 = require("electron");
 const constants_1 = require("../constants");
+const finalScreenshots_1 = require("../desktopHost/finalScreenshots");
 const RESTRICTED = 'default_public_interface_only';
 const viewers = new Set();
 /** Whether Hub UI viewer tracking is on (Stop IPC on macOS and Windows). */
@@ -236,6 +238,41 @@ function notifyPreviewStopAll(e) {
     for (const wc of electron_1.webContents.getAllWebContents()) {
         if (isPreviewViewer(wc)) {
             wc.send('computer-preview:stopped-all', payload);
+        }
+    }
+}
+/**
+ * Pushes a conversation-scoped final-screenshot update to registered local Hub
+ * UI windows (`computer-preview:final-screenshots`).
+ */
+function notifyPreviewFinalScreenshots(update) {
+    if (!webrtcConfigured) {
+        return;
+    }
+    const isGlobal = update.rootConversationId === finalScreenshots_1.FINAL_SCREENSHOTS_ALL_ROOTS;
+    const suppressedLower = new Set((update.suppressedBundleIds ?? []).map((id) => id.toLowerCase()));
+    const allowedBundleIds = isGlobal && update.purgeAll !== true && update.allowedBundleIds
+        ? update.allowedBundleIds.filter((id) => (0, finalScreenshots_1.isEligibleFinalBundleId)(id) &&
+            !suppressedLower.has(id.toLowerCase()))
+        : [];
+    const payload = {
+        rootConversationId: update.rootConversationId,
+        screenshots: update.screenshots.map((s) => ({ ...s })),
+        ...(update.suppressedBundleIds
+            ? { suppressedBundleIds: [...update.suppressedBundleIds] }
+            : {}),
+        ...(allowedBundleIds.length > 0 ? { allowedBundleIds } : {}),
+        ...(isGlobal &&
+            typeof update.policyRevision === 'number' &&
+            Number.isSafeInteger(update.policyRevision) &&
+            update.policyRevision > 0
+            ? { policyRevision: update.policyRevision }
+            : {}),
+        ...(update.purgeAll === true ? { purgeAll: true } : {}),
+    };
+    for (const wc of electron_1.webContents.getAllWebContents()) {
+        if (isPreviewViewer(wc)) {
+            wc.send('computer-preview:final-screenshots', payload);
         }
     }
 }

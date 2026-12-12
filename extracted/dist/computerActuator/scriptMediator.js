@@ -53,6 +53,8 @@ exports.CATCHABLE_CODES = new Set([
     'ELEMENT_NOT_FOUND',
     'AX_ACTION_FAILED',
     'ACTION_NOT_SUPPORTED',
+    'VALUE_NOT_APPLIED',
+    'NO_AX_ACTION',
     'SELECTION_UNCHANGED',
     'NO_WINDOW',
     'WINDOW_MINIMIZED_OR_CLOSED',
@@ -62,11 +64,15 @@ exports.CATCHABLE_CODES = new Set([
     'NO_WINDOW_SCREENSHOT',
     'WINDOW_NOT_FOUND',
     'WINDOW_GEOMETRY_CHANGED',
+    'HOVER_OCCLUDED',
 ]);
 const BG_WINDOW_POINTER_METHODS = new Set([
     'click',
     'doubleClick',
+    'tripleClick',
     'rightClick',
+    'middleClick',
+    'move',
     'drag',
     'scroll',
 ]);
@@ -76,7 +82,9 @@ const FOREGROUND_METHODS = new Set([
     'screenshot',
     'click',
     'doubleClick',
+    'tripleClick',
     'rightClick',
+    'middleClick',
     'move',
     'drag',
     'typeText',
@@ -87,7 +95,9 @@ const INPUT_METHODS = new Set([
     'clickRef',
     'click',
     'doubleClick',
+    'tripleClick',
     'rightClick',
+    'middleClick',
     'move',
     'drag',
     'typeText',
@@ -97,6 +107,8 @@ const INPUT_METHODS = new Set([
 const ALL_METHODS = new Set([
     ...FOREGROUND_METHODS,
     'bindApp',
+    'openFile',
+    'axMenu',
     'axSnapshot',
     'axPress',
     'axSetValue',
@@ -106,6 +118,7 @@ const ALL_METHODS = new Set([
     'axType',
     'windowScreenshot',
     'sleep',
+    'releaseForeground',
     'requestConfirmation',
 ]);
 /**
@@ -113,6 +126,7 @@ const ALL_METHODS = new Set([
  * gated ops): the next one of them asks the user first.
  */
 const GATED_METHODS = new Set([
+    'axMenu',
     'axPress',
     'axSetValue',
     'axSelect',
@@ -121,7 +135,9 @@ const GATED_METHODS = new Set([
     'clickRef',
     'click',
     'doubleClick',
+    'tripleClick',
     'rightClick',
+    'middleClick',
     'typeText',
     'keyCombo',
 ]);
@@ -135,6 +151,7 @@ const READ_METHODS = new Set([
     'windowScreenshot',
     'screenshot',
     'sleep',
+    'releaseForeground',
     // P0-1B: changes nothing; it only makes the next gated call ask first.
     'requestConfirmation',
 ]);
@@ -257,6 +274,9 @@ function scriptCode(method, code, message) {
                 method === 'axScroll' ||
                 method === 'axKey' ||
                 method === 'axType') {
+                if (method === 'axSetValue' && /\bVALUE_NOT_APPLIED:/.test(message)) {
+                    return 'VALUE_NOT_APPLIED';
+                }
                 if (/ignored the selection|nothing changed/i.test(message)) {
                     return 'SELECTION_UNCHANGED';
                 }
@@ -493,6 +513,20 @@ class ScriptRpcMediator {
             this.end(call, '', 'ACTION_NOT_SUPPORTED');
             return this.catchable('ACTION_NOT_SUPPORTED', 'ACTION_NOT_SUPPORTED: background typing is not available on this computer');
         }
+        if (method === 'openFile' &&
+            (typeof this.opts.backgroundOpenFile === 'function'
+                ? !this.opts.backgroundOpenFile()
+                : this.opts.backgroundOpenFile !== true)) {
+            this.end(call, '', 'ACTION_NOT_SUPPORTED');
+            return this.catchable('ACTION_NOT_SUPPORTED', 'ACTION_NOT_SUPPORTED: openFile is not available on this computer');
+        }
+        if (method === 'axMenu' &&
+            (typeof this.opts.axMenu === 'function'
+                ? !this.opts.axMenu()
+                : this.opts.axMenu !== true)) {
+            this.end(call, '', 'ACTION_NOT_SUPPORTED');
+            return this.catchable('ACTION_NOT_SUPPORTED', 'ACTION_NOT_SUPPORTED: axMenu is not available on this computer');
+        }
         if (p['windowPoints'] === true && this.opts.windowCoordinates !== true) {
             this.end(call, '', 'ACTION_NOT_SUPPORTED');
             return this.catchable('ACTION_NOT_SUPPORTED', 'ACTION_NOT_SUPPORTED: window-scoped coordinates are not available on this computer');
@@ -506,8 +540,59 @@ class ScriptRpcMediator {
             this.end(call, '', 'ACTION_NOT_SUPPORTED');
             return this.catchable('ACTION_NOT_SUPPORTED', 'ACTION_NOT_SUPPORTED: drag waypoints are not available on this computer');
         }
+        const extPtrAllowed = typeof this.opts.extendedWindowPointer === 'function'
+            ? this.opts.extendedWindowPointer()
+            : this.opts.extendedWindowPointer === true;
+        if ((method === 'tripleClick' || method === 'middleClick') &&
+            !extPtrAllowed) {
+            this.end(call, '', 'ACTION_NOT_SUPPORTED');
+            return this.catchable('ACTION_NOT_SUPPORTED', `ACTION_NOT_SUPPORTED: ${method} is not available on this computer`);
+        }
+        if (p['holdMs'] !== undefined && p['holdMs'] !== null) {
+            if (method !== 'click' &&
+                method !== 'drag' &&
+                (method !== 'move' || p['windowPoints'] !== true)) {
+                this.end(call, '', 'INVALID_ARGUMENT');
+                return this.catchable('INVALID_ARGUMENT', `INVALID_ARGUMENT: ${method}: holdMs is only allowed on click, drag, and window-scoped app.move`);
+            }
+            const rawHold = p['holdMs'];
+            if (typeof rawHold !== 'number' ||
+                !Number.isInteger(rawHold) ||
+                rawHold < 0 ||
+                rawHold > computerOps_1.MAX_POINTER_HOLD_MS) {
+                this.end(call, '', 'INVALID_ARGUMENT');
+                return this.catchable('INVALID_ARGUMENT', `INVALID_ARGUMENT: ${method}: holdMs must be an integer in 0..${computerOps_1.MAX_POINTER_HOLD_MS}`);
+            }
+            if (rawHold > 0 && !extPtrAllowed) {
+                this.end(call, '', 'ACTION_NOT_SUPPORTED');
+                return this.catchable('ACTION_NOT_SUPPORTED', 'ACTION_NOT_SUPPORTED: holdMs is not available on this computer');
+            }
+        }
+        let explicitMoveForeground;
+        if (p['foreground'] !== undefined && p['foreground'] !== null) {
+            if (method !== 'move' || p['windowPoints'] !== true) {
+                this.end(call, '', 'INVALID_ARGUMENT');
+                return this.catchable('INVALID_ARGUMENT', `INVALID_ARGUMENT: ${method}: foreground option is only allowed on window-scoped move`);
+            }
+            if (typeof p['foreground'] !== 'boolean') {
+                this.end(call, '', 'INVALID_ARGUMENT');
+                return this.catchable('INVALID_ARGUMENT', `INVALID_ARGUMENT: ${method}: foreground must be a boolean`);
+            }
+            explicitMoveForeground = p['foreground'];
+        }
+        if (explicitMoveForeground === true && !this.opts.foreground) {
+            this.end(call, '', 'FOREGROUND_NOT_DECLARED');
+            return {
+                kill: {
+                    code: 'FOREGROUND_NOT_DECLARED',
+                    message: 'FOREGROUND_NOT_DECLARED: move with foreground: true needs foreground: true on the desktop call',
+                },
+            };
+        }
         const bgWinPointerAllowed = p['windowPoints'] === true &&
             BG_WINDOW_POINTER_METHODS.has(method) &&
+            explicitMoveForeground !== true &&
+            (method !== 'move' || extPtrAllowed) &&
             (typeof this.opts.backgroundWindowPointer === 'function'
                 ? this.opts.backgroundWindowPointer()
                 : this.opts.backgroundWindowPointer === true);
@@ -521,6 +606,22 @@ class ScriptRpcMediator {
                     message: `FOREGROUND_NOT_DECLARED: ${method} needs foreground: true on the desktop call`,
                 },
             };
+        }
+        if (method === 'releaseForeground') {
+            try {
+                const released = (await this.opts.releaseForeground?.()) === true;
+                this.end(call, '', 'ok');
+                return { result: { ok: true, released } };
+            }
+            catch (err) {
+                this.end(call, '', 'ACTION_FAILED');
+                return {
+                    kill: {
+                        code: 'ACTION_FAILED',
+                        message: `ACTION_FAILED: releaseForeground failed: ${String(err)}`,
+                    },
+                };
+            }
         }
         if (method === 'requestConfirmation') {
             // P0-1B Layer 2: the next gated call asks the user first (the model's
@@ -538,7 +639,7 @@ class ScriptRpcMediator {
         let buildParams = p;
         if (p['windowPoints'] === true) {
             const m = method;
-            if (m === 'move') {
+            if (m === 'move' && !extPtrAllowed && explicitMoveForeground !== true) {
                 this.end(call, '', 'INVALID_ARGUMENT');
                 return this.catchable('INVALID_ARGUMENT', `INVALID_ARGUMENT: ${method}: move takes display points`);
             }
@@ -548,7 +649,10 @@ class ScriptRpcMediator {
             }
             if (m !== 'click' &&
                 m !== 'doubleClick' &&
+                m !== 'tripleClick' &&
                 m !== 'rightClick' &&
+                m !== 'middleClick' &&
+                m !== 'move' &&
                 m !== 'drag' &&
                 m !== 'scroll') {
                 this.end(call, '', 'INVALID_ARGUMENT');
@@ -598,7 +702,11 @@ class ScriptRpcMediator {
         // SM-2: no app outside the request's (consented ∩ locked) apps. A name
         // is resolved to its bundle id first, and the call then names that
         // bundle id, so the surface acts on exactly the app that was checked.
-        if (built.app && this.requireApp(built.app) !== undefined) {
+        if (built.app &&
+            (this.requireApp(built.app) !== undefined ||
+                (method === 'axMenu' &&
+                    !!this.opts.resolveApp &&
+                    !built.app.includes('.')))) {
             const r = await this.resolve(built.app);
             if (r.failed) {
                 // Not a verdict on the app (e.g. the helper was busy): the script
@@ -607,10 +715,42 @@ class ScriptRpcMediator {
                 return this.catchable('APP_LOOKUP_FAILED', `APP_LOOKUP_FAILED: could not look up the app ${capUtf8(built.app, 255)} right now; retry, or name it by bundle id`);
             }
             const bundleId = r.bundleId;
+            if (method === 'openFile' && bundleId && (0, computerOps_1.isFinderAppSpec)(bundleId)) {
+                this.end(call, 'com.apple.finder', 'APP_DENIED');
+                return this.catchable('APP_DENIED', 'APP_DENIED: com.apple.finder cannot be targeted by openFile; open the file in its destination app handle');
+            }
+            if (method === 'axMenu' && bundleId) {
+                const denied = (0, computerOps_1.deniedMenuBundleId)(bundleId);
+                if (denied) {
+                    this.end(call, denied, 'APP_DENIED');
+                    return {
+                        kill: {
+                            code: 'APP_DENIED',
+                            message: `APP_DENIED: ${denied} cannot be targeted by axMenu`,
+                        },
+                    };
+                }
+            }
             if (bundleId && this.requireApp(bundleId) === undefined) {
                 built.action.app = bundleId;
                 built.app = bundleId;
                 call.app = bundleId;
+            }
+        }
+        if (method === 'openFile' && (0, computerOps_1.isFinderAppSpec)(built.app)) {
+            this.end(call, 'com.apple.finder', 'APP_DENIED');
+            return this.catchable('APP_DENIED', 'APP_DENIED: com.apple.finder cannot be targeted by openFile; open the file in its destination app handle');
+        }
+        if (method === 'axMenu') {
+            const denied = (0, computerOps_1.deniedMenuBundleId)(built.app);
+            if (denied) {
+                this.end(call, denied, 'APP_DENIED');
+                return {
+                    kill: {
+                        code: 'APP_DENIED',
+                        message: `APP_DENIED: ${denied} cannot be targeted by axMenu`,
+                    },
+                };
             }
         }
         if (built.app) {
@@ -659,6 +799,9 @@ class ScriptRpcMediator {
             if (method === 'clickRef') {
                 meta.clickRef = true;
             }
+            if (explicitMoveForeground !== undefined) {
+                meta.forceForeground = explicitMoveForeground;
+            }
             if (built.fromRef) {
                 meta.fromRef = built.fromRef;
             }
@@ -668,7 +811,11 @@ class ScriptRpcMediator {
             if (approval) {
                 meta.requireApproval = approval;
             }
-            out = await this.opts.exec(built.action, meta.clickRef || meta.fromRef || meta.toRef || meta.requireApproval
+            out = await this.opts.exec(built.action, meta.clickRef ||
+                meta.forceForeground !== undefined ||
+                meta.fromRef ||
+                meta.toRef ||
+                meta.requireApproval
                 ? meta
                 : undefined);
         }
@@ -781,8 +928,14 @@ class ScriptRpcMediator {
         }
         let shot;
         let winAppId = '';
+        const extPtr = typeof this.opts.extendedWindowPointer === 'function'
+            ? this.opts.extendedWindowPointer()
+            : this.opts.extendedWindowPointer === true;
+        const holdMsOf = () => p['holdMs'] === undefined || p['holdMs'] === null
+            ? 0
+            : int(p['holdMs'], 'holdMs', 0, computerOps_1.MAX_POINTER_HOLD_MS);
         if (p['windowPoints'] === true) {
-            if (method === 'move') {
+            if (method === 'move' && !extPtr && p['foreground'] !== true) {
                 throw new Invalid('move takes display points');
             }
             if (method === 'scroll' && p['x'] === undefined && p['y'] === undefined) {
@@ -790,7 +943,10 @@ class ScriptRpcMediator {
             }
             if (method !== 'click' &&
                 method !== 'doubleClick' &&
+                method !== 'tripleClick' &&
                 method !== 'rightClick' &&
+                method !== 'middleClick' &&
+                method !== 'move' &&
                 method !== 'drag' &&
                 method !== 'scroll') {
                 throw new Invalid(`${method} does not accept windowPoints`);
@@ -855,6 +1011,41 @@ class ScriptRpcMediator {
                     }),
                     app,
                     target: app,
+                };
+            }
+            case 'openFile': {
+                const app = str(p['app'], 'app', APP_RE);
+                const rawPath = p['filePath'];
+                if (typeof rawPath !== 'string') {
+                    throw new Invalid('filePath must be a string');
+                }
+                const pathErr = (0, computerOps_1.openFilePathError)(rawPath);
+                if (pathErr) {
+                    throw new Invalid(pathErr);
+                }
+                const parts = rawPath.split('/').filter((s) => s !== '' && s !== '.');
+                const base = parts[parts.length - 1] ?? app;
+                return {
+                    action: mk({ type: T.OPEN_FILE, app, filePath: rawPath }),
+                    app,
+                    target: capUtf8(base, exports.SCRIPT_LIMITS.maxTargetBytes),
+                };
+            }
+            case 'axMenu': {
+                const app = str(p['app'], 'app', APP_RE);
+                const rawPath = p['path'];
+                if (!Array.isArray(rawPath) ||
+                    !rawPath.every((x) => typeof x === 'string')) {
+                    throw new Invalid('menu path must be an array of strings');
+                }
+                const norm = (0, computerOps_1.normalizeMenuPath)(rawPath);
+                if ('error' in norm) {
+                    throw new Invalid(norm.error);
+                }
+                return {
+                    action: mk({ type: T.MENU, app, menuPath: norm.path }),
+                    app,
+                    target: capUtf8(norm.path.join(' > '), exports.SCRIPT_LIMITS.maxTargetBytes),
                 };
             }
             case 'axSnapshot': {
@@ -933,17 +1124,25 @@ class ScriptRpcMediator {
                 return { action: mk({ type: T.SCREENSHOT }), app: '', target: 'display' };
             case 'click':
             case 'doubleClick':
+            case 'tripleClick':
             case 'rightClick':
+            case 'middleClick':
             case 'move': {
-                if (shot && method === 'move') {
+                if (shot && method === 'move' && !extPtr && p['foreground'] !== true) {
                     throw new Invalid('move takes display points');
                 }
                 const x = px('x');
                 const y = px('y');
+                const moveDisplayOnly = method === 'move' && !win;
+                const holdMs = method === 'click' || (method === 'move' && !moveDisplayOnly)
+                    ? holdMsOf()
+                    : 0;
                 const type = {
                     click: T.CLICK,
                     doubleClick: T.DOUBLE_CLICK,
+                    tripleClick: T.TRIPLE_CLICK,
                     rightClick: T.RIGHT_CLICK,
+                    middleClick: T.MIDDLE_CLICK,
                     move: T.MOVE,
                 }[method];
                 return {
@@ -952,11 +1151,12 @@ class ScriptRpcMediator {
                         hasPoint: true,
                         xPoints: x,
                         yPoints: y,
-                        modifiers: method === 'move' ? [] : mods(p['modifiers']),
-                        ...(method === 'move' ? {} : win),
+                        modifiers: moveDisplayOnly ? [] : mods(p['modifiers']),
+                        ...(holdMs > 0 ? { holdMs } : {}),
+                        ...win,
                     }),
-                    app: method === 'move' ? '' : winApp,
-                    target: `${method === 'move' ? '' : winTag}${Math.round(x)},${Math.round(y)}`,
+                    app: winApp,
+                    target: `${winTag}${Math.round(x)},${Math.round(y)}`,
                 };
             }
             case 'drag': {
@@ -998,6 +1198,7 @@ class ScriptRpcMediator {
                         };
                     });
                 }
+                const holdMs = holdMsOf();
                 const fromTag = fromRef ?? `${Math.round(x)},${Math.round(y)}`;
                 const toTag = toRef ?? `${Math.round(toX)},${Math.round(toY)}`;
                 return {
@@ -1009,6 +1210,7 @@ class ScriptRpcMediator {
                         toXPoints: toX,
                         toYPoints: toY,
                         viaPoints,
+                        ...(holdMs > 0 ? { holdMs } : {}),
                         modifiers: mods(p['modifiers']),
                         ...win,
                     }),
@@ -1178,6 +1380,33 @@ class ScriptRpcMediator {
             case 'bindApp':
             case 'focusApp':
                 return { appId: app };
+            case 'openFile': {
+                const f = out.openedFile;
+                const bundleId = f?.bundleId || app;
+                return {
+                    bundleId,
+                    name: f?.name || bundleId,
+                    windowId: f?.windowId ?? 0,
+                    windowTitle: f?.windowTitle ?? '',
+                };
+            }
+            case 'axMenu': {
+                const mr = out.menuResult;
+                const asked = Array.isArray(p['path'])
+                    ? p['path']
+                        .filter((x) => typeof x === 'string')
+                        .map((s) => s.trim())
+                    : [];
+                const path = mr?.path && mr.path.length > 0 ? [...mr.path] : asked;
+                const selected = mr?.selected || path[path.length - 1] || '';
+                return {
+                    ok: true,
+                    selected,
+                    path,
+                    ...(mr?.mark ? { mark: mr.mark } : {}),
+                    ...(typeof mr?.checked === 'boolean' ? { checked: mr.checked } : {}),
+                };
+            }
             case 'axPress':
             case 'axSetValue':
             case 'axSelect':

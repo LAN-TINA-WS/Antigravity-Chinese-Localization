@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.getMainActuatorClient = getMainActuatorClient;
+exports.getMainActuatorSession = getMainActuatorSession;
 exports.startMainActuatorClient = startMainActuatorClient;
 exports.mainActuatorClientPortChanged = mainActuatorClientPortChanged;
 exports.stopMainActuatorClient = stopMainActuatorClient;
@@ -37,6 +38,19 @@ function getMainActuatorClient() {
     }
     return client;
 }
+/**
+ * Returns the shared HTTP/2 session manager and admin CSRF token for dialing
+ * the local LS's `ActuatorService`, or `undefined` while the LS is stopped.
+ */
+function getMainActuatorSession() {
+    if (!connection || !started || !transports) {
+        return undefined;
+    }
+    return {
+        sessionManager: transports.getSessionManager(),
+        csrf: connection.csrf,
+    };
+}
 /** Starts dialing the LS. Safe to call again (e.g. after an LS restart). */
 function startMainActuatorClient(port, csrf) {
     connection = { port, csrf };
@@ -46,6 +60,7 @@ function startMainActuatorClient(port, csrf) {
         c.start();
     }
     else {
+        transports?.close('language server restarted');
         c.onPortChanged();
     }
 }
@@ -56,6 +71,7 @@ function mainActuatorClientPortChanged(port) {
     }
     connection = { ...connection, port };
     if (started) {
+        transports?.close('language server port changed');
         getMainActuatorClient().onPortChanged();
     }
 }

@@ -93,8 +93,9 @@ function configurePlatformWebAuthn(options) {
 }
 /**
  * Attaches user-activation listeners (`before-input-event` and `input-event`)
- * to a `<webview>` guest `WebContents` so main-process `caBLEv2` IPC handlers
- * can enforce recent user interaction before presenting the passkey QR modal.
+ * to a built-in browser guest `WebContents` so main-process `caBLEv2` IPC
+ * handlers can enforce recent user interaction before presenting the passkey QR
+ * modal.
  */
 function attachWebviewWebAuthnUserActivationTracking(contents) {
     if (!contents || typeof contents.on !== 'function') {
@@ -136,8 +137,7 @@ function formatWebAuthnAccountLabel(account, index) {
 }
 /**
  * Resolves the owning `BrowserWindow` for a `select-webauthn-account` event's
- * originating `WebFrameMain`, traversing `<webview>` `hostWebContents` when
- * the request originates inside an embedded `<webview>`.
+ * originating `WebFrameMain`.
  */
 function resolveWindowFromWebAuthnFrame(frame) {
     if (!frame || typeof frame !== 'object') {
@@ -151,17 +151,14 @@ function resolveWindowFromWebAuthnFrame(frame) {
     if (resolved) {
         return resolved;
     }
-    const hostContents = frameContents.hostWebContents ?? frameContents;
     if (typeof electron_1.BrowserWindow?.fromWebContents === 'function') {
-        return (electron_1.BrowserWindow.fromWebContents(hostContents) ??
-            electron_1.BrowserWindow.fromWebContents(frameContents) ??
-            null);
+        return electron_1.BrowserWindow.fromWebContents(frameContents) ?? null;
     }
     return null;
 }
 /**
  * Creates an idempotent `Session` configurator that registers a
- * `'select-webauthn-account'` listener and (for non-default `<webview>`
+ * `'select-webauthn-account'` listener and (for non-default browser guest
  * sessions) registers the frame WebAuthn preload script at most once per
  * `Session` instance.
  */
@@ -198,7 +195,7 @@ function createWebAuthnSessionConfigurator(options) {
                 });
             }
             catch (err) {
-                console.warn('[WebAuthn] Failed to register <webview> WebAuthn preload script:', err);
+                console.warn('[WebAuthn] Failed to register browser guest WebAuthn preload script:', err);
             }
         }
         targetSession.on('select-webauthn-account', (_event, details, callback) => {

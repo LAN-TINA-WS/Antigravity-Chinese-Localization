@@ -4,26 +4,30 @@
 
 ---
 
-<a id="unreleased-master"></a>
-## Unreleased (master) — 核心性能深度优化与控制中心状态一致性重构（整合 PR #139 `@Justin-Mai`、PR #153 `@liominsb`）
+<a id="v2400-2026-12-12"></a>
+## v2.40.0 (2026-12-12) — 全面适配官方 2.40.0 大版本：模式化模型选择器、工作区/本地 Chrome 实时浏览器、项目邀请、插件同步、排队拖拽与回退保护，整合核心性能重构与控制中心状态一致性升级（PR #139 `@Justin-Mai`、PR #153 `@liominsb`、精选吸收 PR #156 `@renayorha`）
 
-### 1. ASAR 流式局部指纹检测与批处理注入 I/O 优化
-- **收敛并流式化 ASAR 汉化指纹检测**：在 `asar-version.js` 导出 `readAsarHeader` / `resolveAsarEntry` 并在 `src/backup-utils.js` 统一实现 `isLocalizedAsar`（复用至 `auto-restore.js` 与 `package-installer.js`，彻底消除 3 处重复逻辑），优先按 ASAR 头部偏移精准读取 `dist/preload.js` 与 `dist/ideInstall/wizardPreload.js` 的局部字节切片，异常时自动回退 256 KiB 滑动窗口扫描，避免大包整文件读入内存。
-- **按文件批处理主进程注入 I/O**：在 `localize.js` 引入 `createBatchFilePatcher()`（支持 `flushFile` / `read` 透明衔接 `injectOrUpdate`），将 `applyTranslations` 中 250+ 次同步磁盘读写按文件在内存中聚合为「单文件至多一次读、一次写」，并同步优化控制中心服务 I/O 与锁边界。
+### 1. 官方 v2.40.0 主进程重构与模块全量适配
+- **逐文件审计官方 `v2.40.0` `app.asar`**：核验官方 `v2.40.0` 全部 `210` 个非 `node_modules` 文件（新增 3 个内部模块 `dist/actuator/rendererProxy.js`、`dist/certTrust.js`、`dist/desktopHost/finalScreenshots.js`，修改 69 个模块，`node_modules/` 零差异，Electron Fuses 保持允许安全补丁），全量纯 LF 同步至 `extracted/` 并实现主进程补丁 **0 跳过**。
+- **适配 4 处上游主进程拆分与接口变动**：
+  - 官方将自定义窗口控制按钮由 `dist/loadingOverlay.js` 抽离至独立模块 `dist/customWindowControls.js`（`WINDOW_CONTROL_LABELS`），`localize.js` 新增精准补丁并保留旧版 `loadingOverlay.js` 兼容分支；
+  - 适配 `dist/remote/disconnectedPage.js` 常量由 `BUTTON_LABELS` 更名为 `BODY_BUTTON_LABELS`（双版本兼容）；
+  - 适配 `dist/remote/remoteManager.js` 与 `dist/remote/sshArgs.js` 移除旧 `restartSheet` 延迟重启流程并新增 `SERVER_TOO_OLD` 远程服务端版本过旧报错汉化。
 
-### 2. 翻译引擎动态规则首词分桶、属性记忆化与词库去重
-- **728 条动态规则首词分桶与严格顺序归并**：重构 `src/dom-translator.js` 的动态匹配管线，将 `DYNAMIC_RULES`（`728` 条）拆分为 `DYNAMIC_PREFIX_BUCKETS`（`645` 条首词索引）与 `DYNAMIC_WILDCARD_RULES`（`83` 条通配规则）双指针按原序归并执行，同时消除重复 `.test()` + `.replace()` 双正则开销；实测 2,000 条未命中英文长文扫描提速 **`4.24x`**，全量 12,102 组样本校验 **`0` 差异**。
-- **多级缓存与词库去重**：新增 `translatedAttrs` `WeakMap` 缓存元素 `aria-label` / `title` / `placeholder` 翻译结果，并新增 `longMissCache`（256 条有界 FNV-1a-32 缓存覆盖 513~4096 字长文未命中跳过）；清理 `src/dictionary.js` 中 `coreWords` 与 `dictionary` 的 4 条同键同值冗余（`coreWords` 收敛为 **`118` 词**）并补齐回归守卫测试。
+### 2. Web UI v2.40.0 全量新增界面覆盖与多节点合句修复
+- **模式化模型选择器与备用配额重置**：补齐新版模式化模型选择器（`Mode`、`Choose model`、`Out of quota`、`Out of quota · resets in ...`、`About thinking effort`、`Low–High`、`<model> · High` 及全部模式/思考深度动态 `aria-label`），修复单数 `Redeemed ... Gemini 5-hour limit` 漏译，补齐 `N left` 与 `Banked resets vault`，严格保留 `Orchestrator` 原文。
+- **工作区/本地 Chrome 实时浏览器、项目邀请与组织策略**：补齐 `Local Chrome`、`Open in Workspace`、`Watch live`、`Browser is working`、`No active browser session`、嵌入受阻/慢加载横幅、桌面子智能体实时观看（`Starting/Started Computer Use, Watch live`）、`Cloud (cloning)` 运行位置状态、项目邀请弹窗（`project-invites-*` 全量计数/操作/状态文案）、托管远程智能体组织禁用横幅、插件跨桌面与远程会话同步提示、OAuth 完成页、ABFS 工作区、归档分区、语音听写报错、自动化搜索空态与重复 ID 校验、Gerrit 审阅与引用来源提示。
+- **多节点拆分与无障碍回归修复**：在 `tryCombinedSentenceTranslation` 中新增 2/3/4-TextNode 精准合句，彻底消除 `artifact-review-popup` 拆分成 `提交评论s` / `审查 3 评论s` 的残余复数 `s`，并补齐 `project-invites-list` 的 `Invited by @{user}`（锁定用户名节点）与拖拽上传 `Hold <kbd>Shift</kbd> to upload`；扩展 `translateMediaAccessibility` 支持轮播序号预览 `Open image/video preview N of M`，在 `translateAriaActionLabel` 中补齐标签页 `Mute/Unmute/Unpin` 与内置标签页角色无障碍名（不影响普通文本防误伤守卫）。
+- **精选吸收社区 PR #156（`@renayorha`）**：合入在 `v2.40.0` 中仍有效且未被动态规则覆盖的 30 条净新增词条、2 处既有译文纠偏（移除 AI 点数超限提示中不准确的「免费」、将 `Cut me off` 修正为「打断我说话」）及 2 项 `dom-translator.js` 隔离修复（无 `data-file-uri` 裸 `file-title-name` 保护与中文 Fork 前缀扩展），并保持全库术语口径一致。
 
-### 3. 控制中心增量日志轮询与 macOS 引导增强
-- **增量日志拉取与后台暂停轮询**：`localize.js` 与 `index.html` 的 `/api/logs` 升级为 `?since=&gen=` 增量序号拉取，结合进程唯一 `logGeneration` 防止服务重启串号，并在浏览器标签页隐藏（`visibilitychange`）时自动暂停轮询降低空转开销。
-- **macOS `一键更新汉化.command` 免改包指引**：遇到客户端版本不匹配（退出码 `2`）时补充提示可改用 `node localize.js --launch-signed` 免改包保留 Google 官方签名启动。
-- **预置包与全量回归验证**：使用新引擎重建 `extracted/dist/preload.js`、`extracted/dist/ideInstall/wizardPreload.js` 与 `app.asar.ready`（`9,354,804` 字节 / `8.92 MiB`），全工程 **87/87 组 TDD 测试套件 100% ALL GREEN**。
+### 3. v2.40.0 全新 10 项用户内容与动态名称防误译护盾
+- 在 `isProtectedV240UserContentSelf` 与 `translateElementAttr` 中新增零 `.textContent` 热路径隔离，精准保护：`mobile-deployment-name`（部署环境名）、`model-selector-row-label-text`（模型基名，放行 `Default (Gemini Pro)`）与 `model-selector-custom-item`（自定义模型名）、`update-confirm-modal` 活跃对话标题列表、`project-invites-list` 项目名与执行身份（放行 `Admin`/`Member` 与操作按钮）、`rewind-request-step` 用户消息摘要与 `title` 属性（放行 `Rewind to before`）、`queued-message-drag-overlay` 与 `[data-queued-msg-id]` 排队消息正文（放行 `Empty message` / `N comments` 与操作栏）、`coordinators-show-item`（放行兜底 `Coordinator`）、`sidebar-agents-show-item` 智能体名/身份及外层 `title`（放行 `Non-admin` 徽章），以及 `sidebar-agent-row-*` 智能体名与纯名 `title`（仅译末尾 `(Disabled)` 后缀并放行共享图标与配置状态）。
 
-### 4. 控制中心补丁/脚本更新解耦与 UI 状态机一致性修复（PR #153 `@liominsb`）
-- **区分「汉化补丁更新」与「控制中心脚本更新」**：`localize.js` 的 `/api/status` 返回 `installedSha256` / `installedReleaseTag` / `installedCacheId`，`/api/check-release` 明确拆分 `patchHasUpdate` 与 `controlCenterHasUpdate`；前端按客户端基线版本（`baseClientVersion`）隔离跨版本补丁，彻底解决旧版控制中心安装新版补丁后反复误报「发现新版补丁」的问题，并对齐未汉化与未检测到客户端的提示文案。
-- **TOCTOU 安全 `app.asar` SHA-256 缓存与下载状态同步清理**：`src/backup-utils.js` 新增带前后 `lstat`（`size` / `mtimeMs` / `ctimeMs` + 拒绝符号链接）校验的有界 LRU `getAsarSha256Cached`；`release-manager.js` 新增 `DELETE /api/release-download`（同源 + CSRF 鉴权，下载中返回 `409`），关闭安装进度条时同步清理服务端 `completed` 残留状态并保留磁盘缓存。
-- **UI 状态机全面对齐与安全 DOM 加固**：启动时以被动模式读取下载态并自动对账（消除刷新后误弹「安装已下载版本」）、以 SHA-256 优先匹配本地缓存、修复孤立缓存徽章渲染、缓存读取失败被轮询覆盖、`retryConnection` 重复拉取状态、`triggerAutoRestore` 并发重入及断连/空自定义路径全量按钮状态同步；全程零 `.innerHTML` / `insertAdjacentHTML`，新增 `tests/control-center-ui.test.js` 与 `tests/release-manager.test.js` 全链路集成与边界回归测试。
+### 4. 核心性能深度优化与控制中心状态一致性重构（整合 PR #139 `@Justin-Mai`、PR #153 `@liominsb`）
+- **ASAR 流式局部指纹检测与批处理注入 I/O**：`asar-version.js` 导出 `readAsarHeader` / `resolveAsarEntry` 并在 `src/backup-utils.js` 统一实现 `isLocalizedAsar`（消除 3 处重复逻辑，按 ASAR 头部偏移精准读取局部切片并回退 256 KiB 滑动窗口）；`localize.js` 引入 `createBatchFilePatcher()` 将 250+ 次同步主进程读写聚合为「单文件至多一次读、一次写」。
+- **动态规则首词分桶、属性记忆化与词库去重**：重构 `src/dom-translator.js` 动态匹配管线，将 `DYNAMIC_RULES` 扩展并索引为 **`769` 条**（`DYNAMIC_PREFIX_BUCKETS` **`685` 条** + `DYNAMIC_WILDCARD_RULES` **`84` 条**双指针原序归并），配合 `translatedAttrs` `WeakMap` 与 `longMissCache`（256 槽位 FNV-1a-32），2,000 条未命中英文长文扫描提速 **`4.24x`**；清理 `coreWords` 与 `dictionary` 4 条同键同值冗余（`coreWords` 收敛为 **`118` 词**）。
+- **控制中心补丁/脚本更新解耦、增量日志轮询与 UI 状态机加固（PR #153）**：`/api/status` 借助 TOCTOU 安全有界 LRU `getAsarSha256Cached` 返回 `installedSha256` / `installedReleaseTag` / `installedCacheId`，`/api/check-release` 拆分 `patchHasUpdate` 与 `controlCenterHasUpdate` 并按 `baseClientVersion` 隔离跨版本补丁；新增 `DELETE /api/release-download`（同源 + CSRF + `409` 门禁）与 `?since=&gen=` 增量日志轮询（标签页隐藏暂停）；macOS `一键更新汉化.command` 版本不匹配时补充 `--launch-signed` 免改包指引。
+- **全量打包与验收**：词典扩充至 **`6,358` 键（`+132` 净增、`0` 重复、`0` 大小写值冲突）**，瘦身规格 `app.asar.ready` 体积 **`9,729,290` 字节（`9.28 MiB`）**，新增 `tests/ticket-74-v2400-features.test.js`，全工程 **88/88 组 TDD 测试套件 100% ALL GREEN**。
 
 ---
 

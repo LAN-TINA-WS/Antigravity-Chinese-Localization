@@ -246,6 +246,7 @@ class AppLockSync {
         this.lastKey = '[]';
         this.stopped = false;
         this.fgStageSkipped = false;
+        this.lastFgStageApp = '';
         if (typeof optsOrBgPassthrough === 'function') {
             this.opts = {};
             this.bgPassthrough = optsOrBgPassthrough;
@@ -287,6 +288,16 @@ class AppLockSync {
         const rawStage = this.opts.fgStage?.();
         let stagePayload;
         if (rawStage?.enabled) {
+            const nextStageApp = rawStage.state.active
+                ? (rawStage.state.bundle_id ?? '').toLowerCase()
+                : '';
+            if (this.fgStageSkipped &&
+                nextStageApp &&
+                this.lastFgStageApp &&
+                nextStageApp !== this.lastFgStageApp) {
+                this.fgStageSkipped = false;
+            }
+            this.lastFgStageApp = nextStageApp;
             if (rawStage.state.active && !this.fgStageSkipped) {
                 if (this.lastStageController &&
                     this.lastStageController !== rawStage.controller) {
@@ -316,6 +327,7 @@ class AppLockSync {
         }
         else {
             this.fgStageSkipped = false;
+            this.lastFgStageApp = '';
             this.exitControllers(rawStage?.controller);
         }
         const stageKey = rawStage?.enabled ? stagePayload : undefined;

@@ -120,12 +120,6 @@ class RemoteManager {
         /** Each window's latest intent from connect(), until its page takes it. */
         this.pendingIntents = new WeakMap();
         /**
-         * Per host, the older server kept until the app quits: the user said Later
-         * (replaced then only once it has nothing loaded and no terminal open), or
-         * replacing it failed (never again).
-         */
-        this.keptServers = new Map();
-        /**
          * SSH windows' sign-ins awaiting their link back (takeSignInReturn), oldest
          * first, timed by performance.now(): a clock that goes back can't age them.
          */
@@ -505,7 +499,6 @@ class RemoteManager {
             throw new types_1.RemoteError('CANCELLED', 'Connection cancelled.');
         }
         const win = await this.hostWindow(entry, sshSession);
-        void this.afterConnect(entry);
         return win;
     }
     /** The host's window, focused, or a new one on the session. */
@@ -578,10 +571,10 @@ class RemoteManager {
     /**
      * Whether to stop that server for ours, asked on `win` as a host question
      * (armed, after the window's other sheets) once for every caller that hits
-     * it. Undefined: no answer (see HostQuestions.ask), e.g. a session, the
-     * host's disposal or `closeWith` closed it.
+     * it. Undefined: no answer (see HostQuestions.ask), e.g. a session or the
+     * host's disposal closed it.
      */
-    askOnce(entry, displace, win, options, closeWith) {
+    askOnce(entry, displace, win, options) {
         const key = displaceKey(displace);
         if (entry.question?.key === key) {
             return entry.question.answer;
@@ -589,9 +582,7 @@ class RemoteManager {
         // One about another server is moot now.
         entry.question?.close.abort();
         const close = new AbortController();
-        const signal = closeWith
-            ? AbortSignal.any([close.signal, closeWith])
-            : close.signal;
+        const signal = close.signal;
         const answer = this.hostQuestions.ask(win, { ...options, signal }).then((box) => (box ? box.response === 0 : undefined), (err) => {
             main_1.default.warn(`[SSH] Could not ask "${options.title}":`, err);
             return undefined;
@@ -660,7 +651,7 @@ class RemoteManager {
         const promptParents = promptParent && [promptParent];
         const session = current
             ? this.afterAttempt(entry, current, attachOnly, promptParents)
-            : this.openConnection(entry, attachOnly, promptParents, displace);
+            : this.connectOnce(entry, attachOnly, promptParents, displace);
         const attempt = {
             session: session.finally(() => {
                 if (entry.attempt === attempt) {
@@ -683,44 +674,20 @@ class RemoteManager {
             return await current.session;
         }
         catch (err) {
-            const { code } = (0, sshConnection_1.toRemoteError)(err);
-            const start = code === 'LS_STOPPED' && current.attachOnly && !attachOnly;
+            const { code, olderServer } = (0, sshConnection_1.toRemoteError)(err);
+            const start = current.attachOnly &&
+                !attachOnly &&
+                (code === 'LS_STOPPED' || code === 'SERVER_TOO_OLD');
             const ask = promptParents &&
                 !current.promptParents &&
                 (code === 'AUTH_FAILED' || code === 'HOSTKEY_REJECTED');
             if (!start && !ask) {
                 throw err;
             }
-            return await this.openConnection(entry, attachOnly, promptParents);
-        }
-    }
-    /**
-     * Connects. If replacing a server fails (its own error), it attaches to
-     * that server, or starts ours if it's gone, and tells the user once the
-     * window shows (afterConnect).
-     */
-    async openConnection(entry, attachOnly, promptParents, displace) {
-        if (displace?.kind !== 'replace') {
-            return this.connectOnce(entry, attachOnly, promptParents, displace);
-        }
-        const replace = displace.server;
-        try {
-            return await this.connectOnce(entry, false, promptParents, displace);
-        }
-        catch (err) {
-            const remoteErr = (0, sshConnection_1.toRemoteError)(err);
-            if (entry.disposed || remoteErr.code === 'CANCELLED') {
-                throw err;
-            }
-            this.logError(remoteErr, entry.label, 'Could not restart the SSH server');
-            // Not again for this server while the app runs.
-            this.keepServer(entry, replace, 'failed');
-            const sshSession = await this.connectOnce(entry, false, promptParents);
-            if (sshSession.discovery.lsVersion !== sshSession.expectedVersion ||
-                (replace.pid !== undefined && sshSession.discovery.pid === replace.pid)) {
-                entry.replaceFailure = { server: replace, error: remoteErr };
-            }
-            return sshSession;
+            const displace = code === 'SERVER_TOO_OLD' && olderServer
+                ? { kind: 'replace', server: olderServer }
+                : undefined;
+            return await this.connectOnce(entry, attachOnly, promptParents, displace);
         }
     }
     async connectOnce(entry, attachOnly, promptParents, displace) {
@@ -797,33 +764,26 @@ class RemoteManager {
         conn.once('disconnected', (err) => (dropped = err));
         try {
             const sshSession = await conn.connect();
-            if (entry.disposed) {
+            if (entry.disposed || entry.connection !== conn) {
                 throw new types_1.RemoteError('CANCELLED', 'Connection cancelled.');
             }
-            const older = attachOnly || displace?.kind === 'replace'
-                ? undefined
-                : this.olderServer(entry, sshSession, artifacts);
-            if (older) {
-                // Replaced at once only with nothing loaded and no terminal open (any
-                // may run an agent, a task or a job); else the user decides, once the
-                // window shows (afterConnect). Never on an automatic reconnect.
-                const { trajectories, terminals } = await conn.remoteActivity();
-                if (entry.disposed || entry.connection !== conn) {
-                    throw new types_1.RemoteError('CANCELLED', 'Connection cancelled.');
+            const running = serverOf(sshSession);
+            if ((0, serverVersion_1.isNewerRelease)(sshSession.expectedVersion, running.version)) {
+                if (attachOnly) {
+                    main_1.default.info(`[SSH] ${entry.label} runs an older Antigravity server (${(0, types_1.sanitizeRemoteText)(running.version, 64)} < ${sshSession.expectedVersion}); skipping automatic attach.`);
+                    throw new types_1.RemoteError('SERVER_TOO_OLD', '', { olderServer: running });
                 }
-                if (dropped) {
-                    throw dropped;
+                // This attempt already tried to replace the server; fail instead of looping.
+                if (displace?.kind === 'replace') {
+                    throw new types_1.RemoteError('SERVER_TOO_OLD', `${entry.label} 仍在运行旧版 Antigravity 服务端 (${(0, types_1.sanitizeRemoteText)(running.version, 64)})，未能更新至 ${sshSession.expectedVersion}。`, { explainsItself: true });
                 }
-                if (trajectories === 0 && terminals === 0) {
-                    main_1.default.info(`[SSH] ${entry.label} runs an older Antigravity server (${(0, types_1.sanitizeRemoteText)(older.version, 64)}) with no conversations or terminals; restarting it with ${sshSession.expectedVersion}.`);
-                    entry.connection = undefined;
-                    this.trackDisposal(conn.dispose());
-                    return await this.openConnection(entry, false, promptParents, {
-                        kind: 'replace',
-                        server: older,
-                    });
-                }
-                entry.replaceOffer = { server: older, terminals };
+                main_1.default.info(`[SSH] ${entry.label} runs an older Antigravity server (${(0, types_1.sanitizeRemoteText)(running.version, 64)}); restarting it with ${sshSession.expectedVersion}.`);
+                entry.connection = undefined;
+                this.trackDisposal(conn.dispose());
+                return await this.connectOnce(entry, false, promptParents, {
+                    kind: 'replace',
+                    server: running,
+                });
             }
             // Before any window loads: each connection has a new SOCKS port.
             await (0, transport_1.routeSessionThroughSsh)(electron_1.session.fromPartition(partitionFor(entry.hostId)), sshSession.socksPort);
@@ -970,14 +930,31 @@ class RemoteManager {
                 additionalArguments: ['--agy-backend=ssh'],
                 builtInBrowser: false,
                 navigationPolicy: (0, remoteWindowSecurity_1.remoteNavigationPolicy)(allowedOrigin, (action) => {
-                    if (action === 'reconnect') {
-                        this.reconnect(hostId, label, configFile, created).catch((err) => main_1.default.error(`[SSH] Could not reconnect to ${label}:`, err));
-                    }
-                    else if (action === 'stop') {
-                        this.confirmAndStopServer(created).catch((err) => main_1.default.error(`[SSH] Could not stop the server on ${label}:`, err));
-                    }
-                    else {
-                        created.close();
+                    switch (action) {
+                        case 'reconnect':
+                            this.reconnect(hostId, label, configFile, created).catch((err) => main_1.default.error(`[SSH] Could not reconnect to ${label}:`, err));
+                            return;
+                        case 'stop':
+                            this.confirmAndStopServer(created).catch((err) => main_1.default.error(`[SSH] Could not stop the server on ${label}:`, err));
+                            return;
+                        case 'minimize':
+                            created.minimize();
+                            return;
+                        case 'maximize':
+                            if (created.isMaximized()) {
+                                created.unmaximize();
+                            }
+                            else {
+                                created.maximize();
+                            }
+                            return;
+                        case 'close':
+                            created.close();
+                            return;
+                        default: {
+                            const exhaustive = action;
+                            return exhaustive;
+                        }
                     }
                 }, (url) => this.openUrlForHost(hostId, url)),
                 // A copy would be an unregistered window on the remote's URL.
@@ -1039,7 +1016,6 @@ class RemoteManager {
                     }
                 },
             });
-            void this.afterConnect(entry);
         }
         catch (err) {
             const remoteErr = (0, sshConnection_1.toRemoteError)(err);
@@ -1054,85 +1030,6 @@ class RemoteManager {
                 detail: (0, sshErrorText_1.userMessage)(remoteErr, entry.label),
             });
         }
-    }
-    /**
-     * The running server, if this app replaces it: a release older than ours
-     * (serverVersion.ts), which we can install, and not one whose replacing
-     * failed while the app runs.
-     */
-    olderServer(entry, sshSession, { resolutionError }) {
-        const server = serverOf(sshSession);
-        if (!(0, serverVersion_1.isNewerRelease)(sshSession.expectedVersion, server.version)) {
-            return undefined;
-        }
-        const kept = this.keptServers.get(entry.hostId);
-        if (kept?.key === serverKey(server) && kept.why === 'failed') {
-            return undefined;
-        }
-        if (resolutionError) {
-            main_1.default.info(`[SSH] Not replacing the older server on ${entry.label}: ${resolutionError}`);
-            return undefined;
-        }
-        return server;
-    }
-    keepServer(entry, server, why) {
-        this.keptServers.set(entry.hostId, { key: serverKey(server), why });
-    }
-    /**
-     * Once the host's window shows the new session: reports a failed restart,
-     * or asks whether to restart an older server that's busy (or might be).
-     */
-    async afterConnect(entry) {
-        const { replaceFailure: failure, replaceOffer: offer } = entry;
-        entry.replaceFailure = undefined;
-        entry.replaceOffer = undefined;
-        const [win] = (0, windowBackends_1.windowsForHost)(entry.hostId);
-        if (!win || entry.disposed || !entry.session) {
-            return;
-        }
-        if (failure) {
-            const running = (0, types_1.sanitizeRemoteText)(failure.server.version, 64);
-            await this.showSheet(win, {
-                type: 'warning',
-                title: '无法重启 SSH 服务端',
-                message: `${entry.label} 仍在运行 Antigravity 服务端 ${running}。`,
-                detail: [
-                    (0, sshErrorText_1.detailOf)(failure.error, entry.label),
-                    (0, sshErrorText_1.codeAndLogs)(failure.error),
-                ].join('\n'),
-            });
-            return;
-        }
-        if (offer) {
-            await this.askToRestart(entry, offer, win);
-        }
-    }
-    async askToRestart(entry, offer, win) {
-        const { connection: conn, session: sshSession } = entry;
-        const { server } = offer;
-        if (!conn ||
-            !sshSession ||
-            serverKey(serverOf(sshSession)) !== serverKey(server) ||
-            this.keptServers.get(entry.hostId)?.key === serverKey(server)) {
-            return;
-        }
-        const sheet = restartSheet(entry.label, offer, sshSession.expectedVersion);
-        // A drop closes it, which isn't an answer.
-        const restart = await this.askOnce(entry, { kind: 'replace', server }, win, sheet, conn.closedSignal);
-        if (restart === false) {
-            // Later: asked again after the app restarts, replaced meanwhile only
-            // once it has nothing loaded or open.
-            this.keepServer(entry, server, 'later');
-        }
-        if (!restart ||
-            entry.disposed ||
-            entry.connection !== conn ||
-            entry.session !== sshSession ||
-            entry.attempt ||
-            entry.stopPhase) {
-            return; // Changed meanwhile: its own path shows it.
-        }
-        await this.restartServer(entry, server, win);
     }
     /** Replaces the host's server with ours, the window showing progress. */
     async restartServer(entry, server, win) {
@@ -1150,7 +1047,6 @@ class RemoteManager {
                 promptParent: win,
                 displace: { kind: 'replace', server },
             });
-            void this.afterConnect(entry);
         }
         catch (err) {
             const remoteErr = (0, sshConnection_1.toRemoteError)(err);
@@ -1657,22 +1553,6 @@ function takeOverSheet({ label, lastServerPid }, { host, here, pid, state }, onH
             : live
                 ? `${label} 连接到了 ${here}。选择“接管”将停止 ${host} 上的服务端及其智能体，并改为在 ${here} 上运行。若要保持其继续运行，请直接连接到 ${host}。`
                 : `${label} 连接到了 ${here}。请仅在确认原服务端已停止运行（例如 ${host} 已关机或被替换）时才选择“接管”：若原服务端仍在运行，两个服务端将同时写入同一批文件。如需核实，请连接到 ${host}。`,
-    };
-}
-/** Whether to restart an older server that's busy, or might be. */
-function restartSheet(label, { server, terminals }, expected) {
-    const running = (0, types_1.sanitizeRemoteText)(server.version, 64);
-    // Any may run agents, tasks or jobs: the LS doesn't say which.
-    const what = terminals === 0 ? '智能体或后台任务' : '智能体、后台任务或终端会话';
-    return {
-        type: 'question',
-        buttons: ['立即重启', '稍后'],
-        // Shows by itself: a Return meant for the page mustn't restart.
-        defaultId: 1,
-        cancelId: 1,
-        title: '重启 SSH 服务端',
-        message: `${label} 当前运行的服务端版本为 ${running}，而本应用版本为 ${expected}。是否立即重启服务端？`,
-        detail: `其上仍在运行的任何${what}都将停止，随后服务端将以本应用的版本重新启动。`,
     };
 }
 /** One server process: its version and pid. */

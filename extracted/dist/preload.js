@@ -314,6 +314,16 @@ const electronNativeAPI = {
     callWebviewWebMcpTool: (webContentsId, origin, params) => electron_1.ipcRenderer.invoke('webview:webmcp-call-tool', webContentsId, origin, params),
     cancelWebviewWebMcpToolCall: (webContentsId, callId) => electron_1.ipcRenderer.invoke('webview:webmcp-cancel-tool-call', webContentsId, callId),
     wcvBrowser: wcvBrowserAPI,
+    actuatorProxy: {
+        unary: (path, body, headers) => electron_1.ipcRenderer.invoke('actuator:unary', path, body, headers),
+        startStream: (streamId, path, body, headers) => {
+            electron_1.ipcRenderer.send('actuator:stream-start', streamId, path, body, headers);
+        },
+        cancelStream: (streamId) => {
+            electron_1.ipcRenderer.send('actuator:stream-cancel', streamId);
+        },
+        onStreamEvent: (callback) => subscribeIpcChannel('actuator:stream-event', callback),
+    },
 };
 // SSH windows (a switch in additionalArguments): the LS and its paths are
 // remote, so laptop file APIs are hidden and the toolkit uses remote ones.
@@ -446,6 +456,175 @@ function createRemoteSshRemoteAPI() {
                 // Refused, e.g. while this window isn't focused.
             }
         },
+    };
+}
+const OPEN_FINISHED_APP_REFUSALS = [
+    'unavailable',
+    'invalid_request',
+    'not_controlled',
+    'denied',
+    'screen_locked',
+    'not_running',
+    'no_user_activation',
+];
+const FINAL_IMAGE_DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const MAX_FINAL_IMAGE_DATA_URL_LEN = Math.ceil((2 * 1024 * 1024) / 3) * 4 + 32;
+const MAX_PRELOAD_FINAL_APPS = 8;
+function finalScreenshotOf(v) {
+    if (!v || typeof v !== 'object') {
+        return undefined;
+    }
+    const o = v;
+    const rootConversationId = o['rootConversationId'];
+    const actorId = o['actorId'];
+    const bundleId = o['bundleId'];
+    const appName = o['appName'];
+    const outcome = o['outcome'];
+    const imageDataUrl = o['imageDataUrl'];
+    const widthPx = o['widthPx'];
+    const heightPx = o['heightPx'];
+    const finishedAtMs = o['finishedAtMs'];
+    if (typeof rootConversationId !== 'string' ||
+        rootConversationId === '*' ||
+        rootConversationId.length === 0 ||
+        rootConversationId.length > 256 ||
+        typeof actorId !== 'string' ||
+        actorId.length === 0 ||
+        actorId.length > 128 ||
+        typeof bundleId !== 'string' ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(bundleId) ||
+        typeof appName !== 'string' ||
+        appName.length === 0 ||
+        appName.length > 256 ||
+        (outcome !== 'completed' &&
+            outcome !== 'stopped' &&
+            outcome !== 'takeover') ||
+        typeof imageDataUrl !== 'string' ||
+        imageDataUrl.length === 0 ||
+        imageDataUrl.length > MAX_FINAL_IMAGE_DATA_URL_LEN ||
+        !FINAL_IMAGE_DATA_URL_RE.test(imageDataUrl) ||
+        typeof widthPx !== 'number' ||
+        !Number.isInteger(widthPx) ||
+        widthPx <= 0 ||
+        typeof heightPx !== 'number' ||
+        !Number.isInteger(heightPx) ||
+        heightPx <= 0 ||
+        typeof finishedAtMs !== 'number' ||
+        !Number.isFinite(finishedAtMs) ||
+        finishedAtMs < 0) {
+        return undefined;
+    }
+    const shot = {
+        rootConversationId,
+        actorId,
+        bundleId,
+        appName,
+        outcome,
+        imageDataUrl,
+        widthPx,
+        heightPx,
+        finishedAtMs,
+    };
+    if (typeof o['windowTitle'] === 'string' &&
+        o['windowTitle'].length > 0 &&
+        o['windowTitle'].length <= 256) {
+        shot.windowTitle = o['windowTitle'];
+    }
+    if (typeof o['windowId'] === 'number' &&
+        Number.isInteger(o['windowId']) &&
+        o['windowId'] > 0) {
+        shot.windowId = o['windowId'];
+    }
+    return shot;
+}
+function finalScreenshotsOf(v) {
+    if (!Array.isArray(v)) {
+        return [];
+    }
+    const out = [];
+    for (const item of v) {
+        if (out.length >= MAX_PRELOAD_FINAL_APPS) {
+            break;
+        }
+        const shot = finalScreenshotOf(item);
+        if (shot) {
+            out.push(shot);
+        }
+    }
+    return out;
+}
+function finalScreenshotsUpdateOf(v) {
+    if (!v || typeof v !== 'object') {
+        return undefined;
+    }
+    const o = v;
+    const rootConversationId = o['rootConversationId'];
+    if (typeof rootConversationId !== 'string' ||
+        rootConversationId.length === 0 ||
+        rootConversationId.length > 256) {
+        return undefined;
+    }
+    const isGlobal = rootConversationId === '*';
+    const update = {
+        rootConversationId,
+        screenshots: isGlobal
+            ? []
+            : finalScreenshotsOf(o['screenshots']).filter((s) => s.rootConversationId === rootConversationId),
+    };
+    const suppressedLower = new Set();
+    if (Array.isArray(o['suppressedBundleIds'])) {
+        const rawSuppressed = o['suppressedBundleIds'];
+        for (let i = 0; i < Math.min(rawSuppressed.length, 256); i++) {
+            const entry = rawSuppressed[i];
+            if (typeof entry === 'string') {
+                suppressedLower.add(entry.toLowerCase());
+            }
+        }
+        const ids = rawSuppressed
+            .slice(0, 256)
+            .filter((x) => typeof x === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(x))
+            .slice(0, 32);
+        if (ids.length > 0) {
+            update.suppressedBundleIds = ids;
+        }
+    }
+    const rawRevision = o['policyRevision'];
+    const validRevision = typeof rawRevision === 'number' &&
+        Number.isSafeInteger(rawRevision) &&
+        rawRevision > 0
+        ? rawRevision
+        : undefined;
+    const hasInvalidRevision = rawRevision !== undefined && validRevision === undefined;
+    if (isGlobal && validRevision !== undefined) {
+        update.policyRevision = validRevision;
+    }
+    if (isGlobal &&
+        o['purgeAll'] !== true &&
+        !hasInvalidRevision &&
+        Array.isArray(o['allowedBundleIds'])) {
+        const ids = o['allowedBundleIds']
+            .slice(0, 32)
+            .filter((x) => typeof x === 'string' &&
+            /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(x) &&
+            !suppressedLower.has(x.toLowerCase()));
+        if (ids.length > 0) {
+            update.allowedBundleIds = ids;
+        }
+    }
+    if (o['purgeAll'] === true) {
+        update.purgeAll = true;
+    }
+    return update;
+}
+function openFinishedAppResultOf(v) {
+    const o = (v && typeof v === 'object' ? v : {});
+    if (o['ok'] === true) {
+        return { ok: true };
+    }
+    return {
+        ok: false,
+        reason: OPEN_FINISHED_APP_REFUSALS.find((x) => x === o['reason']) ??
+            'unavailable',
     };
 }
 const STOP_ALL_SOURCES = ['tray', 'shortcut', 'viewer', 'pane'];
@@ -661,6 +840,327 @@ function appPoliciesOf(v) {
         }),
     };
 }
+const PREVIEW_DECODE_PROBE_TIMEOUT_MS = 500;
+const PREVIEW_DECODE_PROBE_TIMEOUT = Symbol('previewDecodeProbeTimeout');
+const PREVIEW_DEFAULT_PROFILE_LEVEL_RE = {
+    '42e0': /(^|[\s;])(profile-level-id\s*=\s*42e0)1f\b/i,
+    '42c0': /(^|[\s;])(profile-level-id\s*=\s*42c0)1f\b/i,
+    '4200': /(^|[\s;])(profile-level-id\s*=\s*4200)1f\b/i,
+};
+const PREVIEW_MAX_TRACKED_OFFERS = 8;
+const cachedPreviewReceiveLevelHex = new Map();
+const previewOfferAsymmetry = new Map();
+function isPreviewBaselinePrefix(v) {
+    return v === '42e0' || v === '42c0' || v === '4200';
+}
+function isPreviewSupportedOfferLevelHex(levelHex) {
+    const lvl = parseInt(levelHex, 16);
+    return (lvl === 20 ||
+        lvl === 21 ||
+        lvl === 22 ||
+        lvl === 30 ||
+        lvl === 31 ||
+        lvl === 32 ||
+        lvl === 40 ||
+        lvl === 41 ||
+        lvl === 42 ||
+        lvl === 50 ||
+        lvl === 51 ||
+        lvl === 52 ||
+        lvl === 60 ||
+        lvl === 61 ||
+        lvl === 62);
+}
+function probeLocalPreviewH264LevelHex(prefix) {
+    const hit = cachedPreviewReceiveLevelHex.get(prefix);
+    if (hit) {
+        return hit;
+    }
+    let sawTimeout = false;
+    const probe = (async () => {
+        const vd = globalThis
+            .VideoDecoder;
+        if ((typeof vd !== 'function' && typeof vd !== 'object') ||
+            typeof vd?.isConfigSupported !== 'function') {
+            return null;
+        }
+        const checkSupport = vd.isConfigSupported.bind(vd);
+        const candidates = [
+            { hex: '33', codedWidth: 2560, codedHeight: 2560 },
+            { hex: '32', codedWidth: 2560, codedHeight: 1600 },
+            { hex: '28', codedWidth: 1920, codedHeight: 1080 },
+        ];
+        for (const c of candidates) {
+            let timer;
+            try {
+                // Attach a rejection handler before Promise.race so a late rejection
+                // after timeout never becomes an unhandled rejection.
+                const supportCheck = Promise.resolve()
+                    .then(() => checkSupport({
+                    codec: `avc1.${prefix}${c.hex}`,
+                    codedWidth: c.codedWidth,
+                    codedHeight: c.codedHeight,
+                }))
+                    .catch(() => null);
+                const res = await Promise.race([
+                    supportCheck,
+                    new Promise((resolve) => {
+                        timer = setTimeout(() => resolve(PREVIEW_DECODE_PROBE_TIMEOUT), PREVIEW_DECODE_PROBE_TIMEOUT_MS);
+                    }),
+                ]);
+                if (res === PREVIEW_DECODE_PROBE_TIMEOUT) {
+                    sawTimeout = true;
+                    continue;
+                }
+                if (res?.supported === true) {
+                    return c.hex;
+                }
+            }
+            finally {
+                if (timer !== undefined) {
+                    clearTimeout(timer);
+                }
+            }
+        }
+        return null;
+    })().then((hex) => {
+        // Do not permanently cache cold-start GPU timeouts.
+        if (sawTimeout && cachedPreviewReceiveLevelHex.get(prefix) === probe) {
+            cachedPreviewReceiveLevelHex.delete(prefix);
+        }
+        return hex;
+    });
+    cachedPreviewReceiveLevelHex.set(prefix, probe);
+    return probe;
+}
+function previewFmtpMap(params) {
+    const out = new Map();
+    for (const part of params.split(';')) {
+        const eq = part.indexOf('=');
+        if (eq > 0) {
+            out.set(part.slice(0, eq).trim().toLowerCase(), part.slice(eq + 1).trim());
+        }
+    }
+    return out;
+}
+/**
+ * Maps each active offered `m=video` section (`mid:<mid>` or `idx:<i>`) to its
+ * exact per-payload-type Baseline/Constrained Baseline H.264 codecs that
+ * advertise `H264/90000`, `packetization-mode=1`, `level-asymmetry-allowed=1`,
+ * and a supported Annex A level (`>= 2.0`).
+ */
+function previewOfferAsymmetryCodecs(offerSdp) {
+    const sections = new Map();
+    let idx = -1;
+    let inVideo = false;
+    let active = false;
+    let mid = '';
+    let mLinePts = new Set();
+    let rtpmap = new Map();
+    let fmtp = new Map();
+    const flush = () => {
+        if (!inVideo || !active) {
+            return;
+        }
+        const eligible = new Map();
+        for (const pt of mLinePts) {
+            const codec = rtpmap.get(pt);
+            const params = fmtp.get(pt);
+            if (!codec || !/^h264\/90000(?:\s|$)/i.test(codec) || !params) {
+                continue;
+            }
+            if (params.get('level-asymmetry-allowed') !== '1' ||
+                params.get('packetization-mode') !== '1') {
+                continue;
+            }
+            const plid = (params.get('profile-level-id') ?? '').toLowerCase();
+            if (plid.length !== 6) {
+                continue;
+            }
+            const prefix = plid.slice(0, 4);
+            const levelHex = plid.slice(4, 6);
+            if (isPreviewBaselinePrefix(prefix) &&
+                /^[0-9a-f]{2}$/.test(levelHex) &&
+                isPreviewSupportedOfferLevelHex(levelHex)) {
+                eligible.set(pt, prefix);
+            }
+        }
+        if (eligible.size > 0) {
+            sections.set(mid ? `mid:${mid}` : `idx:${idx}`, eligible);
+        }
+    };
+    for (const raw of offerSdp.split(/\r?\n/)) {
+        const line = raw.trim();
+        if (line.startsWith('m=')) {
+            flush();
+            inVideo = line.startsWith('m=video ');
+            if (inVideo) {
+                idx++;
+                const parts = line.split(/\s+/);
+                const port = Number(parts[1]);
+                active = Number.isInteger(port) && port > 0;
+                mid = '';
+                mLinePts = new Set(parts.slice(3));
+                rtpmap = new Map();
+                fmtp = new Map();
+            }
+            continue;
+        }
+        if (!inVideo || !active) {
+            continue;
+        }
+        if (line.startsWith('a=mid:')) {
+            mid = line.slice('a=mid:'.length).trim();
+        }
+        else if (line === 'a=inactive' || line === 'a=recvonly') {
+            active = false;
+        }
+        else if (line.startsWith('a=rtpmap:')) {
+            const m = /^a=rtpmap:(\d+)\s+(.+)$/.exec(line);
+            if (m) {
+                rtpmap.set(m[1], rtpmap.has(m[1]) ? null : m[2].trim());
+            }
+        }
+        else if (line.startsWith('a=fmtp:')) {
+            const m = /^a=fmtp:(\d+)\s+(.+)$/.exec(line);
+            if (m) {
+                fmtp.set(m[1], fmtp.has(m[1]) ? null : previewFmtpMap(m[2]));
+            }
+        }
+    }
+    flush();
+    return sections;
+}
+function parseActivePreviewAnswerSections(lines) {
+    const out = [];
+    let videoIdx = -1;
+    let secStart = -1;
+    const collect = (start, end, idx) => {
+        const headerParts = lines[start].trim().split(/\s+/);
+        const port = Number(headerParts[1]);
+        if (!Number.isInteger(port) || port <= 0) {
+            return;
+        }
+        let mid = '';
+        const rtpmap = new Map();
+        const fmtpLines = new Map();
+        for (let i = start + 1; i < end; i++) {
+            const t = lines[i].trim();
+            if (t === 'a=inactive' || t === 'a=sendonly') {
+                return;
+            }
+            if (t.startsWith('a=mid:')) {
+                mid = t.slice('a=mid:'.length).trim();
+            }
+            else if (t.startsWith('a=rtpmap:')) {
+                const m = /^a=rtpmap:(\d+)\s+(.+)$/.exec(t);
+                if (m) {
+                    rtpmap.set(m[1], rtpmap.has(m[1]) ? null : m[2].trim());
+                }
+            }
+            else if (t.startsWith('a=fmtp:')) {
+                const m = /^a=fmtp:(\d+)\s+(.+)$/.exec(t);
+                if (m) {
+                    fmtpLines.set(m[1], fmtpLines.has(m[1]) ? null : i);
+                }
+            }
+        }
+        out.push({
+            idx,
+            sec: {
+                start,
+                mLinePts: new Set(headerParts.slice(3)),
+                mid,
+                rtpmap,
+                fmtpLines,
+            },
+        });
+    };
+    for (let i = 0; i < lines.length; i++) {
+        const t = lines[i].trim();
+        if (t.startsWith('m=')) {
+            if (secStart >= 0) {
+                collect(secStart, i, videoIdx);
+                secStart = -1;
+            }
+            if (t.startsWith('m=video ')) {
+                videoIdx++;
+                secStart = i;
+            }
+        }
+    }
+    if (secStart >= 0) {
+        collect(secStart, lines.length, videoIdx);
+    }
+    return out;
+}
+function matchingPreviewAnswerFormatLines(lines, offerSections) {
+    const matches = [];
+    for (const { idx, sec } of parseActivePreviewAnswerSections(lines)) {
+        const offerPts = offerSections.get(sec.mid ? `mid:${sec.mid}` : `idx:${idx}`);
+        if (!offerPts || offerPts.size === 0) {
+            continue;
+        }
+        for (const [pt, lineIdx] of sec.fmtpLines) {
+            if (lineIdx === null || !sec.mLinePts.has(pt)) {
+                continue;
+            }
+            const offerPrefix = offerPts.get(pt);
+            const codec = sec.rtpmap.get(pt);
+            if (!offerPrefix || !codec || !/^h264\/90000(?:\s|$)/i.test(codec)) {
+                continue;
+            }
+            const m = /^a=fmtp:(\d+)\s+(.+)$/.exec(lines[lineIdx].trim());
+            if (!m || m[1] !== pt) {
+                continue;
+            }
+            const p = previewFmtpMap(m[2]);
+            const plid = (p.get('profile-level-id') ?? '').toLowerCase();
+            if (p.get('level-asymmetry-allowed') === '1' &&
+                p.get('packetization-mode') === '1' &&
+                plid === `${offerPrefix}1f`) {
+                matches.push({ lineIdx, prefix: offerPrefix });
+            }
+        }
+    }
+    return matches;
+}
+/**
+ * Collects the distinct Baseline profile/constraint prefixes eligible for
+ * exact per-PT level promotion in `answerSdp` against `offerSections`.
+ */
+function candidatePreviewAnswerPrefixes(answerSdp, offerSections) {
+    const out = new Set();
+    for (const m of matchingPreviewAnswerFormatLines(answerSdp.split(/\r?\n/), offerSections)) {
+        out.add(m.prefix);
+    }
+    return out;
+}
+/**
+ * Promotes Chromium's default `profile-level-id=42(e0|c0|00)1f` in active
+ * receiving `m=video` sections of `answerSdp` strictly per payload type:
+ * `a=fmtp:<pt>` is updated iff `<pt>` is listed in the section's `m=video`,
+ * maps uniquely to `a=rtpmap:<pt> H264/90000`, has a unique `a=fmtp:<pt>` with
+ * `level-asymmetry-allowed=1` and `packetization-mode=1`, matches the exact
+ * same `<pt>` and `profile_idc`/constraints prefix in the corresponding offer
+ * section, and `levelHexByPrefix` carries a verified ceiling for that prefix.
+ * RTX, non-H.264, `packetization-mode=0`, non-asymmetric, explicit non-`1f`,
+ * and other H.264 payload types stay untouched.
+ */
+function promoteLocalPreviewAnswerLevel(answerSdp, levelHexByPrefix, offerSections) {
+    if (levelHexByPrefix.size === 0 || offerSections.size === 0) {
+        return answerSdp;
+    }
+    const eol = answerSdp.includes('\r\n') ? '\r\n' : '\n';
+    const lines = answerSdp.split(/\r?\n/);
+    for (const { lineIdx, prefix } of matchingPreviewAnswerFormatLines(lines, offerSections)) {
+        const levelHex = levelHexByPrefix.get(prefix);
+        if (levelHex && /^(?:28|32|33)$/.test(levelHex)) {
+            lines[lineIdx] = lines[lineIdx].replace(PREVIEW_DEFAULT_PROFILE_LEVEL_RE[prefix], `$1$2${levelHex}`);
+        }
+    }
+    return lines.join(eol);
+}
 const computerPreviewAPI = {
     open: async () => {
         const r = await electron_1.ipcRenderer.invoke('computer-preview:open');
@@ -669,11 +1169,43 @@ const computerPreviewAPI = {
         if (r?.ok === false) {
             throw new Error(`${r.error?.code}: ${r.error?.message}`);
         }
+        if (typeof r?.sessionId === 'string' && typeof r?.sdp === 'string') {
+            if (previewOfferAsymmetry.size >= PREVIEW_MAX_TRACKED_OFFERS) {
+                const oldest = previewOfferAsymmetry.keys().next().value;
+                if (oldest !== undefined) {
+                    previewOfferAsymmetry.delete(oldest);
+                }
+            }
+            previewOfferAsymmetry.set(r.sessionId, previewOfferAsymmetryCodecs(r.sdp));
+        }
         return { sessionId: r.sessionId, type: r.type, sdp: r.sdp };
     },
-    answer: (sessionId, sdp) => electron_1.ipcRenderer.invoke('computer-preview:answer', sessionId, sdp),
+    answer: async (sessionId, sdp) => {
+        const offerSections = previewOfferAsymmetry.get(sessionId);
+        previewOfferAsymmetry.delete(sessionId);
+        let negotiatedSdp = sdp;
+        if (typeof sdp === 'string' && offerSections && offerSections.size > 0) {
+            const prefixes = candidatePreviewAnswerPrefixes(sdp, offerSections);
+            if (prefixes.size > 0) {
+                const levelHexByPrefix = new Map();
+                for (const prefix of prefixes) {
+                    const levelHex = await probeLocalPreviewH264LevelHex(prefix);
+                    if (levelHex) {
+                        levelHexByPrefix.set(prefix, levelHex);
+                    }
+                }
+                if (levelHexByPrefix.size > 0) {
+                    negotiatedSdp = promoteLocalPreviewAnswerLevel(sdp, levelHexByPrefix, offerSections);
+                }
+            }
+        }
+        await electron_1.ipcRenderer.invoke('computer-preview:answer', sessionId, negotiatedSdp);
+    },
     renew: (sessionId) => electron_1.ipcRenderer.invoke('computer-preview:renew', sessionId),
-    close: (sessionId) => electron_1.ipcRenderer.invoke('computer-preview:close', sessionId),
+    close: (sessionId) => {
+        previewOfferAsymmetry.delete(sessionId);
+        return electron_1.ipcRenderer.invoke('computer-preview:close', sessionId);
+    },
     getActive: () => electron_1.ipcRenderer.invoke('computer-preview:get-active'),
     onActive: (callback) => {
         const handler = (_event, active) => {
@@ -824,6 +1356,79 @@ const computerPreviewAPI = {
     },
     stopAgent: async (actorId) => {
         await electron_1.ipcRenderer.invoke('computer-preview:stop-agent', actorId);
+    },
+    getFinalScreenshots: async (rootConversationId) => {
+        if (typeof rootConversationId !== 'string' ||
+            rootConversationId === '*' ||
+            rootConversationId.length === 0 ||
+            rootConversationId.length > 256) {
+            return [];
+        }
+        try {
+            return finalScreenshotsOf(await electron_1.ipcRenderer.invoke('computer-preview:get-final-screenshots', rootConversationId)).filter((s) => s.rootConversationId === rootConversationId);
+        }
+        catch (_e) {
+            return [];
+        }
+    },
+    onFinalScreenshots: (callback) => {
+        const handler = (_event, raw) => {
+            const update = finalScreenshotsUpdateOf(raw);
+            if (update) {
+                callback(update);
+            }
+        };
+        electron_1.ipcRenderer.on('computer-preview:final-screenshots', handler);
+        return () => {
+            electron_1.ipcRenderer.removeListener('computer-preview:final-screenshots', handler);
+        };
+    },
+    dismissFinalScreenshots: async (rootConversationId, bundleId) => {
+        if (typeof rootConversationId !== 'string' ||
+            rootConversationId === '*' ||
+            rootConversationId.length === 0 ||
+            rootConversationId.length > 256) {
+            return;
+        }
+        try {
+            await electron_1.ipcRenderer.invoke('computer-preview:dismiss-final-screenshots', rootConversationId, bundleId);
+        }
+        catch (_e) {
+            // Computer use is off or preview IPC unregistered.
+        }
+    },
+    clearConversationFinalScreenshots: async (rootConversationId) => {
+        if (typeof rootConversationId !== 'string' ||
+            rootConversationId === '*' ||
+            rootConversationId.length === 0 ||
+            rootConversationId.length > 256) {
+            return;
+        }
+        try {
+            await electron_1.ipcRenderer.invoke('computer-preview:clear-conversation-final-screenshots', rootConversationId);
+        }
+        catch (_e) {
+            // Computer use is off or preview IPC unregistered.
+        }
+    },
+    openFinishedApp: async (rootConversationId, bundleId) => {
+        if (!userActivated()) {
+            return { ok: false, reason: 'no_user_activation' };
+        }
+        if (typeof rootConversationId !== 'string' ||
+            rootConversationId === '*' ||
+            rootConversationId.length === 0 ||
+            rootConversationId.length > 256 ||
+            typeof bundleId !== 'string' ||
+            !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(bundleId)) {
+            return { ok: false, reason: 'invalid_request' };
+        }
+        try {
+            return openFinishedAppResultOf(await electron_1.ipcRenderer.invoke('computer-preview:open-finished-app', rootConversationId, bundleId));
+        }
+        catch (_e) {
+            return { ok: false, reason: 'unavailable' };
+        }
     },
 };
 electron_1.contextBridge.exposeInMainWorld('nativeNotifications', notificationAPI);
@@ -1757,7 +2362,7 @@ if (!isRemoteWindow) {
     "Refresh": "刷新",
     "Model Credits": "模型 AI 点数",
     "Enable AI Credit Overages": "允许 AI 点数超限使用",
-    "When toggled on, Antigravity will use your AI credits to fulfill model requests once you're out of model quota. Antigravity will always use your model quota first before using AI credits.": "开启后，当您的免费配额耗尽时，Antigravity 将使用您的 AI 点数来满足请求。系统会优先扣除免费模型配额，配额不足时再使用点数。",
+    "When toggled on, Antigravity will use your AI credits to fulfill model requests once you're out of model quota. Antigravity will always use your model quota first before using AI credits.": "开启后，Antigravity 始终先使用模型配额。配额用尽后，后续请求将消耗 AI 点数。",
     "Model Quota": "模型配额",
     "View your available model quota and AI credits. Model quota refreshes periodically based on your plan. Enable AI Credit Overages to continue using models when your quota is exhausted.": "查看您的可用模型配额与 AI 点数。模型配额会根据您的订阅计划定期刷新。配额耗尽后，可开启 AI 点数超限使用以继续体验。",
     "Shortcuts": "快捷键",
@@ -6977,7 +7582,7 @@ if (!isRemoteWindow) {
     "Got it done": "顺利完成任务",
     "Accurate": "回答准确",
     "Clear answers": "回答清晰",
-    "Cut me off": "经常打断我",
+    "Cut me off": "打断我说话",
     "Misheard me": "语音识别有误",
     "Didn't do it": "未完成预期操作",
     "Made things up": "存在编造内容",
@@ -7474,7 +8079,139 @@ if (!isRemoteWindow) {
     "A few things to know.": "使用前需要了解的几点说明。",
     "Google Doc · PRD": "Google 文档 · PRD",
     "Google Doc · Design Doc": "Google 文档 · 设计文档",
-    "Google Sheet": "Google 表格"
+    "Google Sheet": "Google 表格",
+    "Manage project resources, agent settings, and permissions.": "管理项目资源、智能体设置和权限。",
+    "Manage workspace folders, agent settings, and permissions.": "管理工作区文件夹、智能体设置和权限。",
+    "Manage workspace agent settings and permissions.": "管理工作区智能体设置和权限。",
+    "Manage project agent settings and permissions.": "管理项目智能体设置和权限。",
+    "A folder in this project could not be loaded because its location is invalid.": "此项目中有一个文件夹的位置无效，无法加载。",
+    "Search workspace files": "搜索工作区文件",
+    "Search workspace folders": "搜索工作区文件夹",
+    "Conversation details unavailable": "无法显示对话详情",
+    "Parent conversation ID is required to fork.": "派生对话需要原对话 ID。",
+    "Add the app in System Settings and enable it. Already enabled? Remove and re-add the app.": "请在系统设置中添加此应用并启用。若已启用，请移除后重新添加。",
+    "Enable the app in System Settings, or drag it in. Already enabled? Remove and re-add the app.": "请在系统设置中启用此应用，或将其拖入列表。若已启用，请移除后重新添加。",
+    "Allow Gemini to notify you when the agent needs your attention or completes a task.": "智能体需要您处理事项或已完成任务时，允许 Gemini 通知您。",
+    "No environment variables saved for this project yet.": "此项目尚未保存环境变量。",
+    "Could not determine MCP config file path. Please check your home directory settings.": "无法确定 MCP 配置文件路径。请检查主目录设置。",
+    "MCP server requires configuration parameters before it can be started.": "MCP 服务器需要先完成配置才能启动。",
+    "Enter the required configuration values to install this MCP server.": "请输入安装此 MCP 服务器所需的配置值。",
+    "Server did not return a valid authorization URL.": "服务器未返回有效的授权 URL。",
+    "Failed to update permissions. Please try again.": "更新权限失败，请重试。",
+    "Plugin permissions": "插件权限",
+    "Remote Debugging Required": "需要启用远程调试",
+    "To use browser tools, you need to enable remote debugging:": "要使用浏览器工具，请先启用远程调试：",
+    "Enable browser agent": "启用浏览器智能体",
+    "You have exhausted your capacity on this model.": "此模型当前的可用容量已用尽。",
+    "You have exhausted your quota on this model.": "此模型的配额已用尽。",
+    "Our servers are experiencing high traffic right now, please try again in a minute.": "服务器当前繁忙，请在一分钟后重试。",
+    "Inspecting documentation, config, or issues...": "正在检查文档、配置或议题...",
+    "Sign-in didn't finish. Try again.": "登录未完成，请重试。",
+    "Please verify your account to continue using Antigravity.": "请验证账户以继续使用 Antigravity。",
+    "Customize Shortcuts": "自定义快捷键",
+    "Unknown Environment": "未知环境",
+    "Mode": "模式",
+    "Choose model": "选择模型",
+    "Out of quota": "配额已用尽",
+    "About thinking effort": "关于思考深度",
+    "not available, opens in your browser": "暂不可用，将在浏览器中打开",
+    "No models are enabled by your organization policy. Contact your administrator to allow models.": "您的组织策略未启用任何模型。请联系管理员允许使用模型。",
+    "Banked resets vault": "备用配额重置库",
+    "Open in Workspace": "在工作区中打开",
+    "Watch live": "实时观看",
+    "Browser is working": "浏览器正在运行",
+    "No active browser session": "当前无活动浏览器会话",
+    "Blocked or slow to embed. Open it in Workspace instead.": "嵌入受阻或加载缓慢。请改为在工作区中打开。",
+    "Some sites block embedding (via X-Frame-Options or CSP) and will show a fallback message. Blocked-page detection is best-effort (based on a load timeout), so it may occasionally be wrong. Use \"Open in new tab\" if a page doesn't load.": "部分网站会阻止嵌入（通过 X-Frame-Options 或 CSP）并显示回退提示。受阻页面检测基于加载超时尽力判断，偶尔可能误报。若页面未加载，请使用“在新标签页中打开”。",
+    "Local Chrome": "本地 Chrome",
+    "Open any web app or dev server in an isolated browser tab shared with the agent.": "在与智能体共享的隔离浏览器标签页中打开任意 Web 应用或开发服务器。",
+    "Open and control tabs from your own Chrome with your sign-ins, security key, and Split View.": "使用您自己的 Chrome 打开并控制标签页，保留您的登录态、安全密钥与分屏视图。",
+    "Your Chrome tabs": "您的 Chrome 标签页",
+    "Enter a URL above to open a tab here, attach an open tab from this window, or place it side-by-side with Split View.": "在上方输入 URL 以在此打开标签页、关联此窗口中已打开的标签页，或通过分屏视图并排显示。",
+    "Browser is disabled by administrator": "管理员已禁用浏览器功能",
+    "Pressing Space": "正在按下空格键",
+    "Scrolling up": "正在向上滚动",
+    "Scrolling left": "正在向左滚动",
+    "Scrolling right": "正在向右滚动",
+    "Web (desktop, remote agents, enterprise)": "网页版（桌面端、远程智能体、企业版）",
+    "Web (desktop, remote agents, enterprise, PWA)": "网页版（桌面端、远程智能体、企业版、PWA）",
+    "Web (mobile, remote agents, enterprise)": "网页版（移动端、远程智能体、企业版）",
+    "Web (mobile, remote agents, enterprise, PWA)": "网页版（移动端、远程智能体、企业版、PWA）",
+    "Extension (remote agents)": "扩展版（远程智能体）",
+    "Extension (remote agents, enterprise)": "扩展版（远程智能体、企业版）",
+    "Extension (Cider, remote agents)": "扩展版（Cider、远程智能体）",
+    "Accept an invitation to add the project to your sidebar.": "接受邀请即可将该项目添加到您的侧边栏。",
+    "Close project invitations popover": "关闭项目邀请弹窗",
+    "Admin": "管理员",
+    "Accept": "接受",
+    "Declining…": "正在拒绝…",
+    "Failed to accept invitation.": "接受邀请失败。",
+    "Failed to decline invitation.": "拒绝邀请失败。",
+    "Disabled by your organization": "已被您的组织禁用",
+    "Hosted remote agents are disabled by your organization administrator.": "您的组织管理员已禁用托管远程智能体。",
+    "This service is disabled by your organization administrator.": "您的组织管理员已禁用此服务。",
+    "Unable to verify organization policy": "无法验证组织策略",
+    "Hosted remote agents are temporarily unavailable because your organization policy could not be verified. Please try again.": "由于无法验证您的组织策略，托管远程智能体暂时不可用。请重试。",
+    "Open the Swarm UI": "打开 Swarm 界面",
+    "Shared team agent": "共享团队智能体",
+    "Installed plugins sync across your desktop and remote sessions.": "已安装的插件将在桌面端与远程会话间自动同步。",
+    "Added plugins are available on your next message and sync across your desktop and remote sessions.": "已添加的插件将在您的下一条消息中生效，并在桌面端与远程会话间同步。",
+    "Added plugins are available in new conversations and sync across your desktop and remote sessions.": "已添加的插件将在新对话中生效，并在桌面端与远程会话间同步。",
+    "Added customizations are available on your next message": "已添加的自定义配置将在您的下一条消息中生效",
+    "Available on your next message": "将在您的下一条消息中生效",
+    "Plugins are disabled by your organization. Built-in plugins remain active.": "您的组织已禁用插件。内置插件仍保持启用。",
+    "The plugin marketplace is disabled by your organization.": "您的组织已禁用插件市场。",
+    "Checking availability…": "正在检查可用性…",
+    "Sign in to an app once and your agent can use it on any device. Newly connected apps are available on your next message. Open an app to see the account it uses or to disconnect it.": "只需登录一次应用，您的智能体即可在任意设备上使用。新连接的应用将在您的下一条消息中生效。打开应用即可查看所用账户或断开连接。",
+    "Failed to load more plugins. Please try again.": "加载更多插件失败，请重试。",
+    "Signed in to Gemini Enterprise": "已登录 Gemini 企业版",
+    "Signed in with Google": "已使用 Google 账户登录",
+    "You can close this tab and return to your IDE.": "您可以关闭此标签页并返回 IDE。",
+    "Sending is currently disabled": "当前无法发送消息",
+    "Remove attachments before sending": "发送前请先移除附件",
+    "Type a message to send": "输入消息以发送",
+    "Host microphone capture failed": "主机麦克风采集失败",
+    "Daily voice dictation limit reached. Try again later.": "已达每日语音听写上限，请稍后再试。",
+    "Audio transcription session timed out during rollover": "音频转录会话在切换期间超时",
+    "Audio transcription stream backpressured": "音频转录数据流出现背压拥堵",
+    "Audio transcription connection timed out before session was ready": "音频转录连接在会话就绪前超时",
+    "Audio transcription timed out before session was ready": "音频转录在会话就绪前超时",
+    "Insert emoji": "插入表情符号",
+    "Pick an emoji": "选择表情符号",
+    "Unable to load preview media.": "无法加载预览媒体。",
+    "Folders cannot be attached": "无法附加文件夹",
+    "Folder has more than 1000 files": "文件夹包含超过 1000 个文件",
+    "Failed to send": "发送失败",
+    "Failed to reorder queued messages": "重新排序排队消息失败",
+    "Pending message cancelled": "已取消待发送消息",
+    "Rewind to before": "回退至此前",
+    "Rewind": "回退",
+    "Side question message": "侧边提问消息",
+    "Ask a side question": "发起侧边提问",
+    "in a terminal": "于终端中",
+    "to exit": "退出",
+    "Resolve / Return to Inbox": "解决 / 返回收件箱",
+    "Conversations (Archived)": "对话（已归档）",
+    "Workspaces (Archived)": "工作区（已归档）",
+    "Projects (Archived)": "项目（已归档）",
+    "Workspace archived": "工作区已归档",
+    "Project archived": "项目已归档",
+    "Failed to archive workspace": "归档工作区失败",
+    "Failed to archive project": "归档项目失败",
+    "Select ABFS Workspace (Beta)": "选择 ABFS 工作区（测试版）",
+    "Create ABFS Workspace (Beta)": "创建 ABFS 工作区（测试版）",
+    "ABFS Workspace (Beta)": "ABFS 工作区（测试版）",
+    "Code search is only available for local workspaces.": "代码搜索仅适用于本地工作区。",
+    "Too many environments created recently": "近期创建的环境数量过多",
+    "Remote skill storage limit reached.": "远程技能存储已达上限。",
+    "Grant repository access": "授予仓库访问权限",
+    "Group Chat": "群聊",
+    "In review · waiting on reviewers": "审核中 · 等待审阅者",
+    "Source:": "来源：",
+    "Title:": "标题：",
+    "License:": "许可证：",
+    "Failed to load trajectory": "加载执行轨迹失败",
+    "Run command step not found": "未找到运行命令步骤"
 };
 
   const coreWords = {
@@ -9935,10 +10672,24 @@ if (!isRemoteWindow) {
       let _rx;
       if ((_rx = /^Where the agent runs, current: (.+)$/.exec(trimmed))) {
             const fixed = ((_m, current) => {
-              const mLoc = current.match(/^(This Computer|Remote)(?=$| \()/);
-              const locCn = mLoc
-                ? (mLoc[1] === 'This Computer' ? '本机' : '远程') + current.slice(mLoc[1].length)
+              const locMap = { 'This Computer': '本机', Remote: '远程', Cloud: '云端' };
+              const statusMap = {
+                cloning: '正在克隆',
+                starting: '正在启动',
+                ready: '已就绪',
+                connecting: '正在连接',
+                offline: '离线',
+                provisioning: '正在配置环境',
+                disconnected: '已断开连接'
+              };
+              const mLoc = current.match(/^(This Computer|Remote|Cloud)(?=$| \()/);
+              let locCn = mLoc
+                ? locMap[mLoc[1]] + current.slice(mLoc[1].length)
                 : current;
+              const mTail = locCn.match(/^(.*?) \(([a-z]+)\)$/);
+              if (mTail && Object.prototype.hasOwnProperty.call(statusMap, mTail[2])) {
+                locCn = mTail[1] + '（' + statusMap[mTail[2]] + '）';
+              }
               return '智能体运行位置，当前：' + locCn;
             }).apply(null, _rx);
             cacheSet(trimmed, fixed);
@@ -12902,7 +13653,7 @@ if (!isRemoteWindow) {
       if ((_rx = /^Redeemed ([^\r\n!]{1,80})!\s*([^\r\n]{1,120}) (?:is|are) back to 100%\.?$/.exec(trimmed))) {
             const fixed = ((_m, label, limits) => {
                 const labelCn = Object.prototype.hasOwnProperty.call(dictionary, label) ? dictionary[label] : (lowerDictionary.get(label.toLowerCase()) || label);
-                const limitsCn = Object.prototype.hasOwnProperty.call(dictionary, limits) ? dictionary[limits] : (lowerDictionary.get(limits.toLowerCase()) || limits);
+                const limitsCn = Object.prototype.hasOwnProperty.call(dictionary, limits) ? dictionary[limits] : (lowerDictionary.get(limits.toLowerCase()) || translateString(limits));
                 return padCjk('已兑换', labelCn, '！') + padCjk('', limitsCn, '已恢复至 100%。');
               }).apply(null, _rx);
             cacheSet(trimmed, fixed);
@@ -14657,6 +15408,404 @@ if (!isRemoteWindow) {
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
+    }],
+    // ===== v2.40.0 新增动态规则：模式化模型选择器、备用配额、实时浏览器、项目邀请、排队/回退与自动化 =====
+    [["model"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Model:\s*([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '模型：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["mode"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Mode:\s*([^\r\n]{1,80})$/.exec(trimmed))) {
+        const fixed = '模式：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["choose"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Choose model for ([^\r\n]{1,80})$/.exec(trimmed))) {
+        const fixed = '为 ' + _rx[1] + ' 选择模型';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["models"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Models for ([^\r\n]{1,80})$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 的可用模型';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["back"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Back to modes, choose model for ([^\r\n]{1,80})$/.exec(trimmed))) {
+        const fixed = '返回模式列表，为 ' + _rx[1] + ' 选择模型';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Back to reference (\d+)$/.exec(trimmed))) {
+        const fixed = '返回引用 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["change"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Change ([^\r\n]{1,80}?) model, currently ([^\r\n]{1,120}?)(?:\.\s+([^\r\n]{1,160}))?$/.exec(trimmed))) {
+        const quotaTail = _rx[3] ? '。' + translateString(_rx[3]) : '';
+        const fixed = '更改 ' + _rx[1] + ' 模型，当前为 ' + _rx[2] + quotaTail;
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["thinking"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Thinking effort for ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 的思考深度';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["out"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Out of quota · resets in ([^\r\n]{1,40})$/.exec(trimmed))) {
+        const dur = _rx[1].trim();
+        let durCn = dur;
+        let dm;
+        if (dur === '<1m') {
+          durCn = '不到 1 分钟';
+        } else if ((dm = /^(\d+)d\s+(\d+)h$/.exec(dur))) {
+          durCn = dm[1] + ' 天 ' + dm[2] + ' 小时';
+        } else if ((dm = /^(\d+)h\s+(\d+)m$/.exec(dur))) {
+          durCn = dm[1] + ' 小时 ' + dm[2] + ' 分钟';
+        } else if ((dm = /^(\d+)d$/.exec(dur))) {
+          durCn = dm[1] + ' 天';
+        } else if ((dm = /^(\d+)h$/.exec(dur))) {
+          durCn = dm[1] + ' 小时';
+        } else if ((dm = /^(\d+)m$/.exec(dur))) {
+          durCn = dm[1] + ' 分钟';
+        }
+        const fixed = '配额已用尽 · ' + durCn + ' 后重置';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["low", "medium", "high", "extra", "max"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^(Low|Medium|High|Extra|Max)[–-](Low|Medium|High|Extra|Max)$/.exec(trimmed))) {
+        const eMap = { Low: '低', Medium: '中', High: '高', Extra: '超高', Max: '最高' };
+        const fixed = eMap[_rx[1]] + '–' + eMap[_rx[2]];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["__digit__"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^(\d+) left$/.exec(trimmed))) {
+        const fixed = '剩余 ' + _rx[1] + ' 次';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) invites?$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 条邀请';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) invites?, review project invitations$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 条邀请，查看项目邀请';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) project invitations?$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 条项目邀请';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["gemini"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Gemini (\d+(?:-hour|-day|h|d)(?:\s*(?:and|\+)\s*\d+(?:-hour|-day|h|d))?) (?:limit|limits)$/.exec(trimmed))) {
+        const winCn = _rx[1]
+          .replace(/(\d+)(?:-hour|h)\b/g, '$1 小时')
+          .replace(/(\d+)(?:-day|d)\b/g, '$1 天')
+          .replace(/\s*(?:and|\+)\s*/g, '与 ');
+        const fixed = 'Gemini ' + winCn + '限额';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if (trimmed === 'Gemini limits' || trimmed === 'Gemini limit') {
+        const fixed = 'Gemini 限额';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["blocked"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Blocked or slow to embed\. Open it in ([^\r\n.]{1,60}) instead\.$/.exec(trimmed))) {
+        const lbl = _rx[1] === 'Workspace' ? '工作区' : _rx[1];
+        const fixed = '嵌入受阻或加载缓慢。请改为在 ' + lbl + ' 中打开。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["pages"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Pages load without iframe restrictions\. Take control at any time to pause the agent, or open a ([^\r\n]{1,60}) tab when a site needs your personal sign-in or security key\.$/.exec(trimmed))) {
+        const lbl = _rx[1] === 'Local Chrome' ? '本地 Chrome' : _rx[1];
+        const fixed = '页面加载不受 iframe 限制。您可随时接管以暂停智能体；若网站需要您的个人登录态或安全密钥，请打开“' + lbl + '”标签页。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["starting", "started"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^(Starting|Started) ([^\r\n,]{1,80}), Watch live$/.exec(trimmed))) {
+        const opCn = _rx[1] === 'Starting' ? '正在启动' : '已启动';
+        const t = _rx[2];
+        const tCn = t === 'Computer Use' ? '桌面控制' : (t === 'Browser Use' ? '浏览器控制' : ' ' + t);
+        const fixed = opCn + tCn + '，实时观看';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(Starting|Started) (Computer Use|Browser Use)$/.exec(trimmed))) {
+        const opCn = _rx[1] === 'Starting' ? '正在启动' : '已启动';
+        const fixed = opCn + (_rx[2] === 'Computer Use' ? '桌面控制' : '浏览器控制');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["opening"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Opening ((?:https?:\/\/)?[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?:\/[^\s\r\n]{0,100})?|localhost(?::\d+)?(?:\/[^\s\r\n]{0,100})?)$/.exec(trimmed))) {
+        const fixed = '正在打开 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["pressing"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Pressing ([A-Za-z0-9_+\- ]{1,24})$/.exec(trimmed))) {
+        const fixed = '正在按下 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["accept", "decline"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^(Accept|Decline) invitation to ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = (_rx[1] === 'Accept' ? '接受' : '拒绝') + '加入 ' + _rx[2] + ' 的邀请';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["joined"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Joined ([^\r\n.!?]{1,120})$/.exec(trimmed))) {
+        const fixed = '已加入 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["declined"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Declined invite to ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '已拒绝加入 ' + _rx[1] + ' 的邀请';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["hold"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Hold ([A-Za-z0-9⌘⌥⌃⇧+ ]{1,24}) to upload$/.exec(trimmed))) {
+        const fixed = '按住 ' + _rx[1] + ' 以上传';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["question"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Question (\d+) of (\d+)$/.exec(trimmed))) {
+        const fixed = '第 ' + _rx[1] + ' / ' + _rx[2] + ' 个问题';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["maximum"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Maximum (\d+) attachments reached$/.exec(trimmed))) {
+        const fixed = '已达最大附件数量上限（' + _rx[1] + ' 个）';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["recording"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Recording exceeds 15MB limit \(([\d.]+MB)\)$/.exec(trimmed))) {
+        const fixed = '录音超过 15MB 限制（' + _rx[1] + '）';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["cancel"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Cancel sending message: ([^\r\n]{1,200})$/.exec(trimmed))) {
+        const fixed = '取消发送消息：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["moved"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Moved queued message to position (\d+) of (\d+)$/.exec(trimmed))) {
+        const fixed = '已将排队消息移至第 ' + _rx[1] + ' / ' + _rx[2] + ' 位';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Moved ([^\r\n]{1,120}) (up|down)$/.exec(trimmed))) {
+        const fixed = '已将 ' + _rx[1] + (_rx[2] === 'up' ? ' 上移' : ' 下移');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["reorder"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Reorder: ([^\r\n]{1,200})$/.exec(trimmed))) {
+        const fixed = '调整顺序：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["remove"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Remove context from ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '移除来自 ' + _rx[1] + ' 的上下文';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["rewind"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Rewind to before ([^\r\n]{1,160})$/.exec(trimmed))) {
+        const fixed = '回退至 ' + _rx[1] + ' 之前';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["topic"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Topic: ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '话题：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["no"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^No automations match [“"]([^\r\n]{1,160})[”"]\.?$/.exec(trimmed))) {
+        const fixed = '未找到与“' + _rx[1] + '”匹配的自动化任务。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["an"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^An automation with (?:the )?ID [“"]?([^\r\n“”"]{1,120})[”"]? already exists\.$/.exec(trimmed))) {
+        const fixed = 'ID 为“' + _rx[1] + '”的自动化任务已存在。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["every"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Every hour, ([^\r\n,]{1,40}) to ([^\r\n,]{1,40}), on ([^\r\n]{1,80})$/.exec(trimmed))) {
+        const fixed = '每小时一次，' + _rx[1] + ' 至 ' + _rx[2] + '，' + _rx[3];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["connected", "added"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^(Connected|Added) "([^\r\n]{1,120})"\. Please continue\.$/.exec(trimmed))) {
+        const fixed = (_rx[1] === 'Connected' ? '已连接' : '已添加') + '“' + _rx[2] + '”。请继续。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["exceeded"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Exceeded the customization token budget \(([\d,]+) tokens\) and was excluded from context\.$/.exec(trimmed))) {
+        const fixed = '超出自定义配置 Token 预算（' + _rx[1] + ' Token），已从上下文中排除。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["move"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Move this conversation to "([^\r\n]{1,160})"$/.exec(trimmed))) {
+        const fixed = '将此对话移动到“' + _rx[1] + '”';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["in"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^In review · Code-Review ([^\r\n]{1,20})$/.exec(trimmed))) {
+        const fixed = '审核中 · Code-Review ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["approved"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Approved · Code-Review \+(\d+)$/.exec(trimmed))) {
+        const fixed = '已批准 · Code-Review +' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["source"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Source (\d+)$/.exec(trimmed))) {
+        const fixed = '来源 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["failed"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Failed to load trajectory: ([^\r\n]{1,200})$/.exec(trimmed))) {
+        const fixed = '加载执行轨迹失败：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["deleted"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Deleted (\d+) recordings? \(([\d.]+ MB)\)$/.exec(trimmed))) {
+        const fixed = '已删除 ' + _rx[1] + ' 条录音（' + _rx[2] + '）';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [null, (trimmed, text) => {
+      let _rx;
+      if (trimmed.includes(' · ') && (_rx = /^([^\r\n·]{2,80}) · (Low|Medium|High|Extra|Max)$/.exec(trimmed))) {
+        const eMap = { Low: '低', Medium: '中', High: '高', Extra: '超高', Max: '最高' };
+        const fixed = _rx[1] + ' · ' + eMap[_rx[2]];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if (trimmed.endsWith(' (Disabled)') && (_rx = /^([^\r\n]{1,120}) \(Disabled\)$/.exec(trimmed))) {
+        const fixed = _rx[1] + '（已禁用）';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
     }]
   ];
 
@@ -15758,12 +16907,15 @@ if (!isRemoteWindow) {
     return false;
   }
 
-  // 4) FileTitle（E2）中的真实文件名与相对目录路径（<Ntb>）：严格区分 <JJ> 与 <AZ>/dA(stroke-[1.5])，放行 Fcd 产物 overrideLabel
+  // 4) FileTitle（E2）中的真实文件名与相对目录路径（<Ntb>）：严格区分 <JJ> 与 <AZ>/dA(stroke-[1.5])，放行 Fcd 产物 overrideLabel；无 data-file-uri 的裸 file-title-name 同样保护
   function isFileTitlePathOrNameSelf(cur) {
-    if (!cur || cur.nodeType !== Node.ELEMENT_NODE || !cur.parentElement || !hasAttr(cur.parentElement, 'data-file-uri')) {
+    if (!cur || cur.nodeType !== Node.ELEMENT_NODE) {
       return false;
     }
     const tag = (cur.tagName || '').toUpperCase();
+    if (!cur.parentElement || !hasAttr(cur.parentElement, 'data-file-uri')) {
+      return tag === 'SPAN' && Boolean(cur.getAttribute && cur.getAttribute('data-testid') === 'file-title-name');
+    }
     if (tag === 'DIV') {
       if (!isNtbTruncatedPathDiv(cur)) return false;
       const prev = getPreviousElementSibling(cur);
@@ -15881,6 +17033,7 @@ if (!isRemoteWindow) {
     'new worktree', '新建工作树',
     'unknown worktree', '未知工作树'
   ]);
+  const FORK_PARENT_PREFIXES = new Set(['Forked from', '派生自', '分叉自', '分支来源']);
   const FORK_PARENT_WHITELIST = new Set([
     'original conversation', '原对话',
     'deleted conversation', '已删除的对话'
@@ -15894,8 +17047,16 @@ if (!isRemoteWindow) {
     'branch-repo-label',
     'jj-previous-worktree-option',
     'diff-view-mode-detail',
-    'agent-remote-session-search-result'
+    'agent-remote-session-search-result',
+    'mobile-deployment-name'
   ]);
+  const MODEL_SELECTOR_LABEL_WHITELIST = new Set([
+    'default (gemini pro)', '默认（gemini pro）'
+  ]);
+  const COORDINATOR_LABEL_WHITELIST = new Set([
+    'coordinator', '协调器'
+  ]);
+  const QUEUED_PLACEHOLDER_RE = /^(?:Empty message|空消息|\d+\s+(?:comments?|条?评论)|Rewind(?:\s+to\s+before\b.*)?|回退.*)$/i;
 
   function readDirectSingleText(el) {
     if (!el || !el.childNodes || el.childNodes.length !== 1) return '';
@@ -15957,12 +17118,116 @@ if (!isRemoteWindow) {
           return true;
         }
         // Fork 横幅 "Forked from" 紧邻的父对话标题按钮（放行通用占位文案）
-        if (tag === 'BUTTON' && (prevTxt === 'Forked from' || prevTxt === '派生自')) {
+        if (tag === 'BUTTON' && FORK_PARENT_PREFIXES.has(prevTxt)) {
           const btnTxt = readElementLabelWithoutIcons(cur).trim().toLowerCase();
           return Boolean(btnTxt) && !FORK_PARENT_WHITELIST.has(btnTxt);
         }
       }
     }
+    return false;
+  }
+
+  // 12) v2.40.0 新增用户内容与动态名称防误译（模型基名/自定义模型名、更新确认弹窗活跃对话标题、项目邀请名/身份、回退步骤摘要、拖拽/排队消息正文、协调器/侧栏智能体名称）
+  function hasAncestorTestIdWithin(el, matcher, maxHops) {
+    let anc = el && el.parentElement;
+    let hop = 0;
+    while (anc && anc !== document.body && hop < maxHops) {
+      if (anc.getAttribute) {
+        const atid = anc.getAttribute('data-testid') || '';
+        if (atid && matcher(atid, anc)) return true;
+      }
+      anc = anc.parentElement;
+      hop++;
+    }
+    return false;
+  }
+
+  function hasAncestorAttrWithin(el, attrName, maxHops) {
+    let anc = el && el.parentElement;
+    let hop = 0;
+    while (anc && anc !== document.body && hop < maxHops) {
+      if (hasAttr(anc, attrName)) return true;
+      anc = anc.parentElement;
+      hop++;
+    }
+    return false;
+  }
+
+  function isProtectedV240UserContentSelf(cur) {
+    if (!cur || cur.nodeType !== Node.ELEMENT_NODE) return false;
+    const tag = (cur.tagName || '').toUpperCase();
+    const tid = cur.getAttribute ? (cur.getAttribute('data-testid') || '') : '';
+
+    // 1) 模型选择器模型基名（放行 "Default (Gemini Pro)" 等官方带括号说明项）与自定义模型名
+    if (tid === 'model-selector-row-label-text') {
+      const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim().toLowerCase();
+      return Boolean(txt) && !MODEL_SELECTOR_LABEL_WHITELIST.has(txt);
+    }
+    if (tid === 'model-selector-row-label' && hasAncestorTestIdWithin(cur, t => t === 'model-selector-custom-item', 2)) {
+      return true;
+    }
+
+    // 2) 更新确认弹窗中正在进行的对话标题列表 <ul><li>{g.title}</li></ul>
+    if (tag === 'LI' && cur.parentElement && (cur.parentElement.tagName || '').toUpperCase() === 'UL') {
+      if (hasAncestorTestIdWithin(cur, t => t === 'update-confirm-modal', 6)) {
+        return true;
+      }
+    }
+
+    // 3) 协调器菜单显示项（放行兜底文案 "Coordinator"）
+    if (tid === 'coordinators-show-item') {
+      const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim().toLowerCase();
+      return Boolean(txt) && !COORDINATOR_LABEL_WHITELIST.has(txt);
+    }
+
+    // 4) 排队消息剪裁容器与拖拽浮层正文（仅放行 Empty message / N comments / Rewind 与操作栏）
+    if (hasAttr(cur, 'data-queued-text-clip')) {
+      return true;
+    }
+    if (tag === 'DIV' && cur.parentElement && cur.parentElement.getAttribute && cur.parentElement.getAttribute('data-testid') === 'queued-message-drag-overlay') {
+      return !hasAttr(cur, 'data-no-drag') && tid !== 'queued-decorators';
+    }
+    if (tag === 'DIV' && cur.classList && cur.classList.contains('line-clamp-2')) {
+      if (hasAncestorAttrWithin(cur, 'data-queued-msg-id', 4) || hasAncestorTestIdWithin(cur, t => t === 'queued-message-drag-overlay', 3)) {
+        return true;
+      }
+    }
+    if (tag === 'SPAN' && cur.classList && cur.classList.contains('line-clamp-2')) {
+      if (cur.parentElement && cur.parentElement.getAttribute && cur.parentElement.getAttribute('data-testid') === 'queued-message-drag-overlay') {
+        const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim();
+        return Boolean(txt) && !QUEUED_PLACEHOLDER_RE.test(txt);
+      }
+    }
+
+    if (tag === 'SPAN' && cur.classList && cur.classList.contains('truncate')) {
+      // 5) 回退步骤中的用户消息摘要 <span class="truncate" title={a}>{a}</span>（同时保护其 title 属性）
+      if (hasAncestorTestIdWithin(cur, t => t === 'rewind-request-step', 4)) {
+        const prev = getPreviousElementSibling(cur);
+        const prevTxt = prev ? readDirectSingleText(prev).trim() : '';
+        if (prevTxt === 'Rewind to before' || prevTxt === '回退至此前' || hasAttr(cur, 'title')) {
+          return true;
+        }
+      }
+      // 6) 项目邀请列表中的项目名（font-medium）与执行身份（font-mono），放行 Admin/Member 与 Invited by @
+      if (
+        (cur.classList.contains('font-medium') || cur.classList.contains('font-mono')) &&
+        hasAncestorTestIdWithin(cur, t => t === 'project-invites-list' || t.startsWith('project-invite-row-'), 6)
+      ) {
+        return true;
+      }
+      // 7) 侧栏智能体菜单中的智能体名称与身份（放行同级 Non-admin 徽章）
+      if (hasAncestorTestIdWithin(cur, t => t === 'sidebar-agents-show-item', 4)) {
+        return true;
+      }
+      // 8) 侧栏智能体行中的智能体名称（放行 provisioning-status / shared-icon / trailing / status-dot）
+      if (
+        tid !== 'sidebar-agent-row-provisioning-status' &&
+        hasAncestorTestIdWithin(cur, t => t.startsWith('sidebar-agent-row-'), 5)
+      ) {
+        return true;
+      }
+    }
+
     return false;
   }
 
@@ -15978,7 +17243,8 @@ if (!isRemoteWindow) {
       isLocalFileOrDirectoryInlinePillSelf(cur) ||
       isWorkspaceTrustFolderSelf(cur) ||
       isTerminalCwdSelf(cur) ||
-      isProtectedV239UserContentSelf(cur)
+      isProtectedV239UserContentSelf(cur) ||
+      isProtectedV240UserContentSelf(cur)
     );
   }
 
@@ -16705,6 +17971,39 @@ if (!isRemoteWindow) {
           translatedNodes.set(children[1], c1);
           return true;
         }
+        // v2.40.0 artifact-review-popup 两段 TextNode：{"Submit comment"}{"" | "s"}
+        if ((raw0 === 'Submit comment' || raw0 === '提交评论') && (c1 === '' || c1 === 's')) {
+          setTextNodeValueIfChanged(children[0], '提交评论');
+          setTextNodeValueIfChanged(children[1], '');
+          return true;
+        }
+        // v2.40.0 project-invites-list 两段 TextNode：{"Invited by @"}{username}（严格锁定用户名节点）
+        if (raw0 === 'Invited by @' || raw0 === '邀请人：@') {
+          setTextNodeValueIfChanged(children[0], '邀请人：@');
+          translatedNodes.set(children[1], c1);
+          return true;
+        }
+      }
+      // v2.40.0 artifact-review-popup 三段/四段 TextNode：{"Review "}{N}{" comment"}{"" | "s"}
+      if ((children.length === 3 || children.length === 4) && children.every(c => c.nodeType === Node.TEXT_NODE)) {
+        const r0 = children[0].nodeValue || '';
+        const r1 = (children[1].nodeValue || '').trim();
+        const r2 = children[2].nodeValue || '';
+        const r3 = children.length === 4 ? (children[3].nodeValue || '') : '';
+        if (
+          /^\d+$/.test(r1) &&
+          (r0 === 'Review ' || r0 === '审查 ') &&
+          (r2 === ' comment' || r2 === ' 评论' || r2 === ' 条评论') &&
+          (r3 === '' || r3 === 's')
+        ) {
+          setTextNodeValueIfChanged(children[0], '审查 ');
+          translatedNodes.set(children[1], children[1].nodeValue);
+          setTextNodeValueIfChanged(children[2], ' 条评论');
+          if (children.length === 4) {
+            setTextNodeValueIfChanged(children[3], '');
+          }
+          return true;
+        }
       }
       // 2) v2.38.0 三段 TextNode：Import cookies from Chrome / Always isn't offered / Finish in / Already turned on / Error: Artifacts from
       if (children.length === 3 && children.every(c => c.nodeType === Node.TEXT_NODE)) {
@@ -17348,6 +18647,26 @@ if (!isRemoteWindow) {
       const fixed = '筛选技能与规则：' + (catMap[catRaw] || translateString(catRaw));
       return replaceTrimmed(text, trimmed, fixed);
     }
+    const mTabAction = trimmed.match(/^(Mute|Unmute|Unpin) ([^\r\n]{1,120})$/);
+    if (mTabAction) {
+      const opMap = { Mute: '静音', Unmute: '取消静音', Unpin: '取消固定' };
+      const targetMap = { Browser: '浏览器', Tab: '标签页', Preview: '预览', Terminal: '终端', Project: '项目', Workspace: '工作区' };
+      const rawTarget = mTabAction[2];
+      const mapped = targetMap[rawTarget];
+      const fixed = mapped ? opMap[mTabAction[1]] + mapped : opMap[mTabAction[1]] + ' ' + rawTarget;
+      return replaceTrimmed(text, trimmed, fixed);
+    }
+    const mTabRole = trimmed.match(/^(Browser|Preview|Files|Review|Changes|Overview|Terminal|Artifacts|Console|Output|Problems|Side Question) tab(?:,\s*([^\r\n]{1,60}))?$/);
+    if (mTabRole) {
+      const tabMap = {
+        Browser: '浏览器', Preview: '预览', Files: '文件', Review: '审核', Changes: '变更',
+        Overview: '概览', Terminal: '终端', Artifacts: '产物', Console: '控制台',
+        Output: '输出', Problems: '问题', 'Side Question': '侧边提问'
+      };
+      const suffix = mTabRole[2] ? '，' + translateString(mTabRole[2]) : '';
+      const fixed = tabMap[mTabRole[1]] + '标签页' + suffix;
+      return replaceTrimmed(text, trimmed, fixed);
+    }
     return text;
   }
 
@@ -17368,9 +18687,15 @@ if (!isRemoteWindow) {
       if ((original === 'Open image preview' || original === 'Open video preview') && el.matches(MEDIA_PREVIEW_TRIGGER)) {
         translated = original === 'Open image preview' ? '打开图片预览' : '打开视频预览';
       } else if (el.matches(MEDIA_PREVIEW_TRIGGER)) {
-        const mediaNamed = /^(Open image preview|Open video preview)\s+([^\r\n]{1,160})$/.exec(original);
-        if (mediaNamed) {
-          translated = (mediaNamed[1] === 'Open image preview' ? '打开图片预览：' : '打开视频预览：') + mediaNamed[2];
+        const mediaIndexed = /^(Open image preview|Open video preview)\s+(\d+)\s+of\s+(\d+)(?:,\s*([^\r\n]{1,160}))?$/.exec(original);
+        if (mediaIndexed) {
+          const head = (mediaIndexed[1] === 'Open image preview' ? '打开图片预览 ' : '打开视频预览 ') + mediaIndexed[2] + ' / ' + mediaIndexed[3];
+          translated = mediaIndexed[4] ? head + '：' + mediaIndexed[4] : head;
+        } else {
+          const mediaNamed = /^(Open image preview|Open video preview)\s+([^\r\n]{1,160})$/.exec(original);
+          if (mediaNamed) {
+            translated = (mediaNamed[1] === 'Open image preview' ? '打开图片预览：' : '打开视频预览：') + mediaNamed[2];
+          }
         }
       }
     }
@@ -17421,6 +18746,25 @@ if (!isRemoteWindow) {
     if (!original) return;
     const cachedSnap = translatedAttrs.get(el);
     if (cachedSnap && cachedSnap[attrName] === original) return;
+    if (attrName === 'title') {
+      const testId = el.getAttribute('data-testid') || '';
+      // 侧栏智能体菜单外层 span[title] 为智能体名称/身份，禁止误翻
+      if (el.parentElement && el.parentElement.getAttribute && el.parentElement.getAttribute('data-testid') === 'sidebar-agents-show-item') {
+        rememberAttrState(el, attrName, original);
+        return;
+      }
+      // 侧栏智能体行 title 仅汉化末尾 (Disabled) 后缀，严格保留前置智能体名/身份
+      if (testId.startsWith('sidebar-agent-row-')) {
+        if (original.endsWith(' (Disabled)')) {
+          const fixedTitle = original.slice(0, -11) + '（已禁用）';
+          el.setAttribute(attrName, fixedTitle);
+          rememberAttrState(el, attrName, fixedTitle);
+        } else {
+          rememberAttrState(el, attrName, original);
+        }
+        return;
+      }
+    }
     if (attrName === 'aria-label') {
       const testId = el.getAttribute('data-testid');
       if (el.tagName === 'INPUT' && testId === 'agent-remote-session-search-input' &&

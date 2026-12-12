@@ -766,8 +766,8 @@ class WcvBrowserRegistry {
         (0, guestPromptController_1.configureSessionPromptPreload)(wc.session);
         (0, webauthn_1.attachWebviewWebAuthnUserActivationTracking)(wc);
         (0, webviewBrowser_1.configureWebviewBrowserContents)(wc, {
-            allowWebContentsView: true,
             hostWebContents: hubSender,
+            getHostWebContents: () => entry.hubSender,
             getParentWindow: () => entry.parentWindow,
             openExternal,
             now: this.options.now,
@@ -1993,7 +1993,8 @@ class WcvBrowserRegistry {
         const forwardNavEvent = (type, resetError = false) => on(type, (details, url, isInPlace, isMainFrame = true) => {
             const navUrl = url ?? details?.url;
             const mainFrame = (details?.isMainFrame ?? isMainFrame) !== false;
-            if (!mainFrame) {
+            if (!mainFrame ||
+                (typeof navUrl === 'string' && (0, webviewBrowser_1.isAppDeepLinkUrl)(navUrl))) {
                 return;
             }
             const inPlace = Boolean(details?.isInPlace ?? isInPlace);

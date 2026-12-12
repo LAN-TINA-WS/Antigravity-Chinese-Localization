@@ -12,6 +12,7 @@ exports.openTransport = openTransport;
  * none falls back to a direct connection.
  */
 const electron_1 = require("electron");
+const certTrust_1 = require("../certTrust");
 const redirects_1 = require("../redirects");
 const isPort = (port) => typeof port === 'number' &&
     Number.isInteger(port) &&
@@ -47,7 +48,7 @@ async function routeSessionThroughSsh(ses, socksPort) {
  * certificate. Every other host, `localhost` included, gets Chromium's (-3).
  */
 function trustLoopbackCertificate(ses) {
-    ses.setCertificateVerifyProc((request, callback) => {
+    (0, certTrust_1.setPersistentCertificateVerifyProc)(ses, (request, callback) => {
         callback(request.hostname === '127.0.0.1' ? 0 : -3);
     });
 }

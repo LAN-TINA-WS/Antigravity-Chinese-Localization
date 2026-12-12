@@ -156,11 +156,6 @@ function createDeviceChooserController(options) {
             respondToElectron(undefined);
             return;
         }
-        const hostCtx = wcv
-            ? { hostSender: wcv.hostSender, tabKey: wcv.tabKey }
-            : owner.hostWebContents && !owner.hostWebContents.isDestroyed()
-                ? { hostSender: owner.hostWebContents, tabKey: undefined }
-                : null;
         cancelForGuest(owner.id);
         const requestId = `device-chooser-${++nextSeq}`;
         const pending = [...devices];
@@ -170,10 +165,10 @@ function createDeviceChooserController(options) {
         let fallbackController = new AbortController();
         let claimTimer;
         let safetyTimer;
-        const inPaneHost = hostCtx &&
-            !hostCtx.hostSender.isDestroyed() &&
-            subscribedHosts.has(hostCtx.hostSender.id)
-            ? hostCtx.hostSender
+        const inPaneHost = wcv &&
+            !wcv.hostSender.isDestroyed() &&
+            subscribedHosts.has(wcv.hostSender.id)
+            ? wcv.hostSender
             : undefined;
         let unsubscribeHotPlug = () => { };
         const clearTimers = () => {
@@ -311,13 +306,13 @@ function createDeviceChooserController(options) {
             return;
         }
         activeByOwnerId.set(owner.id, entry);
-        if (inPaneHost && hostCtx) {
+        if (inPaneHost && wcv) {
             activeByRequestId.set(requestId, entry);
             sendEvent(inPaneHost, {
                 type: 'open',
                 requestId,
                 webContentsId: owner.id,
-                ...(hostCtx.tabKey ? { tabKey: hostCtx.tabKey } : {}),
+                ...(wcv.tabKey ? { tabKey: wcv.tabKey } : {}),
                 kind,
                 origin,
                 devices: [...pending],

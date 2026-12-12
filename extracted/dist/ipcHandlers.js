@@ -63,6 +63,7 @@ const wcvBrowserRegistry_1 = require("./wcvBrowserRegistry");
 const chromeCookieImportIpc_1 = require("./chromeCookieImportIpc");
 const webviewCookieSites_1 = require("./webviewCookieSites");
 const wcvIpcHandlers_1 = require("./wcvIpcHandlers");
+const rendererProxy_1 = require("./actuator/rendererProxy");
 const guestDialogController_1 = require("./guestDialogController");
 const guestFileChooserController_1 = require("./guestFileChooserController");
 const guestPromptController_1 = require("./guestPromptController");
@@ -897,14 +898,11 @@ function registerIpcHandlers(storageManager, deps = {}) {
             }
             seenIds.add(rawId);
             const wc = electron_1.webContents.fromId(rawId);
-            const isWcv = wcvBrowserRegistry_1.wcvBrowserRegistry.isRegisteredWcv(rawId);
-            if (!wc || wc.isDestroyed() || (wc.getType() !== 'webview' && !isWcv)) {
-                continue;
-            }
-            const isOwned = isWcv
-                ? wcvBrowserRegistry_1.wcvBrowserRegistry.isOwnedBySender(rawId, sender.id)
-                : Boolean(sender.id !== undefined && wc.hostWebContents?.id === sender.id);
-            if (!isOwned) {
+            if (!wc ||
+                wc.isDestroyed() ||
+                wc.getType?.() === 'webview' ||
+                !wcvBrowserRegistry_1.wcvBrowserRegistry.isRegisteredWcv(rawId) ||
+                !wcvBrowserRegistry_1.wcvBrowserRegistry.isOwnedBySender(rawId, sender.id)) {
                 continue;
             }
             let pid;
@@ -949,8 +947,44 @@ function registerIpcHandlers(storageManager, deps = {}) {
     localOnly('wsl:connect', (_event, distro) => {
         (0, menu_1.relaunchWithWslDistro)(distro || '');
     });
-    // Execute JavaScript inside an Electron <webview> guest's isolated world.
-    // Only the renderer that hosts the <webview> may target it, and worldId is
+    const resolveOwnedGuestWebContents = (event, webContentsId) => {
+        if (typeof webContentsId !== 'number' ||
+            !Number.isInteger(webContentsId) ||
+            webContentsId <= 0) {
+            throw new Error(`Invalid webContentsId: ${String(webContentsId)}`);
+        }
+        const wc = electron_1.webContents.fromId(webContentsId);
+        if (!wc ||
+            wc.isDestroyed() ||
+            wc.getType?.() === 'webview' ||
+            !wcvBrowserRegistry_1.wcvBrowserRegistry.isRegisteredWcv(webContentsId)) {
+            throw new Error(`Invalid or unregistered browser guest webContents id: ${webContentsId}`);
+        }
+        const sender = event?.sender;
+        if (!sender ||
+            sender.isDestroyed() ||
+            !wcvBrowserRegistry_1.wcvBrowserRegistry.isOwnedBySender(webContentsId, sender.id)) {
+            throw new Error(`WebContents ${webContentsId} is not owned by the calling renderer`);
+        }
+        return { wc, sender };
+    };
+    const assertMainFrameSender = (event, channel) => {
+        const sender = event?.sender;
+        if (!sender ||
+            sender.isDestroyed() ||
+            !event?.senderFrame ||
+            event.senderFrame !== sender.mainFrame ||
+            event.senderFrame.parent) {
+            throw new Error(`${channel} must be called from the main frame`);
+        }
+    };
+    const resolveMainFrameOwnedGuest = (event, webContentsId, channel) => {
+        const { wc, sender } = resolveOwnedGuestWebContents(event, webContentsId);
+        assertMainFrameSender(event, channel);
+        return { wc, sender };
+    };
+    // Execute JavaScript inside a built-in browser guest's isolated world.
+    // Only the renderer that hosts the guest may target it, and worldId is
     // bounded to [MIN, MAX] so it can never hit the main (0) or preload worlds
     // and stays well below Chromium's fatal ISOLATED_WORLD_ID_MAX CHECK.
     const MIN_ISOLATED_WORLD_ID = 1000;
@@ -970,45 +1004,9 @@ function registerIpcHandlers(storageManager, deps = {}) {
         if (typeof code !== 'string') {
             throw new Error('code must be a string');
         }
-        const wc = electron_1.webContents.fromId(webContentsId);
-        const isWcv = wcvBrowserRegistry_1.wcvBrowserRegistry.isRegisteredWcv(webContentsId);
-        if (!wc || wc.isDestroyed() || (wc.getType() !== 'webview' && !isWcv)) {
-            throw new Error(`Invalid or non-webview webContents id: ${webContentsId}`);
-        }
-        const sender = event?.sender;
-        const isOwned = isWcv
-            ? wcvBrowserRegistry_1.wcvBrowserRegistry.isOwnedBySender(webContentsId, sender?.id)
-            : wc.hostWebContents?.id === sender?.id;
-        if (!sender || sender.isDestroyed() || !isOwned) {
-            throw new Error(`WebContents ${webContentsId} is not owned by the calling renderer`);
-        }
-        if (!event?.senderFrame ||
-            event.senderFrame !== sender.mainFrame ||
-            event.senderFrame.parent) {
-            throw new Error('webview:execute-js-isolated-world must be called from the main frame');
-        }
+        const { wc } = resolveMainFrameOwnedGuest(event, webContentsId, 'webview:execute-js-isolated-world');
         return (0, isolatedWorldExec_1.executeJavaScriptInIsolatedWorldWhenReady)(wc, worldId, [{ code }], false);
     });
-    const resolveOwnedGuestWebContents = (event, webContentsId) => {
-        if (typeof webContentsId !== 'number' ||
-            !Number.isInteger(webContentsId) ||
-            webContentsId <= 0) {
-            throw new Error(`Invalid webContentsId: ${String(webContentsId)}`);
-        }
-        const wc = electron_1.webContents.fromId(webContentsId);
-        const isWcv = wcvBrowserRegistry_1.wcvBrowserRegistry.isRegisteredWcv(webContentsId);
-        if (!wc || wc.isDestroyed() || (wc.getType() !== 'webview' && !isWcv)) {
-            throw new Error(`Invalid or non-webview webContents id: ${webContentsId}`);
-        }
-        const sender = event?.sender;
-        const isOwned = isWcv
-            ? wcvBrowserRegistry_1.wcvBrowserRegistry.isOwnedBySender(webContentsId, sender?.id)
-            : wc.hostWebContents?.id === sender?.id;
-        if (!sender || sender.isDestroyed() || !isOwned) {
-            throw new Error(`WebContents ${webContentsId} is not owned by the calling renderer`);
-        }
-        return { wc, sender };
-    };
     localOnly('webview:get-network-requests', (event, webContentsId) => {
         const { wc, sender } = resolveOwnedGuestWebContents(event, webContentsId);
         if (!event?.senderFrame ||
@@ -1095,16 +1093,6 @@ function registerIpcHandlers(storageManager, deps = {}) {
         }
         return guestPromptController_1.guestPromptController.respondPrompt(event.sender.id, promptId, typeof value === 'string' ? value : null);
     });
-    const assertMainFrameSender = (event, channel) => {
-        const sender = event?.sender;
-        if (!sender ||
-            sender.isDestroyed() ||
-            !event?.senderFrame ||
-            event.senderFrame !== sender.mainFrame ||
-            event.senderFrame.parent) {
-            throw new Error(`${channel} must be called from the main frame`);
-        }
-    };
     // The renderer only names a conversation; the uploads root itself is always
     // derived here from the app data dir the Language Server was started with.
     const pinUploadsRoot = (conversationId) => {
@@ -1121,11 +1109,6 @@ function registerIpcHandlers(storageManager, deps = {}) {
             // Upload validation reports the missing directory.
         }
         return path.join(appDataDir, 'brain', conversationId, 'browser_sandbox', 'uploads');
-    };
-    const resolveMainFrameOwnedGuest = (event, webContentsId, channel) => {
-        const { wc, sender } = resolveOwnedGuestWebContents(event, webContentsId);
-        assertMainFrameSender(event, channel);
-        return { wc, sender };
     };
     localOnly('webview:set-file-chooser-policy', async (event, webContentsId, policy) => {
         const { wc, sender } = resolveMainFrameOwnedGuest(event, webContentsId, 'webview:set-file-chooser-policy');
@@ -1180,6 +1163,7 @@ function registerIpcHandlers(storageManager, deps = {}) {
         isEnabled: deps.isChromeCookieImportEnabled,
     });
     (0, wcvIpcHandlers_1.registerWcvIpcHandlers)(undefined, undefined, storageManager);
+    (0, rendererProxy_1.registerActuatorProxyIpcHandlers)(localOnly);
     return {
         closeContextMenu: (win) => {
             if (activeContextMenuOwner === win) {

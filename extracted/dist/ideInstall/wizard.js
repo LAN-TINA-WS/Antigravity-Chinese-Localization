@@ -64,6 +64,7 @@ function showIdeInstallWizard() {
             minimizable: false,
             maximizable: false,
             fullscreenable: false,
+            // eslint-disable-next-line no-restricted-syntax -- frameless install wizard with its own close button
             titleBarStyle: 'hidden',
             trafficLightPosition: { x: 12, y: 12 },
             backgroundColor: '#0D0D0D',
@@ -139,7 +140,9 @@ function showIdeInstallWizard() {
             wizardWindow.show();
             void doSetup();
         });
-        void wizardWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+        void wizardWindow.loadURL(
+        // eslint-disable-next-line no-restricted-syntax -- frameless install wizard modal with its own close button
+        `data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
     });
 }
 /**

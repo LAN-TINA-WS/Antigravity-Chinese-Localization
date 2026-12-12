@@ -239,7 +239,9 @@ function notifyHubFocusChange() {
 exports.HUB_SURFACE_COLOR_STORAGE_KEY = 'hubSurfaceBackgroundColor';
 exports.WCV_THREE_LAYER_STACK_ARG = '--agy-wcv-three-layer-stack=1';
 /** Minimal transparent full-viewport HTML document loaded into `catcherWcv`. */
-exports.CATCHER_DATA_URL = 'data:text/html,<!doctype html><html style="margin:0;width:100%;height:100%;overflow:hidden;background:transparent;user-select:none"><body style="margin:0;width:100%;height:100%;overflow:hidden;background:transparent;user-select:none"></body></html>';
+exports.CATCHER_DATA_URL = 
+// eslint-disable-next-line no-restricted-syntax -- transparent click-catcher backdrop, not a standalone screen
+'data:text/html,<!doctype html><html style="margin:0;width:100%;height:100%;overflow:hidden;background:transparent;user-select:none"><body style="margin:0;width:100%;height:100%;overflow:hidden;background:transparent;user-select:none"></body></html>';
 exports.CATCHER_CRASH_BACKOFF_MS = [100, 500, 2000];
 exports.CATCHER_STABLE_LOAD_RESET_MS = 5000;
 const HEX_COLOR_6_RE = /^#[0-9a-fA-F]{6}$/;
@@ -487,6 +489,7 @@ function normalizeHexSurfaceColor(color) {
 /** Builds the minimal opaque HTML document URL loaded into `curtainView` so its compositor surface paints. */
 function buildHubCurtainDataUrl(color) {
     const c = encodeURIComponent(color);
+    // eslint-disable-next-line no-restricted-syntax -- opaque background curtain behind Hub WCV, not a standalone screen
     return `data:text/html,<!doctype html><html style="margin:0;height:100%;background:${c}"><body style="margin:0;height:100%;background:${c}"></body></html>`;
 }
 function isPopupWindow(win) {
@@ -649,7 +652,7 @@ function getHubWebContents(win) {
     return (hubViewByWindow.get(win)?.webContents ??
         win.webContents);
 }
-/** Resolves the owning `HubWindow` for `hubWcv`, `browserWcv`, or `<webview>` `contents`. */
+/** Resolves the owning `HubWindow` for `hubWcv` or `browserWcv` `contents`. */
 function resolveHubWindowFromWebContents(contents) {
     if (!contents ||
         typeof contents !== 'object' ||
@@ -664,12 +667,6 @@ function resolveHubWindowFromWebContents(contents) {
     if (direct && !direct.isDestroyed?.() && !isPopupWindow(direct)) {
         return direct;
     }
-    if (contents.hostWebContents && contents.hostWebContents !== contents) {
-        const fromHost = resolveHubWindowFromWebContents(contents.hostWebContents);
-        if (fromHost) {
-            return fromHost;
-        }
-    }
     for (const win of getHubWindows()) {
         const hubContents = getHubWebContents(win);
         if (hubContents === contents ||
@@ -678,10 +675,7 @@ function resolveHubWindowFromWebContents(contents) {
         }
     }
     if (typeof electron_1.BrowserWindow?.fromWebContents === 'function') {
-        const candidate = (contents.hostWebContents
-            ? electron_1.BrowserWindow.fromWebContents(contents.hostWebContents)
-            : null) ??
-            electron_1.BrowserWindow.fromWebContents(contents);
+        const candidate = electron_1.BrowserWindow.fromWebContents(contents);
         if (candidate && !candidate.isDestroyed?.() && !isPopupWindow(candidate)) {
             return candidate;
         }
@@ -794,10 +788,9 @@ const defaultNavigationPolicy = {
 /**
  * Creates and returns a new Hub window pointed at `url`.
  * Constructs a `BaseWindow` hosting a transparent `hubWcv`
- * (`WebContentsView`), so native browser views can stack at `z=0`/`z=1` and
- * the `<webview>` engine renders inside `hubWcv`. The browser engine is chosen
- * by the renderer at runtime, so it may change without recreating the window.
- * With `builtInBrowser: false`, a plain `BrowserWindow` instead.
+ * (`WebContentsView`), so native built-in browser views can stack at
+ * `z=0`/`z=1`. With `builtInBrowser: false`, creates a plain `BrowserWindow`
+ * instead.
  */
 function createWindow(url, storageManager, options) {
     const inactive = startInactive();
@@ -846,8 +839,7 @@ function createWindow(url, storageManager, options) {
     // <webview>. Not in SSH windows: their page and its MCP servers live on the
     // remote host.
     const mcpAppViews = !isSshWindow;
-    // <webview> for the built-in browser's engine or for MCP App views.
-    const webviewTag = builtInBrowser || mcpAppViews;
+    const webviewTag = mcpAppViews;
     const additionalArguments = [
         ...(options?.additionalArguments ?? []),
         ...(customWindowControls ? [customWindowControls_1.CUSTOM_WINDOW_CONTROLS_ARG] : []),
@@ -865,6 +857,7 @@ function createWindow(url, storageManager, options) {
         minHeight: windowState_1.MIN_WINDOW_HEIGHT,
         title: electron_1.app.getName() + badge,
         icon: getAppIconPath(),
+        // eslint-disable-next-line no-restricted-syntax -- Hub windows supply caption controls via titleBarOverlay or customWindowControls
         titleBarStyle: 'hidden',
         titleBarOverlay: isMacOS() || customWindowControls
             ? false
@@ -881,10 +874,8 @@ function createWindow(url, storageManager, options) {
             contextIsolation: true,
             preload: path_1.default.join(__dirname, 'preload.js'),
             devTools: (0, debugConsole_1.isDebugConsoleEnabled)(),
-            // Required for the in-app <webview> browser surface so the guest
-            // runs in an out-of-process Chromium WebContents that ignores
-            // X-Frame-Options and frame-ancestors CSP and supports isolated worlds,
-            // and for MCP App views, whose guest is a frame tree of its own.
+            // Required for MCP App views, whose guest runs in an isolated `<webview>`
+            // frame tree; non-MCP attachments are blocked unconditionally.
             webviewTag,
             ...(options?.partition ? { partition: options.partition } : {}),
             ...(additionalArguments.length > 0 ? { additionalArguments } : {}),
@@ -1191,14 +1182,11 @@ function createWindow(url, storageManager, options) {
         curtainView?.webContents?.on?.('render-process-gone', onCurtainProcessGone);
     }
     else {
-        // No hubWcv, curtain or clipView: no browser engine can attach. Its
-        // <webview> tag, if any, is for MCP App views only.
+        // No hubWcv, curtain or clipView. Its <webview> tag, if any, is restricted
+        // to MCP App views by `main.ts`'s `web-contents-created` policy.
         // The title comes from handleTitleUpdate, not the raw page title.
         win = new electron_1.BrowserWindow(windowOptions);
         win.on('page-title-updated', (event) => event.preventDefault());
-        if (webviewTag) {
-            (0, mcpAppViews_1.installMcpAppViewAttachPolicy)(win.webContents, { onlyMcpAppViews: true });
-        }
     }
     if (initialWindowState.isFullScreen) {
         if (!win.isFullScreen?.()) {
@@ -1354,6 +1342,9 @@ function createWindow(url, storageManager, options) {
             }
         }
     };
+    const handleRenderProcessGone = (_event, details) => {
+        console.warn(`[HubWindow] Render process gone (reason=${details.reason}, exitCode=${details.exitCode})`);
+    };
     win.on('closed', () => {
         notifyHubFocusChange();
         for (const [id, mappedWin] of windowByWebContentsId.entries()) {
@@ -1370,6 +1361,7 @@ function createWindow(url, storageManager, options) {
         hubContents.off?.('will-redirect', guardExternalNavigation);
         hubContents.off?.('did-fail-load', handleDidFailLoad);
         hubContents.off?.('did-frame-finish-load', handlePluginSubframeLoad);
+        hubContents.off?.('render-process-gone', handleRenderProcessGone);
         bootstrappingWindows.delete(win);
         expectedOriginByWindow.delete(win);
         navigationSeqByWindow.delete(win);
@@ -1406,8 +1398,9 @@ function createWindow(url, storageManager, options) {
     hubContents.on('will-redirect', guardExternalNavigation);
     hubContents.on('did-fail-load', handleDidFailLoad);
     hubContents.on('did-frame-finish-load', handlePluginSubframeLoad);
+    hubContents.on('render-process-gone', handleRenderProcessGone);
     (0, loadingOverlay_1.attachLoadingOverlay)(win, foregroundColor, backgroundColor, {
-        customWindowControls,
+        drawWindowControls: customWindowControls,
     });
     (0, keybindings_1.registerKeybindings)(win, {
         createNewWindow: () => {

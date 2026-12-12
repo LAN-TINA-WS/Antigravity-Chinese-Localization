@@ -134,7 +134,13 @@ check('package.json version >= 2.39.0', compareSemver(rootPkg.version, '2.39.0')
 check('extracted/package.json version >= 2.39.0', compareSemver(extPkg.version, '2.39.0') >= 0, true);
 check('app.asar.ready version >= 2.39.0', compareSemver(readyAsarVer, '2.39.0') >= 0, true);
 check('index.html 控制中心版本号 >= 2.39.0', Boolean(indexVer) && compareSemver(indexVer, '2.39.0') >= 0, true);
-check('README.md 与 README.en.md 同步 v2.39.0+', readmeZh.includes('v2.39.0+') && readmeEn.includes('v2.39.0+'), true);
+const readmeZhVer = (readmeZh.match(/Antigravity v([0-9.]+)\+/) || [])[1];
+const readmeEnVer = (readmeEn.match(/Antigravity v([0-9.]+)\+/) || [])[1];
+check(
+  'README.md 与 README.en.md 同步 v2.39.0+',
+  Boolean(readmeZhVer && readmeEnVer) && compareSemver(readmeZhVer, '2.39.0') >= 0 && compareSemver(readmeEnVer, '2.39.0') >= 0,
+  true
+);
 check('docs/architecture.md 与 architecture.en.md 同步 v2.39.0', archZh.includes('v2.39.0') && archEn.includes('v2.39.0'), true);
 check('extractChangelogSection 精确提取 2.39.0 发布说明', extractChangelogSection(changelogZh, '2.39.0').matchedExact && extractChangelogSection(changelogEn, '2.39.0').matchedExact, true);
 

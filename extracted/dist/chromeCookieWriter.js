@@ -152,7 +152,7 @@ function findReusableGuest(candidates, targetSession) {
         }
         const wcType = typeof wc.getType === 'function' ? wc.getType() : 'window';
         const url = typeof wc.getURL === 'function' ? wc.getURL().trim() : 'ok';
-        if ((wcType === 'window' || wcType === 'webview') &&
+        if (wcType === 'window' &&
             url.length > 0 &&
             !url.toLowerCase().startsWith('devtools:') &&
             wc.debugger &&

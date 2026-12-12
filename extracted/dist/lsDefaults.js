@@ -18,6 +18,9 @@ function baseLsArgs(opts) {
         'antigravity',
         '--https_server_port',
         String(opts.httpsServerPort),
+        ...(opts.httpServerPort !== undefined
+            ? ['--http_server_port', String(opts.httpServerPort)]
+            : []),
         ...(opts.csrfToken !== undefined ? ['--csrf_token', opts.csrfToken] : []),
         '--app_data_dir',
         opts.appDataDir,

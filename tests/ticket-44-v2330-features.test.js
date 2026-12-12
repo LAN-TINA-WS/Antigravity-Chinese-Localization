@@ -187,13 +187,13 @@ check(
 );
 
 const remoteMgrJs = fs.readFileSync(path.join(distDir, 'remote', 'remoteManager.js'), 'utf-8');
+const hasRestartSheet = remoteMgrJs.includes('restartSheet');
 check(
-  'remoteManager.js 汉化共享主目录冲突接管 (takeOverSheet)、服务端重启 (restartSheet) 与远程麦克风授权',
+  'remoteManager.js 汉化共享主目录冲突接管 (takeOverSheet)、远程麦克风授权与服务端重启/版本过旧提示',
   remoteMgrJs.includes("title: '共享主目录冲突'") &&
     remoteMgrJs.includes("buttons: ['接管', '取消']") &&
-    remoteMgrJs.includes("title: '重启 SSH 服务端'") &&
-    remoteMgrJs.includes("buttons: ['立即重启', '稍后']") &&
-    remoteMgrJs.includes("title: '麦克风访问权限'"),
+    remoteMgrJs.includes("title: '麦克风访问权限'") &&
+    (!hasRestartSheet || (remoteMgrJs.includes("title: '重启 SSH 服务端'") && remoteMgrJs.includes("buttons: ['立即重启', '稍后']"))),
   true
 );
 

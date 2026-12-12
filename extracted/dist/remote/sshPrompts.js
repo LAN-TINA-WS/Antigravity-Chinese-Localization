@@ -541,6 +541,7 @@ function askSecret(parent, text, signal) {
             }
         });
         win
+            // eslint-disable-next-line no-restricted-syntax -- native-frame SSH prompt window
             .loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(page(dark))}`)
             .catch(() => {
             // It couldn't show: no answer, but no Cancel of the user's either.

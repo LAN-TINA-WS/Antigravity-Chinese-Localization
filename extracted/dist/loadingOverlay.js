@@ -37,6 +37,7 @@ exports.loadingOverlayAction = loadingOverlayAction;
 exports.attachLoadingOverlay = attachLoadingOverlay;
 const crypto = __importStar(require("crypto"));
 const electron_1 = require("electron");
+const customWindowControls_1 = require("./customWindowControls");
 const utils_1 = require("./utils");
 /**
  * Origin of the window buttons' links (`.invalid` names never resolve). The
@@ -45,63 +46,6 @@ const utils_1 = require("./utils");
  * if the token is this overlay's (as in remote/disconnectedPage.ts).
  */
 const ACTION_ORIGIN = 'https://agy-loading.invalid';
-const ACTIONS = [
-    'minimize',
-    'maximize',
-    'close',
-];
-/** The toolkit's WindowControls glyphs (13px, Windows 11 style). */
-const GLYPHS = {
-    minimize: '<path d="M1.5 6.5h10"/>',
-    maximize: '<rect x="1.5" y="1.5" width="10" height="10" rx="1.6"/>',
-    close: '<path d="M2 2l9 9M11 2l-9 9"/>',
-};
-const LABELS = {
-    minimize: '最小化',
-    maximize: '最大化',
-    close: '关闭',
-};
-/** The window buttons' markup and style, with `token` in their links. */
-function windowControlsHtml(foregroundColor, token) {
-    const style = `
-  .window-controls {
-    position: fixed;
-    top: 11px;
-    right: 8px;
-    display: flex;
-    gap: 2px;
-  }
-  .window-controls a {
-    width: 28px;
-    height: 28px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 8px;
-    color: ${foregroundColor};
-    opacity: 0.8;
-    cursor: default;
-    -webkit-app-region: no-drag;
-    /* A little pointer movement mustn't start a link drag instead of a click. */
-    -webkit-user-drag: none;
-  }
-  .window-controls a:hover {
-    opacity: 1;
-    background: color-mix(in srgb, ${foregroundColor} 10%, transparent);
-  }
-  .window-controls a.close:hover {
-    opacity: 1;
-    background: #e81123;
-    color: #ffffff;
-  }`;
-    const buttons = ACTIONS.map((action) => `<a class="${action}" href="${ACTION_ORIGIN}/${action}?token=${token}"` +
-        ` title="${LABELS[action]}" aria-label="${LABELS[action]}">` +
-        '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 13 13"' +
-        ' fill="none" stroke="currentColor" stroke-width="1.2"' +
-        ` stroke-linecap="round" stroke-linejoin="round">${GLYPHS[action]}</svg>` +
-        '</a>').join('');
-    return { style, markup: `<div class="window-controls">${buttons}</div>` };
-}
 /**
  * The window button a navigation to `url` presses, if it carries `token`.
  */
@@ -120,7 +64,7 @@ function loadingOverlayAction(url, token) {
         parsed.searchParams.get('token') !== token) {
         return undefined;
     }
-    return ACTIONS.find((action) => parsed.pathname === `/${action}`);
+    return customWindowControls_1.WINDOW_CONTROL_ACTIONS.find((action) => parsed.pathname === `/${action}`);
 }
 /**
  * Generates the HTML content for the initial loading screen overlay.
@@ -133,7 +77,7 @@ function loadingOverlayAction(url, token) {
  */
 function getLoadingHtml(foregroundColor, backgroundColor, controlsToken) {
     const controls = controlsToken
-        ? windowControlsHtml(foregroundColor, controlsToken)
+        ? (0, customWindowControls_1.windowControlsHtml)(foregroundColor, (action) => `${ACTION_ORIGIN}/${action}?token=${controlsToken}`)
         : { style: '', markup: '' };
     return `
 <!DOCTYPE html>
@@ -195,7 +139,7 @@ function attachLoadingOverlay(win, foregroundColor, backgroundColor, options = {
             contextIsolation: true,
         },
     });
-    const token = options.customWindowControls
+    const token = options.drawWindowControls
         ? crypto.randomBytes(16).toString('hex')
         : undefined;
     const html = getLoadingHtml(foregroundColor, backgroundColor, token);
@@ -224,7 +168,9 @@ function attachLoadingOverlay(win, foregroundColor, backgroundColor, options = {
         }
     };
     view.webContents.on?.('will-navigate', onWillNavigate);
-    void view.webContents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    void view.webContents.loadURL(
+    // eslint-disable-next-line no-restricted-syntax -- draws custom window controls via windowControlsHtml when controlsToken is set
+    `data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
     win.contentView.addChildView(view);
     const updateBounds = () => {
         if (win.isDestroyed?.() || view.webContents?.isDestroyed?.()) {

@@ -1,6 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.MAX_INLINE_PDF_DOWNLOAD_BYTES = exports.APPROVED_REDOWNLOAD_TOKEN_TTL_MS = exports.HUMAN_IMAGE_DOWNLOAD_TTL_MS = exports.MAX_DATA_IMAGE_URL_LENGTH = exports.HUMAN_DOWNLOAD_AFTER_RELEASE_ACTIVATION_WINDOW_MS = exports.EXTERNAL_LAUNCH_DEDUPE_WINDOW_MS = exports.MIN_EXTERNAL_LAUNCH_INTERVAL_MS = exports.POPUP_USER_ACTIVATION_WINDOW_MS = exports.MIN_POPUP_INTERVAL_MS = exports.MAX_CONCURRENT_POPUPS_PER_WEBVIEW = exports.MAX_PENDING_APPROVALS_PER_GUEST = exports.MAX_DOWNLOAD_URL_CHAIN_ENTRY_LENGTH = exports.MAX_DOWNLOAD_URL_CHAIN_ENTRIES = exports.WEBVIEW_DOWNLOAD_PROGRESS_CHANNEL = exports.WEBVIEW_FAVICON_UPDATED_CHANNEL = exports.WEBVIEW_OPEN_NEW_TAB_CHANNEL = exports.AGENT_DOWNLOAD_APPROVAL_TIMEOUT_MS = void 0;
+exports.setWebviewDeepLinkHandler = setWebviewDeepLinkHandler;
+exports.isAppDeepLinkUrl = isAppDeepLinkUrl;
 exports.isExternalOnlyAuthUrl = isExternalOnlyAuthUrl;
 exports.isOAuthPopupUrl = isOAuthPopupUrl;
 exports.validateWebviewNavigationUrl = validateWebviewNavigationUrl;
@@ -26,7 +28,6 @@ const utils_1 = require("./utils");
 const scriptJail_1 = require("./scriptJail");
 const faviconStore_1 = require("./faviconStore");
 const webviewSecurityState_1 = require("./webviewSecurityState");
-const guestNetworkController_1 = require("./guestNetworkController");
 const webviewDownloadRouting_1 = require("./webviewDownloadRouting");
 Object.defineProperty(exports, "AGENT_DOWNLOAD_APPROVAL_TIMEOUT_MS", { enumerable: true, get: function () { return webviewDownloadRouting_1.AGENT_DOWNLOAD_APPROVAL_TIMEOUT_MS; } });
 const crypto_1 = require("crypto");
@@ -113,6 +114,55 @@ const BLOCKED_METADATA_HOSTS = new Set([
 ]);
 /** AWS EC2 IPv6 instance metadata endpoint `fd00:ec2::254`. */
 const AWS_IPV6_IMDS_GROUPS = [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254];
+const DEFAULT_APP_DEEP_LINK_SCHEME = 'antigravity';
+const INSIDERS_APP_DEEP_LINK_SCHEME = 'antigravity-insiders';
+let defaultWebviewDeepLinkHandler;
+let defaultWebviewDeepLinkScheme;
+/**
+ * Registers the default handler and URL scheme for user-activated app deep
+ * links (such as `antigravity://open?prompt=...`) triggered inside built-in
+ * browser guests.
+ */
+function setWebviewDeepLinkHandler(handler, protocolScheme) {
+    defaultWebviewDeepLinkHandler = handler;
+    const normalized = protocolScheme?.trim().toLowerCase();
+    defaultWebviewDeepLinkScheme = normalized || undefined;
+}
+/**
+ * Returns `true` when `rawUrl` is an authority-form app deep link matching
+ * `protocolScheme` (e.g. `antigravity://open?prompt=...`), also accepting
+ * `antigravity://` in Antigravity Insiders so public website links open in-app.
+ */
+function isAppDeepLinkUrl(rawUrl, protocolScheme = defaultWebviewDeepLinkScheme ??
+    DEFAULT_APP_DEEP_LINK_SCHEME) {
+    const scheme = protocolScheme.trim().toLowerCase();
+    if (!scheme) {
+        return false;
+    }
+    const trimmed = rawUrl.trim();
+    try {
+        const parsed = new URL(trimmed);
+        if (!trimmed.slice(parsed.protocol.length).startsWith('//')) {
+            return false;
+        }
+        if (parsed.protocol === `${scheme}:`) {
+            return true;
+        }
+        return (scheme === INSIDERS_APP_DEEP_LINK_SCHEME &&
+            parsed.protocol === `${DEFAULT_APP_DEEP_LINK_SCHEME}:`);
+    }
+    catch {
+        return false;
+    }
+}
+function normalizeAppDeepLinkUrl(rawUrl) {
+    const trimmed = rawUrl.trim();
+    const schemeEnd = trimmed.indexOf(':');
+    if (schemeEnd <= 0) {
+        return trimmed;
+    }
+    return `${trimmed.slice(0, schemeEnd).toLowerCase()}${trimmed.slice(schemeEnd)}`;
+}
 function extractGoogleOAuthRedirectUri(parsed) {
     const direct = parsed.searchParams.get('redirect_uri');
     if (direct) {
@@ -743,7 +793,7 @@ function extractOriginAndPathname(rawUrl) {
 const hostNavigationMuxByHost = new WeakMap();
 /**
  * Multiplexes `did-navigate` and `did-navigate-in-page` across all guest
- * `<webview>` / `WebContentsView` instances sharing the same `host`
+ * `WebContentsView` instances sharing the same `host`
  * (`hubWcv.webContents`) so `host` never holds more than one listener per event
  * regardless of how many pooled browser tabs are open simultaneously.
  */
@@ -1021,7 +1071,7 @@ function downloadWebviewImage(wc, rawUrl) {
     if (isAgentAssociatedGuest(wc.id)) {
         return false;
     }
-    const host = hostByGuestContents.get(wc) ?? wc.hostWebContents;
+    const host = resolveGuestHost(wc);
     if (!host || host.isDestroyed()) {
         return false;
     }
@@ -1064,6 +1114,10 @@ function downloadWebviewImage(wc, rawUrl) {
     }
 }
 const hostByGuestContents = new WeakMap();
+const hostGetterByGuestContents = new WeakMap();
+function resolveGuestHost(wc) {
+    return hostGetterByGuestContents.get(wc)?.() ?? hostByGuestContents.get(wc);
+}
 const configuredUserAgentSessions = new WeakSet();
 /**
  * Google BotGuard's anchored official-Chrome `User-Agent` rule. A guest UA
@@ -1162,8 +1216,8 @@ function configureGuestUserAgent(contents, guestSession) {
     });
 }
 /**
- * Returns `true` when `wc` is a live browser guest (`<webview>` or configured
- * `WebContentsView`) hosted by `senderId`.
+ * Returns `true` when `wc` is a live configured browser guest
+ * (`WebContentsView`) hosted by `senderId`.
  */
 function isOwnedBrowserGuestWebContents(wc, senderId) {
     if (!wc ||
@@ -1176,12 +1230,9 @@ function isOwnedBrowserGuestWebContents(wc, senderId) {
     if (candidate.isDestroyed?.()) {
         return false;
     }
-    if (configuredWebviewContents.has(candidate) &&
-        hostByGuestContents.get(candidate)?.id === senderId) {
-        return true;
-    }
-    return (candidate.getType?.() === 'webview' &&
-        candidate.hostWebContents?.id === senderId);
+    return (configuredWebviewContents.has(candidate) &&
+        candidate.getType?.() !== 'webview' &&
+        resolveGuestHost(candidate)?.id === senderId);
 }
 const MAX_TRACKED_DOWNLOADS = 256;
 const DOWNLOAD_ID_RE = /^dl-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -1866,12 +1917,9 @@ function ensureSessionDownloadListener(guestSession) {
         const humanImageOwnerHost = humanImageMatch?.ownerHost && !humanImageMatch.ownerHost.isDestroyed?.()
             ? humanImageMatch.ownerHost
             : undefined;
-        const host = (wc && typeof wc === 'object' ? hostByGuestContents.get(wc) : null) ??
-            (isWcAlive ? wc.hostWebContents : undefined) ??
-            (openerWc ? hostByGuestContents.get(openerWc) : null) ??
-            openerWc?.hostWebContents ??
-            (inlineOwnerWc ? hostByGuestContents.get(inlineOwnerWc) : null) ??
-            inlineOwnerWc?.hostWebContents ??
+        const host = (wc && typeof wc === 'object' ? resolveGuestHost(wc) : null) ??
+            (openerWc ? resolveGuestHost(openerWc) : null) ??
+            (inlineOwnerWc ? resolveGuestHost(inlineOwnerWc) : null) ??
             humanImageOwnerHost;
         const closeInitialDownloadPopup = (0, webviewDownloadRouting_1.prepareChildPopupDownloadCleanup)(wc);
         const id = `dl-${(0, crypto_1.randomUUID)()}`;
@@ -2481,16 +2529,20 @@ function createExternalAuthNavigationGate(options) {
  */
 function configureWebviewBrowserContents(contents, options) {
     if (!contents ||
-        (contents.getType() !== 'webview' && !options?.allowWebContentsView) ||
+        contents.getType() === 'webview' ||
         configuredWebviewContents.has(contents)) {
         return;
     }
     configuredWebviewContents.add(contents);
     contents.setMaxListeners?.(32);
     const guestSession = contents.session;
-    const host = options?.hostWebContents ?? contents.hostWebContents;
-    if (host) {
-        hostByGuestContents.set(contents, host);
+    const resolveHost = () => options?.getHostWebContents?.() ?? options?.hostWebContents;
+    if (options?.getHostWebContents) {
+        hostGetterByGuestContents.set(contents, options.getHostWebContents);
+    }
+    const initialHost = resolveHost();
+    if (initialHost) {
+        hostByGuestContents.set(contents, initialHost);
     }
     const trackedId = typeof contents.id === 'number' && contents.id > 0 ? contents.id : 0;
     if (trackedId > 0) {
@@ -2504,6 +2556,30 @@ function configureWebviewBrowserContents(contents, options) {
     const openExternal = options?.openExternal ?? ((url) => electron_1.shell.openExternal(url));
     const now = options?.now ?? (() => Date.now());
     const maybeOpenExternal = createExternalLaunchDispatcher(openExternal, now);
+    let lastDeepLinkMs = 0;
+    const maybeOpenDeepLink = (rawUrl, currentTime = now()) => {
+        const openDeepLink = options?.openDeepLink ?? defaultWebviewDeepLinkHandler;
+        if (!openDeepLink) {
+            return false;
+        }
+        if (lastDeepLinkMs > 0 && currentTime < lastDeepLinkMs) {
+            lastDeepLinkMs = currentTime;
+            return false;
+        }
+        if (lastDeepLinkMs > 0 &&
+            currentTime - lastDeepLinkMs < exports.MIN_EXTERNAL_LAUNCH_INTERVAL_MS) {
+            return false;
+        }
+        lastDeepLinkMs = currentTime;
+        const normalizedUrl = normalizeAppDeepLinkUrl(rawUrl);
+        try {
+            openDeepLink(normalizedUrl, resolveHost());
+        }
+        catch {
+            // Never let a deep-link handler failure break guest navigation guards.
+        }
+        return true;
+    };
     const isOpenerCurrentlyAgentControlled = () => {
         let customAgentControlled = false;
         try {
@@ -2524,8 +2600,9 @@ function configureWebviewBrowserContents(contents, options) {
     });
     const getParentWindow = options?.getParentWindow ??
         (() => {
-            if (host && typeof electron_1.BrowserWindow?.fromWebContents === 'function') {
-                const fromHost = electron_1.BrowserWindow.fromWebContents(host);
+            const currentHost = resolveHost();
+            if (currentHost && typeof electron_1.BrowserWindow?.fromWebContents === 'function') {
+                const fromHost = electron_1.BrowserWindow.fromWebContents(currentHost);
                 if (fromHost) {
                     return fromHost;
                 }
@@ -2539,7 +2616,6 @@ function configureWebviewBrowserContents(contents, options) {
     let lastPopupOpenerOrigin;
     let lastPopupHostUrl;
     let popupOpenedWhileVisible = false;
-    let popupOpenedWhileUnmuted = false;
     let hasCommittedWebviewNavigation = false;
     let inFlightWebviewOrigin;
     let popupVisibilityTimer = null;
@@ -2572,7 +2648,6 @@ function configureWebviewBrowserContents(contents, options) {
         lastPopupOpenerOrigin = undefined;
         lastPopupHostUrl = undefined;
         popupOpenedWhileVisible = false;
-        popupOpenedWhileUnmuted = false;
     };
     const closeActivePopups = () => {
         stopPopupVisibilityTimer();
@@ -2598,13 +2673,8 @@ function configureWebviewBrowserContents(contents, options) {
                 stopPopupVisibilityTimer();
                 return;
             }
-            const hiddenByDirectVisibility = popupOpenedWhileVisible && readGuestVisible() === false;
-            const hiddenByLegacyAudioProxy = !options?.isVisible &&
-                popupOpenedWhileUnmuted &&
-                contents.isAudioMuted?.() === true;
             if (contents.isDestroyed?.() ||
-                hiddenByDirectVisibility ||
-                hiddenByLegacyAudioProxy) {
+                (popupOpenedWhileVisible && readGuestVisible() === false)) {
                 closeActivePopups();
             }
         }, 200);
@@ -2636,7 +2706,7 @@ function configureWebviewBrowserContents(contents, options) {
             closeActivePopups();
         }
     };
-    const unsubscribeHostNavigation = subscribeHostNavigation(host, onHostNavigate);
+    const unsubscribeHostNavigation = subscribeHostNavigation(initialHost, onHostNavigate);
     contents.on?.('render-process-gone', () => {
         guestUserActivation.clear();
         guestExternalAuthGate.onCommittedRealNavigation();
@@ -2689,27 +2759,21 @@ function configureWebviewBrowserContents(contents, options) {
         }
         return details?.referrer?.url;
     };
-    if (host && (0, webviewSecurityState_1.isSecurityTrackableContents)(contents)) {
+    if (initialHost && (0, webviewSecurityState_1.isSecurityTrackableContents)(contents)) {
         (0, webviewSecurityState_1.trackGuestSecurityState)(contents, {
-            ownerId: host.id,
+            ownerId: initialHost.id,
             onChange: (state) => {
-                if (!host.isDestroyed()) {
-                    host.send(webviewSecurityState_1.WEBVIEW_SECURITY_STATE_CHANNEL, state);
+                const currentHost = resolveHost();
+                if (currentHost && !currentHost.isDestroyed()) {
+                    currentHost.send(webviewSecurityState_1.WEBVIEW_SECURITY_STATE_CHANNEL, state);
                 }
             },
         });
     }
-    if (!options?.allowWebContentsView &&
-        host &&
-        (0, guestNetworkController_1.isNetworkTrackableContents)(contents)) {
-        guestNetworkController_1.guestNetworkController.trackGuest(contents, {
-            ownerId: host.id,
-            sender: host,
-        });
-    }
     const forwardNewTabToHost = (url) => {
-        if (host && !host.isDestroyed()) {
-            host.send(exports.WEBVIEW_OPEN_NEW_TAB_CHANNEL, url, webContentsId);
+        const currentHost = resolveHost();
+        if (currentHost && !currentHost.isDestroyed()) {
+            currentHost.send(exports.WEBVIEW_OPEN_NEW_TAB_CHANNEL, url, webContentsId);
         }
     };
     let currentFaviconDocUrl = contents.getURL?.() || '';
@@ -2719,8 +2783,9 @@ function configureWebviewBrowserContents(contents, options) {
     let inFlightFaviconPromise = null;
     let faviconSeq = 0;
     const forwardFaviconToHost = (documentUrl, favicon) => {
-        if (host && !host.isDestroyed()) {
-            host.send(exports.WEBVIEW_FAVICON_UPDATED_CHANNEL, {
+        const currentHost = resolveHost();
+        if (currentHost && !currentHost.isDestroyed()) {
+            currentHost.send(exports.WEBVIEW_FAVICON_UPDATED_CHANNEL, {
                 webContentsId,
                 documentUrl,
                 dataUrl: favicon.dataUrl,
@@ -2796,6 +2861,9 @@ function configureWebviewBrowserContents(contents, options) {
             return;
         }
         const startedUrl = navigationUrl ?? event?.url ?? '';
+        if (isAppDeepLinkUrl(startedUrl)) {
+            return;
+        }
         closeActivePopupsIfCrossOrigin(startedUrl);
         // Ignore same-document (`pushState` / `#hash`) navigations: they never
         // emit `did-navigate` or start a network redirect chain, and must not
@@ -2922,6 +2990,21 @@ function configureWebviewBrowserContents(contents, options) {
     });
     const createWebviewNavigationListener = (isRedirect) => (event, navigationUrl, _isInPlace, isMainFrameArg) => {
         const isMainFrame = isMainFrameNavigationEvent(event, isMainFrameArg);
+        if (isAppDeepLinkUrl(navigationUrl)) {
+            event.preventDefault();
+            if (isMainFrame) {
+                inFlightWebviewOrigin = undefined;
+                guestExternalAuthGate.onInFlightReset();
+                const currentTime = now();
+                if (!isRedirect &&
+                    !isOpenerCurrentlyAgentControlled() &&
+                    guestUserActivation.hasRecentActivation(currentTime)) {
+                    guestUserActivation.clear();
+                    maybeOpenDeepLink(navigationUrl, currentTime);
+                }
+            }
+            return;
+        }
         if (isExternalOnlyAuthUrl(navigationUrl)) {
             event.preventDefault();
             if (isMainFrame) {
@@ -2968,6 +3051,14 @@ function configureWebviewBrowserContents(contents, options) {
         const isOpenerAgentControlled = isOpenerCurrentlyAgentControlled();
         const currentTime = now();
         const hasUserActivation = guestUserActivation.hasRecentActivation(currentTime);
+        // App deep links are only dispatched from main-frame `will-navigate`, where
+        // Chromium provides an authoritative `isMainFrame` check. Electron 44's
+        // `HandlerDetails` omits `details.frame` at runtime, so dispatching here
+        // would let cross-origin iframes (which share `guestUserActivation` via
+        // `before-mouse-event` / `before-input-event`) trigger in-app deep links.
+        if (isAppDeepLinkUrl(details.url)) {
+            return { action: 'deny' };
+        }
         if (isExternalOnlyAuthUrl(details.url)) {
             if (isOpenerAgentControlled || hasUserActivation) {
                 if (!isOpenerAgentControlled) {
@@ -3007,7 +3098,7 @@ function configureWebviewBrowserContents(contents, options) {
             lastPopupOpenedMs = currentTime;
             lastPopupInitialUrl = details.url;
             lastPopupOpenerOrigin = openerOrigin;
-            lastPopupHostUrl = host?.getURL?.();
+            lastPopupHostUrl = resolveHost()?.getURL?.();
             const { width, height } = parsePopupWindowDimensions(details.features || '');
             const parentWindow = getParentWindow() ?? undefined;
             let x;
@@ -3085,17 +3176,10 @@ function configureWebviewBrowserContents(contents, options) {
     contents.on?.('did-create-window', (childWindow, details) => {
         (0, utils_1.markWebviewPopupWindow)(childWindow);
         activePopups.add(childWindow);
-        if (options?.isVisible) {
-            popupOpenedWhileVisible =
-                popupOpenedWhileVisible || readGuestVisible() === true;
-            popupOpenedWhileUnmuted = false;
-        }
-        else {
-            popupOpenedWhileVisible = false;
-            popupOpenedWhileUnmuted = contents.isAudioMuted?.() === false;
-        }
+        popupOpenedWhileVisible =
+            popupOpenedWhileVisible || readGuestVisible() === true;
         lastPopupOpenerOrigin = lastPopupOpenerOrigin ?? getOpenerOrigin();
-        lastPopupHostUrl = lastPopupHostUrl ?? host?.getURL?.();
+        lastPopupHostUrl = lastPopupHostUrl ?? resolveHost()?.getURL?.();
         ensurePopupVisibilityTimer();
         const cleanupPopup = () => {
             activePopups.delete(childWindow);

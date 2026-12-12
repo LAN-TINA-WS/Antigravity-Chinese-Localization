@@ -34,6 +34,7 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.actuatorGrants = exports.BUNDLED_HELPER_CONFINEMENT = exports.BUNDLED_HELPER_VERSION = exports.BUNDLED_HELPER_PROTOCOL = exports.persistedActuatorId = exports.makeActuatorId = exports.killSwitchEngaged = exports.KILL_SWITCH_FILE = exports.confinementCap = exports.clearSavedPause = void 0;
+exports.evaluateComputerUseEnabled = evaluateComputerUseEnabled;
 exports.computerUseEnabledAtStartup = computerUseEnabledAtStartup;
 exports.computerUseSupportedHere = computerUseSupportedHere;
 exports.previewSlotsAtStartup = previewSlotsAtStartup;
@@ -59,6 +60,10 @@ exports.computerCodeIdentity = computerCodeIdentity;
 exports.appConsent = appConsent;
 exports.stopAllComputerAgents = stopAllComputerAgents;
 exports.stopComputerAgent = stopComputerAgent;
+exports.getComputerFinalScreenshots = getComputerFinalScreenshots;
+exports.dismissComputerFinalScreenshots = dismissComputerFinalScreenshots;
+exports.clearConversationComputerFinalScreenshots = clearConversationComputerFinalScreenshots;
+exports.openComputerFinishedApp = openComputerFinishedApp;
 exports.setComputerAgentAttention = setComputerAgentAttention;
 exports.syncComputerAgentAttention = syncComputerAgentAttention;
 exports.hubHelperArgs = hubHelperArgs;
@@ -76,6 +81,7 @@ const appPolicyStore_1 = require("./appPolicyStore");
 const appConsent_1 = require("./appConsent");
 const appPolicyHooks_1 = require("./appPolicyHooks");
 const macComputerDriver_1 = require("./macComputerDriver");
+const windowsComputerDriver_1 = require("./windowsComputerDriver");
 const mainClient_1 = require("../actuator/mainClient");
 const appChannel_1 = require("../appChannel");
 const config_1 = require("../desktopHost/config");
@@ -90,6 +96,7 @@ const windowState_1 = require("../windowState");
 const fgStage_1 = require("./fgStage");
 const gate_1 = require("./gate");
 const host_1 = require("../desktopHost/host");
+const finalScreenshots_1 = require("../desktopHost/finalScreenshots");
 const previewViewers_1 = require("./previewViewers");
 const screenLock_1 = require("./screenLock");
 var config_2 = require("../desktopHost/config");
@@ -104,17 +111,24 @@ function env() {
     return (0, gate_1.cuaEnv)(process.env, electron_1.app.isPackaged);
 }
 /**
- * Whether computer use starts in this run (src/computer/gate.ts): the
- * running OS's flag (`enable-agy-hub-cua-macos` / `enable-agy-hub-cua-windows`)
- * as an override in app storage, else the server flag value mendelFlagSync
- * cached there last run (AGY_ENABLE_CUA=1 in an unpackaged build wins).
- * Synchronous, so it can gate the pre-ready WebRTC switch; read once per run.
+ * Whether computer use should run for `items` (defaults to current app storage;
+ * see src/computer/gate.ts): the running OS's flag (`enable-agy-hub-cua-macos`
+ * / `enable-agy-hub-cua-windows`) as an override in app storage, else the
+ * server flag value mendelFlagSync synced there (AGY_ENABLE_CUA=1 in an
+ * unpackaged build wins). Evaluated at startup and on live app storage changes.
  */
-function computerUseEnabledAtStartup() {
+function evaluateComputerUseEnabled(items) {
     if (!computerUseSupportedHere()) {
         return false;
     }
-    return (0, gate_1.isComputerUseEnabled)(appItems(), process.env, electron_1.app.isPackaged, process.platform);
+    return (0, gate_1.isComputerUseEnabled)(items ?? appItems(), process.env, electron_1.app.isPackaged, process.platform);
+}
+/**
+ * Whether computer use is enabled at startup from persisted app storage
+ * (delegates to {@link evaluateComputerUseEnabled}).
+ */
+function computerUseEnabledAtStartup() {
+    return evaluateComputerUseEnabled();
 }
 /**
  * Whether this machine can run computer use at all, whatever the flag says:
@@ -256,8 +270,10 @@ const idleProbe = new idleProbe_1.IdleHelperProbe({
  * - Both grants are true: Windows has no per-app permission to grant for UI
  *   Automation or window capture, so there is nothing to onboard. Whether UI
  *   Automation actually works is known once the helper runs (its own probe).
- * - No confinement_version: the Windows surface enforces none
- *   (windowsComputerDriver.ts reports level 0 whatever a probe says).
+ * - Advertises WINDOWS_APP_CONFINEMENT_VERSION, window_coordinates, and
+ *   fg_restore for the initial idle Hello; execution-time
+ *   describe({live: true}) probes the real binary and fails closed if it
+ *   reports lower, missing, or invalid capabilities.
  */
 function windowsIdleProbe(d, systemVersion) {
     const scale = d.scaleFactor || 1;
@@ -267,6 +283,9 @@ function windowsIdleProbe(d, systemVersion) {
         ok: true,
         protocol_version: exports.BUNDLED_HELPER_PROTOCOL,
         helper_version: 'not-started',
+        confinement_version: windowsComputerDriver_1.WINDOWS_APP_CONFINEMENT_VERSION,
+        window_coordinates: 1,
+        fg_restore: 1,
         os_version: systemVersion ? `Windows ${systemVersion}` : 'Windows',
         geometry: {
             display_id: d.id,
@@ -308,6 +327,10 @@ let unwatchScreenLock;
 let computerTray;
 /** Latest actuator state reported by `host`, re-synced if the tray starts/recreates mid-session. */
 let lastHostState;
+/** Monotonic host lifecycle generation; guards async callbacks once teardown starts. */
+let hostGeneration = 0;
+/** Generation currently draining inside `unregisterComputerUse` (purge-only). */
+let teardownGeneration = 0;
 /** Cached foreground stage mode flag; updated only on startup/storage change. */
 let cachedFgStageMode = false;
 /** Cached background AppLock pass-through flag; updated only on startup/storage change. */
@@ -333,9 +356,6 @@ function desktopHelperPath(platform = process.platform) {
 /**
  * {@link hubHelperArgs} for Windows, which has no app bundle: the Hub's pid
  * and its executable.
- *
- * The Windows prototype helper does not read these yet: it has no deny list
- * at all, which is one reason its surface reports confinement level 0.
  */
 function windowsHubHelperArgs(pid, execPath) {
     return ['--hub-pid', String(pid), '--hub-path', execPath];
@@ -493,6 +513,28 @@ async function stopAllComputerAgents(detail) {
 function stopComputerAgent(actorId) {
     host?.stopAgent(actorId);
 }
+/** Retained post-control final screenshots for `rootConversationId` (newest first). */
+function getComputerFinalScreenshots(rootConversationId) {
+    return host?.getFinalScreenshots(rootConversationId) ?? [];
+}
+/** Dismisses one finished app or all finished screenshots for `rootConversationId`. */
+function dismissComputerFinalScreenshots(rootConversationId, bundleId) {
+    host?.dismissFinalScreenshots(rootConversationId, bundleId);
+}
+/** Purges all retained final screenshots for a closed/deleted conversation. */
+function clearConversationComputerFinalScreenshots(rootConversationId) {
+    host?.clearConversationFinalScreenshots(rootConversationId);
+}
+/**
+ * Brings a finished, non-denied, already-running app controlled in
+ * `rootConversationId` to the front (never launches arbitrary apps).
+ */
+async function openComputerFinishedApp(rootConversationId, bundleId) {
+    if (!host) {
+        return { ok: false, reason: 'unavailable' };
+    }
+    return host.openFinishedApp(rootConversationId, bundleId);
+}
 /**
  * An agent starts or stops waiting on the user (a permission or confirmation
  * card), for the menu bar status item (P0-2): it sorts first, the title
@@ -616,6 +658,7 @@ function registerComputerUse(opts = {}) {
                 log: (m) => console.log(m),
             });
         }
+        const activeGeneration = ++hostGeneration;
         const started = (0, host_1.startDesktopHost)({
             client: opts.client ?? (0, mainClient_1.getMainActuatorClient)(),
             clientName: opts.client ? 'custom' : 'hub-main',
@@ -658,7 +701,22 @@ function registerComputerUse(opts = {}) {
                     }
                 },
             },
-            onStopAll: (ev) => (0, previewViewers_1.notifyPreviewStopAll)(ev),
+            onStopAll: (ev) => {
+                if (activeGeneration !== hostGeneration) {
+                    return;
+                }
+                (0, previewViewers_1.notifyPreviewStopAll)(ev);
+            },
+            onFinalScreenshots: (update) => {
+                const isTeardownPurge = host === undefined &&
+                    activeGeneration === teardownGeneration &&
+                    update.screenshots.length === 0 &&
+                    update.allowedBundleIds === undefined;
+                if (activeGeneration !== hostGeneration && !isTeardownPurge) {
+                    return;
+                }
+                (0, previewViewers_1.notifyPreviewFinalScreenshots)(update);
+            },
             // Background input (SkyLightBridge), default on for Insiders;
             // Mendel / override toggles refresh cachedBgInput + re-send Hello.
             bgInput: {
@@ -702,6 +760,9 @@ function registerComputerUse(opts = {}) {
                 log: (m) => console.log(m),
             }),
             onState: (s) => {
+                if (activeGeneration !== hostGeneration) {
+                    return;
+                }
                 lastHostState = s;
                 const active = s.agents.filter((a) => !a.stopped);
                 (0, previewViewers_1.setPreviewAgentsActive)(s.agentActive && !s.paused);
@@ -715,8 +776,15 @@ function registerComputerUse(opts = {}) {
             log: (m) => console.log(m),
         });
         host = started;
-        // P0-1A live revocation: any policy change re-sends the Hello at once.
-        unwatchAppPolicies = appPolicies().onChange(() => started.registration.onAppPoliciesChanged());
+        if (fs.existsSync(path.join(userData, 'computer_app_policies.json'))) {
+            started.syncFinalScreenshotPolicies();
+        }
+        // P0-1A live revocation: any policy change re-sends the Hello at once and
+        // syncs final-screenshot 'never' revocations and 'never' -> allow lifts.
+        unwatchAppPolicies = appPolicies().onChange(() => {
+            started.registration.onAppPoliciesChanged();
+            started.syncFinalScreenshotPolicies();
+        });
         // The Agents pane says agents wait for an unlock instead of "idle".
         unwatchScreenLock = (0, screenLock_1.watchScreenLock)(electron_1.powerMonitor, (l) => started.setScreenLocked(l));
         // main.ts's confirmed-quit path calls unregisterComputerUse() (rt P3-21):
@@ -818,6 +886,21 @@ function exitComputerFgStage() {
 async function unregisterComputerUse() {
     exitComputerFgStage();
     fgStageController = undefined;
+    const h = host;
+    const stoppingGeneration = h && hostGeneration > 0 ? hostGeneration : 0;
+    host = undefined;
+    hostGeneration++;
+    if (h) {
+        // Push a cross-conversation purge to live (`!isDestroyed()`) registered
+        // viewers before tearing down subscriptions (also clearing fallback-only
+        // renderer frames), and permit `h.stop()`'s synchronous per-conversation
+        // `clearAll()` empty purges while keeping non-empty & state updates fenced.
+        (0, previewViewers_1.notifyPreviewFinalScreenshots)({
+            rootConversationId: finalScreenshots_1.FINAL_SCREENSHOTS_ALL_ROOTS,
+            screenshots: [],
+            purgeAll: true,
+        });
+    }
     for (const cb of [...teardownHooks]) {
         try {
             cb();
@@ -826,8 +909,6 @@ async function unregisterComputerUse() {
             console.error('[ComputerUse] teardown hook failed:', err);
         }
     }
-    const h = host;
-    host = undefined;
     unwatchScreenLock?.();
     unwatchScreenLock = undefined;
     computerTray?.dispose();
@@ -841,5 +922,19 @@ async function unregisterComputerUse() {
     cachedFgScreenIndicator = false;
     cachedBgInput = false;
     cachedAxDiff = false;
-    await h?.stop();
+    rtcMissing = false;
+    (0, previewViewers_1.setPreviewAgentsActive)(false);
+    (0, previewViewers_1.setPreviewActiveAgents)([]);
+    (0, previewViewers_1.setPreviewActiveAgentScopes)([]);
+    if (h) {
+        teardownGeneration = stoppingGeneration;
+        try {
+            await h.stop();
+        }
+        finally {
+            if (teardownGeneration === stoppingGeneration) {
+                teardownGeneration = 0;
+            }
+        }
+    }
 }

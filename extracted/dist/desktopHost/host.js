@@ -39,6 +39,9 @@ const takeovers_1 = require("./takeovers");
 const appLock_1 = require("./appLock");
 const agentCursor_1 = require("./agentCursor");
 const protocol_1 = require("./protocol");
+const appTiers_1 = require("../computer/appTiers");
+const driver_1 = require("../computerActuator/driver");
+const finalScreenshots_1 = require("./finalScreenshots");
 const pairing_1 = require("./pairing");
 const rtcSender_1 = require("./rtcSender");
 const viewerHandler_1 = require("./viewerHandler");
@@ -192,7 +195,9 @@ const CURSOR_START_KINDS = new Set([
     'click',
     'click_ref',
     'double_click',
+    'triple_click',
     'right_click',
+    'middle_click',
     'ax_select',
     'ax_key',
     'ax_scroll',
@@ -367,8 +372,435 @@ function startDesktopHost(o) {
     let transport;
     let manager;
     let latestStreams = [];
+    let isScreenLocked = false;
+    let screenLockEpoch = 0;
+    let takeoverEpoch = 0;
+    let stopped = false;
     // Set once registered (the callbacks below run only afterwards).
     const ref = {};
+    const emitFinalScreenshots = (update) => {
+        safe(() => o.onFinalScreenshots?.(update), log);
+    };
+    /** Ephemeral, conversation-scoped post-control window screenshots (macOS only). */
+    const finalScreenshots = new finalScreenshots_1.FinalScreenshotStore({
+        onChange: emitFinalScreenshots,
+    });
+    /**
+     * Per-`(rootConversationId, lowerBundleId)` generation counter: invalidates
+     * any in-flight passive capture on dismiss, conversation clear, new live
+     * control of that app, takeover, or suppression.
+     */
+    const finalCaptureGens = new Map();
+    /** Actors already captured/handled via stopAgent, takeOver, or stopAll. */
+    const finalizedActors = new Set();
+    /** Bounded non-killing passive final-capture work queue. */
+    let inFlightFinalCaptures = 0;
+    const pendingFinalCaptures = [];
+    const pumpFinalCaptures = () => {
+        while (!stopped &&
+            inFlightFinalCaptures < finalScreenshots_1.MAX_CONCURRENT_FINAL_CAPTURES &&
+            pendingFinalCaptures.length > 0) {
+            const next = pendingFinalCaptures.shift();
+            if (!next) {
+                break;
+            }
+            inFlightFinalCaptures++;
+            void next()
+                .catch(() => {
+                // Best-effort passive capture: never affects control or teardown.
+            })
+                .finally(() => {
+                inFlightFinalCaptures = Math.max(0, inFlightFinalCaptures - 1);
+                pumpFinalCaptures();
+            });
+        }
+    };
+    const enqueueFinalCapture = (task) => {
+        if (stopped) {
+            return;
+        }
+        if (inFlightFinalCaptures >= finalScreenshots_1.MAX_CONCURRENT_FINAL_CAPTURES &&
+            pendingFinalCaptures.length >= finalScreenshots_1.MAX_QUEUED_FINAL_CAPTURES) {
+            // Bound pending work strictly: drop oldest queued capture when saturated.
+            pendingFinalCaptures.shift();
+        }
+        pendingFinalCaptures.push(task);
+        pumpFinalCaptures();
+    };
+    const finalSlotKey = (root, bundleId) => `${root}\n${bundleId.toLowerCase()}`;
+    const bumpFinalCaptureGen = (root, bundleId) => {
+        const key = finalSlotKey(root, bundleId);
+        const next = (finalCaptureGens.get(key) ?? 0) + 1;
+        finalCaptureGens.set(key, next);
+        if (finalCaptureGens.size > 256) {
+            const oldest = finalCaptureGens.keys().next().value;
+            if (oldest !== undefined) {
+                finalCaptureGens.delete(oldest);
+            }
+        }
+        return next;
+    };
+    const bumpFinalCaptureGensForRoot = (root) => {
+        const prefix = `${root}\n`;
+        for (const key of [...finalCaptureGens.keys()]) {
+            if (key.startsWith(prefix)) {
+                finalCaptureGens.set(key, (finalCaptureGens.get(key) ?? 0) + 1);
+            }
+        }
+    };
+    const isPolicyDeniedBundle = (bundleId) => {
+        if (!o.appPolicy) {
+            return false;
+        }
+        const lower = bundleId.toLowerCase();
+        try {
+            return o.appPolicy
+                .entries()
+                .some((entry) => entry.policy === 'never' && entry.bundleId.toLowerCase() === lower);
+        }
+        catch {
+            return true;
+        }
+    };
+    const bumpFinalCaptureGensMatching = (predicate) => {
+        for (const [key, cur] of [...finalCaptureGens.entries()]) {
+            const sep = key.indexOf('\n');
+            const lowerBundle = sep >= 0 ? key.slice(sep + 1) : '';
+            if (lowerBundle && predicate(lowerBundle)) {
+                finalCaptureGens.set(key, cur + 1);
+            }
+        }
+    };
+    /** Previous eligible `'never'`-revoked bundle IDs (lowercased -> canonical). */
+    const prevNeverPolicyBundles = new Map();
+    /** Monotonic positive safe integer revision on cross-conversation policy pushes. */
+    let nextFinalPolicyRevision = 1;
+    /** Per-actor takeover generation (bounded LRU) invalidating in-flight passive captures even after actor exit. */
+    const actorTakeoverEpochs = new Map();
+    let nextActorTakeoverEpoch = 1;
+    const bumpActorTakeoverEpoch = (actorId) => {
+        if (!actorId) {
+            return;
+        }
+        actorTakeoverEpochs.delete(actorId);
+        actorTakeoverEpochs.set(actorId, nextActorTakeoverEpoch++);
+        while (actorTakeoverEpochs.size > 128) {
+            const oldest = actorTakeoverEpochs.keys().next().value;
+            if (oldest === undefined) {
+                break;
+            }
+            actorTakeoverEpochs.delete(oldest);
+        }
+    };
+    const invalidateFinalCapturesForAppLockEvent = (m) => {
+        let scoped = false;
+        const rawActorIds = m['actor_ids'];
+        if (Array.isArray(rawActorIds)) {
+            for (const id of rawActorIds.slice(0, 32)) {
+                if (typeof id === 'string' && id.length > 0 && id.length <= 128) {
+                    bumpActorTakeoverEpoch(id);
+                    scoped = true;
+                }
+            }
+        }
+        const rawBundleId = m['bundle_id'];
+        if (typeof rawBundleId === 'string' &&
+            rawBundleId.length > 0 &&
+            rawBundleId.length <= 255) {
+            const lower = rawBundleId.toLowerCase();
+            bumpFinalCaptureGensMatching((b) => b.toLowerCase() === lower);
+            scoped = true;
+        }
+        if (!scoped) {
+            takeoverEpoch++;
+            pendingFinalCaptures.length = 0;
+        }
+    };
+    const syncFinalScreenshotPolicies = () => {
+        if (stopped) {
+            return;
+        }
+        if (!o.appPolicy) {
+            bumpFinalCaptureGensMatching((b) => !(0, finalScreenshots_1.isEligibleFinalBundleId)(b));
+            finalScreenshots.purgeMatchingBundles((b) => !(0, finalScreenshots_1.isEligibleFinalBundleId)(b));
+            return;
+        }
+        let entries;
+        try {
+            entries = o.appPolicy.entries();
+        }
+        catch {
+            // Fail closed if the policy store cannot be read: cancel all pending and
+            // in-flight captures, retain prevNeverPolicyBundles (never lifting any
+            // block), and purge both host and renderer fallback caches.
+            pendingFinalCaptures.length = 0;
+            bumpFinalCaptureGensMatching(() => true);
+            finalScreenshots.clearAll();
+            emitFinalScreenshots({
+                rootConversationId: finalScreenshots_1.FINAL_SCREENSHOTS_ALL_ROOTS,
+                screenshots: [],
+                purgeAll: true,
+            });
+            return;
+        }
+        const revokedByLower = new Map();
+        const nextNeverByLower = new Map();
+        const allowedCasingByLower = new Map();
+        for (const entry of entries) {
+            if (typeof entry.bundleId !== 'string' ||
+                !appTiers_1.BUNDLE_ID_RE.test(entry.bundleId)) {
+                continue;
+            }
+            const lower = entry.bundleId.toLowerCase();
+            const eligible = (0, finalScreenshots_1.isEligibleFinalBundleId)(entry.bundleId);
+            if (entry.policy === 'never' || !eligible) {
+                if (!revokedByLower.has(lower)) {
+                    revokedByLower.set(lower, entry.bundleId);
+                }
+                if (eligible && !nextNeverByLower.has(lower)) {
+                    nextNeverByLower.set(lower, entry.bundleId);
+                }
+            }
+            else if (!allowedCasingByLower.has(lower)) {
+                allowedCasingByLower.set(lower, entry.bundleId);
+            }
+        }
+        const reallowedList = [];
+        for (const [lower, prevBundleId] of prevNeverPolicyBundles) {
+            if (revokedByLower.has(lower)) {
+                continue;
+            }
+            const candidate = allowedCasingByLower.get(lower) ?? prevBundleId;
+            if ((0, finalScreenshots_1.isEligibleFinalBundleId)(candidate)) {
+                reallowedList.push(candidate);
+            }
+        }
+        prevNeverPolicyBundles.clear();
+        for (const [lower, bundleId] of nextNeverByLower) {
+            prevNeverPolicyBundles.set(lower, bundleId);
+        }
+        const isRevoked = (bundleId) => !(0, finalScreenshots_1.isEligibleFinalBundleId)(bundleId) ||
+            revokedByLower.has(bundleId.toLowerCase());
+        bumpFinalCaptureGensMatching(isRevoked);
+        finalScreenshots.purgeMatchingBundles(isRevoked);
+        // Broadcast authoritative `'never' -> allowed` transitions (strictly
+        // eligible, non-denied bundle IDs) and all active `'never'`/denied bundle
+        // IDs under one monotonic `policyRevision` (revocations emitted last so
+        // `'never'` always wins fail-closed).
+        const revokedList = [...revokedByLower.values()];
+        if (reallowedList.length === 0 && revokedList.length === 0) {
+            return;
+        }
+        const policyRevision = nextFinalPolicyRevision++;
+        for (let i = 0; i < reallowedList.length; i += finalScreenshots_1.MAX_SUPPRESSED_BUNDLE_BATCH) {
+            emitFinalScreenshots({
+                rootConversationId: finalScreenshots_1.FINAL_SCREENSHOTS_ALL_ROOTS,
+                screenshots: [],
+                allowedBundleIds: reallowedList.slice(i, i + finalScreenshots_1.MAX_SUPPRESSED_BUNDLE_BATCH),
+                policyRevision,
+            });
+        }
+        for (let i = 0; i < revokedList.length; i += finalScreenshots_1.MAX_SUPPRESSED_BUNDLE_BATCH) {
+            emitFinalScreenshots({
+                rootConversationId: finalScreenshots_1.FINAL_SCREENSHOTS_ALL_ROOTS,
+                screenshots: [],
+                suppressedBundleIds: revokedList.slice(i, i + finalScreenshots_1.MAX_SUPPRESSED_BUNDLE_BATCH),
+                policyRevision,
+            });
+        }
+    };
+    const isStreamSuppressedForFinal = (actorId, bundleId) => {
+        const lower = bundleId.toLowerCase();
+        for (const s of latestStreams) {
+            if (s.mode !== 'window') {
+                continue;
+            }
+            if (s.actorId && s.actorId !== actorId) {
+                continue;
+            }
+            if (s.bundleId.toLowerCase() !== lower &&
+                s.appId.toLowerCase() !== lower) {
+                continue;
+            }
+            if (s.state === 'minimized') {
+                return true;
+            }
+            if (s.state === 'redacted' &&
+                s.redactReason !== protocol_1.REDACT_STARTING &&
+                s.redactReason !== 'hold') {
+                return true;
+            }
+        }
+        return false;
+    };
+    const isActivelyControlledByOther = (root, bundleId, finishingActorId) => {
+        if (!previews || !latest || userStopped) {
+            return false;
+        }
+        const lower = bundleId.toLowerCase();
+        const activeByActor = new Map(latest.agents
+            .filter((a) => a.actor.id !== finishingActorId &&
+            !a.stopped &&
+            a.rootConversationId === root)
+            .map((a) => [a.actor.id, a]));
+        if (activeByActor.size === 0) {
+            return false;
+        }
+        return previews
+            .previewTargets()
+            .some((t) => t.mode === 'window' &&
+            t.appId.toLowerCase() === lower &&
+            activeByActor.has(t.actorId));
+    };
+    /**
+     * Schedules non-activating, zero-focus-steal passive `window_screenshot`
+     * captures for `agent`'s controlled window targets right before its targets
+     * and app locks are released (`completed` / `stopped`).
+     *
+     * Safety & privacy invariants:
+     * - Never blocks lock release, preview teardown, or `stop` / `stopAll`.
+     * - Uses non-killing `{softTimeout: true, onlyIfRunning: true}` calls with
+     *   bounded concurrency, bounded queue depth, and a bounded per-release
+     *   aggregate deadline so a slow capture never `SIGKILL`s the shared helper.
+     * - Strictly gated on the helper's `passive_window_screenshot >= 1` probe
+     *   capability so older helpers never receive an ignored `passive: true`.
+     * - On `outcome === 'takeover'`, never issues a new post-takeover
+     *   `window_screenshot` RPC (still purges/suppresses any tainted target and
+     *   cancels in-flight captures; any clean unredacted pre-takeover frame
+     *   already cached by the open live preview stays labeled stopped).
+     * - Never captures display-only foreground targets, hard-denied apps,
+     *   browsers, `'never'`-policy apps, redacted/minimized streams,
+     *   secure-field sessions, or while the screen is locked.
+     */
+    const captureFinalScreenshotsForActor = (agent, outcome, sharedReleaseDeadlineMs) => {
+        if (!previews || !agent || stopped) {
+            return;
+        }
+        const actorId = agent.actor.id;
+        if (finalizedActors.has(actorId)) {
+            return;
+        }
+        finalizedActors.add(actorId);
+        while (finalizedActors.size > 128) {
+            const oldest = finalizedActors.keys().next().value;
+            if (oldest === undefined) {
+                break;
+            }
+            finalizedActors.delete(oldest);
+        }
+        const root = agent.rootConversationId;
+        if (!(0, finalScreenshots_1.isFinalRootConversationId)(root)) {
+            return;
+        }
+        const actorTargets = previews
+            .previewTargets()
+            .filter((t) => t.actorId === actorId && t.mode === 'window')
+            .slice(0, finalScreenshots_1.MAX_FINAL_APPS_PER_CONVERSATION);
+        if (actorTargets.length === 0) {
+            return;
+        }
+        const finishedAtMs = Date.now();
+        const releaseDeadlineMs = sharedReleaseDeadlineMs ??
+            finishedAtMs + finalScreenshots_1.FINAL_SCREENSHOT_RELEASE_BUDGET_MS;
+        const lockEpochAtStart = screenLockEpoch;
+        const takeoverEpochAtStart = takeoverEpoch;
+        const actorTakeoverEpochAtStart = actorTakeoverEpochs.get(actorId) ?? 0;
+        const fallbackAppName = agent.appName;
+        // Process oldest -> newest so newest ends up first in `get(root)`.
+        for (const target of [...actorTargets].reverse()) {
+            const bundleId = target.appId;
+            const slotKey = finalSlotKey(root, bundleId);
+            const gen = bumpFinalCaptureGen(root, bundleId);
+            const suppressed = isScreenLocked ||
+                !(0, finalScreenshots_1.isEligibleFinalBundleId)(bundleId) ||
+                !(0, finalScreenshots_1.isAllowedByPolicyArgs)(bundleId, target.policyArgs) ||
+                isPolicyDeniedBundle(bundleId) ||
+                previews.isFinalCaptureSuppressed(actorId, bundleId) ||
+                isStreamSuppressedForFinal(actorId, bundleId);
+            if (suppressed) {
+                finalScreenshots.suppress(root, bundleId);
+                continue;
+            }
+            // Never trigger a fresh `window_screenshot` after user takeover: the
+            // user has reclaimed control and may already be viewing or typing
+            // sensitive content. Also skips when the helper isn't running or has
+            // already probed without `passive_window_screenshot`.
+            if (outcome === 'takeover' ||
+                helper.running === false ||
+                previews.passiveWindowScreenshotState() === 'unsupported') {
+                continue;
+            }
+            const args = {
+                app: bundleId,
+                actor: { id: actorId },
+                ...(target.windowId ? { window_id: target.windowId } : {}),
+                ...target.policyArgs,
+                passive: true,
+                inline: true,
+                max_long_edge_px: finalScreenshots_1.FINAL_SCREENSHOT_LONG_EDGE_PX,
+            };
+            enqueueFinalCapture(async () => {
+                const isSuperseded = () => stopped ||
+                    finalCaptureGens.get(slotKey) !== gen ||
+                    takeoverEpoch !== takeoverEpochAtStart ||
+                    (actorTakeoverEpochs.get(actorId) ?? 0) !==
+                        actorTakeoverEpochAtStart ||
+                    isActivelyControlledByOther(root, bundleId, actorId);
+                const checkLateSuppression = () => {
+                    if (isScreenLocked ||
+                        screenLockEpoch !== lockEpochAtStart ||
+                        isPolicyDeniedBundle(bundleId)) {
+                        finalScreenshots.suppress(root, bundleId);
+                        return true;
+                    }
+                    return false;
+                };
+                if (isSuperseded() || checkLateSuppression()) {
+                    return;
+                }
+                let remainingMs = releaseDeadlineMs - Date.now();
+                if (remainingMs <= 0) {
+                    return;
+                }
+                if (previews.passiveWindowScreenshotState() !== 'supported') {
+                    const supported = await previews.ensurePassiveWindowScreenshot(Math.min(finalScreenshots_1.FINAL_SCREENSHOT_TIMEOUT_MS, remainingMs));
+                    if (!supported || isSuperseded() || checkLateSuppression()) {
+                        return;
+                    }
+                    remainingMs = releaseDeadlineMs - Date.now();
+                    if (remainingMs <= 0) {
+                        return;
+                    }
+                }
+                const rpcTimeoutMs = Math.max(1, Math.min(finalScreenshots_1.FINAL_SCREENSHOT_TIMEOUT_MS, remainingMs));
+                const reply = await helper.call('window_screenshot', args, rpcTimeoutMs, {
+                    softTimeout: true,
+                    onlyIfRunning: true,
+                });
+                if (isSuperseded() || checkLateSuppression()) {
+                    return;
+                }
+                if (!reply.ok) {
+                    if ((0, finalScreenshots_1.isSuppressionRefusal)(reply)) {
+                        finalScreenshots.suppress(root, bundleId);
+                    }
+                    return;
+                }
+                const shot = (0, finalScreenshots_1.finalScreenshotFromHelperReply)({
+                    rootConversationId: root,
+                    actorId,
+                    requestedBundleId: bundleId,
+                    fallbackAppName,
+                    outcome,
+                    finishedAtMs,
+                    reply,
+                });
+                if (shot) {
+                    finalScreenshots.record(shot);
+                }
+            });
+        }
+    };
     const syncPreview = () => {
         if (!manager || !latest) {
             return;
@@ -391,6 +823,8 @@ function startDesktopHost(o) {
             : a), latest.paused);
     };
     const stopAgent = (actorId) => {
+        const agent = latest?.agents.find((a) => a.actor.id === actorId);
+        captureFinalScreenshotsForActor(agent, 'stopped');
         takeovers.end(actorId);
         // C13b per-agent stop: that agent's batches answer AGENT_STOPPED (also
         // after its lease ends); other agents continue.
@@ -437,8 +871,11 @@ function startDesktopHost(o) {
         if (agent.stopped) {
             return;
         }
-        // Take over stops the computer subagent immediately (no Pause/Resume or
-        // Hand back state); if the user wants to resume, they prompt the main agent.
+        // Take over stops the computer subagent immediately without snapping any
+        // post-takeover `window_screenshot` (and cancels in-flight captures for the
+        // actor and its windows while still purging suppressed targets).
+        bumpActorTakeoverEpoch(actorId);
+        captureFinalScreenshotsForActor(agent, 'takeover');
         takeovers.end(actorId);
         if (ref.reg?.takeOverAgent) {
             ref.reg.takeOverAgent(actorId);
@@ -520,9 +957,18 @@ function startDesktopHost(o) {
         log(`[DesktopHost] handBack(${actorId}) ignored (Take over stops the agent; prompt the main agent to resume)`);
     };
     const stopAll = async (detail, source = 'viewer') => {
-        const stoppedAgents = agentsView().filter((a) => !a.stopped).length;
+        const activeAgents = agentsView().filter((a) => !a.stopped);
+        const stoppedAgents = activeAgents.length;
+        const captureCandidates = activeAgents.filter((a) => !finalizedActors.has(a.actor.id));
+        const releaseDeadlineMs = Date.now() + finalScreenshots_1.FINAL_SCREENSHOT_RELEASE_BUDGET_MS;
+        // Set `userStopped = true` before queuing captures so co-active agents
+        // sharing the same app do not cancel each other via
+        // `isActivelyControlledByOther` (the last candidate's slot gen wins).
         userStopped = true;
         takeovers.clear();
+        for (const agent of captureCandidates) {
+            captureFinalScreenshotsForActor(agent, 'stopped', releaseDeadlineMs);
+        }
         syncPreview();
         appLock.sync();
         await ref.reg?.stop(detail);
@@ -590,8 +1036,8 @@ function startDesktopHost(o) {
         const slots = (0, protocol_1.clampVideoSlots)(p.maxSlots ?? protocol_1.DEFAULT_VIDEO_SLOTS);
         sender = new rtcSender_1.RtcSender(transport, {
             onControl,
-            onDemand: (local, roots) => {
-                manager?.setDemand(local, roots);
+            onDemand: (local, roots, viewerCap, configGen) => {
+                manager?.setDemand(local, roots, viewerCap, configGen);
             },
             onNeedKeyframe: () => manager?.requestKeyframes(),
             onStreamKeyframe: (id) => manager?.requestKeyframe(id),
@@ -683,14 +1129,28 @@ function startDesktopHost(o) {
             // Agents that left the lease no longer get a preview.
             if (latest) {
                 const now = new Set(s.agents.map((a) => a.actor.id));
+                const endedByStop = userStopped || stopLikePause(s);
+                const endedByTakeover = !endedByStop && s.paused && s.pauseCause === 'user_takeover';
                 for (const a of latest.agents) {
                     if (now.has(a.actor.id)) {
                         continue;
                     }
                     // A taken-over agent returned on AGENT_STOPPED: its tile stays.
                     if (!takeovers.leftLease(a)) {
+                        const outcome = endedByTakeover
+                            ? 'takeover'
+                            : a.stopped || endedByStop
+                                ? 'stopped'
+                                : 'completed';
+                        captureFinalScreenshotsForActor(a, outcome);
+                        finalizedActors.delete(a.actor.id);
                         previews?.forgetPreviewTargets(a.actor.id);
                     }
+                }
+            }
+            for (const a of s.agents) {
+                if (!a.stopped) {
+                    finalizedActors.delete(a.actor.id);
                 }
             }
             for (const a of raw.agents) {
@@ -753,7 +1213,34 @@ function startDesktopHost(o) {
     // holds none, so it gets the set again. Take over on a lock panel is the
     // tile's per-agent takeover for each agent there, then the app comes
     // forward for the user (as the card's "Take over myself").
-    previews?.onPreviewTargets(() => appLock.sync());
+    previews?.onPreviewTargets(() => {
+        // Invalidate any stale in-flight final screenshot capture when a live
+        // (non-finalized) agent resumes controlling an app in the same conversation.
+        if (latest && !userStopped) {
+            const rootByActor = new Map(latest.agents
+                .filter((a) => !a.stopped &&
+                !finalizedActors.has(a.actor.id) &&
+                (0, finalScreenshots_1.isFinalRootConversationId)(a.rootConversationId))
+                .map((a) => [a.actor.id, a.rootConversationId]));
+            for (const t of previews.previewTargets()) {
+                if (t.mode !== 'window') {
+                    continue;
+                }
+                const root = rootByActor.get(t.actorId);
+                if (root) {
+                    bumpFinalCaptureGen(root, t.appId);
+                    finalScreenshots.dropIfPresent(root, t.appId);
+                }
+            }
+        }
+        appLock.sync();
+    });
+    // Physical user input takeover immediately invalidates any in-flight passive
+    // final screenshot so no post-takeover frame can ever be retained.
+    helper.onTakeover(() => {
+        takeoverEpoch++;
+        pendingFinalCaptures.length = 0;
+    });
     helper.onReady(() => {
         appLock.resend();
         cursorColors.resend();
@@ -762,6 +1249,9 @@ function startDesktopHost(o) {
         appLock.markFgStageSkipped();
     });
     helper.onEvent('app_lock_takeover', (m) => {
+        // Invalidate any queued or in-flight passive captures for the taken-over
+        // actor(s) and bundle even if the actor already exited `latest.agents`.
+        invalidateFinalCapturesForAppLockEvent(m);
         (0, appLock_1.handleAppLockTakeover)(m, {
             agents: latest?.agents ?? [],
             takeOver,
@@ -803,7 +1293,65 @@ function startDesktopHost(o) {
             },
         }
         : undefined;
-    let stopped = false;
+    const openFinishedApp = async (rootConversationId, bundleId) => {
+        if (stopped || !previews) {
+            return { ok: false, reason: 'unavailable' };
+        }
+        if (!(0, finalScreenshots_1.isFinalRootConversationId)(rootConversationId) ||
+            typeof bundleId !== 'string' ||
+            bundleId.length === 0) {
+            return { ok: false, reason: 'invalid_request' };
+        }
+        if (!(0, finalScreenshots_1.isEligibleFinalBundleId)(bundleId) || isPolicyDeniedBundle(bundleId)) {
+            if (appTiers_1.BUNDLE_ID_RE.test(bundleId)) {
+                finalScreenshots.suppress(rootConversationId, bundleId);
+            }
+            return { ok: false, reason: 'denied' };
+        }
+        if (isScreenLocked) {
+            return { ok: false, reason: 'screen_locked' };
+        }
+        const controlled = finalScreenshots.controlledBundleId(rootConversationId, bundleId);
+        if (!controlled) {
+            return { ok: false, reason: 'not_controlled' };
+        }
+        if (isPolicyDeniedBundle(controlled)) {
+            finalScreenshots.suppress(rootConversationId, controlled);
+            return { ok: false, reason: 'denied' };
+        }
+        // Never disturb an app currently controlled by an active running agent
+        // (including in another conversation).
+        const activeActors = new Set((latest?.agents ?? []).filter((a) => !a.stopped).map((a) => a.actor.id));
+        if (activeActors.size > 0 &&
+            previews
+                .previewTargets()
+                .some((t) => t.mode === 'window' &&
+                t.appId.toLowerCase() === controlled.toLowerCase() &&
+                activeActors.has(t.actorId))) {
+            return { ok: false, reason: 'unavailable' };
+        }
+        try {
+            await previews.focusApp(controlled, { noLaunch: true });
+            return { ok: true };
+        }
+        catch (err) {
+            const code = err instanceof driver_1.ComputerDriverError ? err.code : undefined;
+            if (code === 'APP_DENIED' ||
+                code === 'APP_NOT_ALLOWED' ||
+                code === 'APP_BLOCKED_BY_USER') {
+                finalScreenshots.suppress(rootConversationId, controlled);
+                return { ok: false, reason: 'denied' };
+            }
+            if (code === 'SCREEN_LOCKED') {
+                return { ok: false, reason: 'screen_locked' };
+            }
+            log(`[DesktopHost] openFinishedApp(${controlled}) failed: ${String(err)}`);
+            if (code === 'SCREEN_CHANGED') {
+                return { ok: false, reason: 'not_running' };
+            }
+            return { ok: false, reason: 'unavailable' };
+        }
+    };
     return {
         registration,
         helper,
@@ -815,14 +1363,46 @@ function startDesktopHost(o) {
         stopAll,
         resume,
         revokeViewerDevice: (id) => viewer?.revokeDevice(id) ?? false,
-        setScreenLocked: (l) => sender?.setScreenLocked(l),
+        setScreenLocked: (l) => {
+            if (l !== isScreenLocked) {
+                isScreenLocked = l;
+                if (l) {
+                    screenLockEpoch++;
+                }
+            }
+            sender?.setScreenLocked(l);
+        },
         syncAppLocks: () => appLock.sync(),
+        getFinalScreenshots: (root) => finalScreenshots.get(root),
+        dismissFinalScreenshots: (root, bundleId) => {
+            if ((0, finalScreenshots_1.isFinalRootConversationId)(root)) {
+                if (bundleId === undefined) {
+                    bumpFinalCaptureGensForRoot(root);
+                }
+                else if (typeof bundleId === 'string' && bundleId) {
+                    bumpFinalCaptureGen(root, bundleId);
+                }
+            }
+            finalScreenshots.dismiss(root, bundleId);
+        },
+        clearConversationFinalScreenshots: (root) => {
+            if ((0, finalScreenshots_1.isFinalRootConversationId)(root)) {
+                bumpFinalCaptureGensForRoot(root);
+            }
+            finalScreenshots.clearConversation(root);
+        },
+        syncFinalScreenshotPolicies,
+        openFinishedApp,
         stop: async () => {
             if (stopped) {
                 return;
             }
             stopped = true;
             clearInterval(killTimer);
+            pendingFinalCaptures.length = 0;
+            finalCaptureGens.clear();
+            finalizedActors.clear();
+            finalScreenshots.clearAll();
             takeovers.clear();
             activities.clear();
             appLock.stop();

@@ -1497,7 +1497,7 @@ function buildCableAborterKey(requestId, senderId) {
 }
 /**
  * Records a user-activation timestamp (`input-event` / `before-input-event`)
- * for a `<webview>` `WebContents` ID.
+ * for a browser guest `WebContents` ID.
  */
 function recordWebviewUserActivation(senderId, now = Date.now()) {
     lastInputTimestampBySender.set(senderId, now);
@@ -1505,7 +1505,7 @@ function recordWebviewUserActivation(senderId, now = Date.now()) {
 const MODAL_DIALOG_WIDTH = 448;
 const MODAL_DIALOG_DEFAULT_HEIGHT = 496;
 const MODAL_TOP_OFFSET_PX = 12;
-function createDefaultModalWindow(rpId, qrSvg, parentWindow, onUserClosed, webviewOffsetInParent) {
+function createDefaultModalWindow(rpId, qrSvg, parentWindow, onUserClosed) {
     let programmaticClose = false;
     let currentHeight = MODAL_DIALOG_DEFAULT_HEIGHT;
     const validParent = parentWindow && !parentWindow.isDestroyed() ? parentWindow : undefined;
@@ -1519,18 +1519,9 @@ function createDefaultModalWindow(rpId, qrSvg, parentWindow, onUserClosed, webvi
         if (!contentBounds) {
             return null;
         }
-        const anchorX = webviewOffsetInParent && webviewOffsetInParent.width > 0
-            ? contentBounds.x + webviewOffsetInParent.x
-            : contentBounds.x;
-        const anchorY = webviewOffsetInParent && webviewOffsetInParent.height > 0
-            ? contentBounds.y + webviewOffsetInParent.y
-            : contentBounds.y;
-        const anchorWidth = webviewOffsetInParent && webviewOffsetInParent.width > 0
-            ? webviewOffsetInParent.width
-            : contentBounds.width;
-        const x = Math.round(anchorX + (anchorWidth - MODAL_DIALOG_WIDTH) / 2);
-        const maxY = Math.max(anchorY, contentBounds.y + contentBounds.height - dialogHeight - 8);
-        const y = Math.min(Math.round(anchorY + MODAL_TOP_OFFSET_PX), maxY);
+        const x = Math.round(contentBounds.x + (contentBounds.width - MODAL_DIALOG_WIDTH) / 2);
+        const maxY = Math.max(contentBounds.y, contentBounds.y + contentBounds.height - dialogHeight - 8);
+        const y = Math.min(Math.round(contentBounds.y + MODAL_TOP_OFFSET_PX), maxY);
         return { x, y };
     };
     const initialPos = computePosition(currentHeight);
@@ -1539,6 +1530,7 @@ function createDefaultModalWindow(rpId, qrSvg, parentWindow, onUserClosed, webvi
         height: currentHeight,
         ...(initialPos ? { x: initialPos.x, y: initialPos.y } : {}),
         useContentSize: true,
+        // eslint-disable-next-line no-restricted-syntax -- tab-modal WebAuthn dialog with its own dismiss controls
         frame: false,
         transparent: true,
         hasShadow: true,
@@ -1616,6 +1608,7 @@ function createDefaultModalWindow(rpId, qrSvg, parentWindow, onUserClosed, webvi
         }
     });
     const html = buildCableQrModalHtml(rpId, qrSvg);
+    // eslint-disable-next-line no-restricted-syntax -- tab-modal WebAuthn dialog with its own dismiss controls
     void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
     return {
         updateStatus(statusText) {
@@ -1753,7 +1746,7 @@ async function performCableGetAssertion(request, origin, deps) {
             const createModal = deps?.createModalWindow ?? createDefaultModalWindow;
             modal = createModal(rpId, qrSvg, deps?.parentWindow, () => {
                 fail(new Error('[NotAllowedError] Passkey sign-in cancelled by user'));
-            }, deps?.webviewOffsetInParent);
+            });
         }
         const startTunnelForEid = (components) => {
             if (tunnelStarted || settled) {
@@ -1920,20 +1913,21 @@ async function performCableGetAssertion(request, origin, deps) {
 }
 let cableIpcRegistered = false;
 /**
- * Returns `'webview'` for `<webview>` guests, the tab state for registered
- * `WebContentsView` tabs, or `null` for senders that may not use `caBLEv2`.
+ * Returns the tab state for registered `WebContentsView` built-in browser
+ * tabs, or `null` for senders that may not use `caBLEv2` (including `<webview>`
+ * guests).
  */
 function resolveCableBrowserGuest(sender, resolveWcvTab) {
     if (!sender || typeof sender.getType !== 'function') {
         return null;
     }
     if (sender.getType() === 'webview') {
-        return 'webview';
+        return null;
     }
     return resolveWcvTab?.(sender.id) ?? null;
 }
 /**
- * Registers main-process IPC handlers for `<webview>` `caBLEv2` WebAuthn
+ * Registers main-process IPC handlers for built-in browser `caBLEv2` WebAuthn
  * assertions. Safe to call multiple times (idempotent).
  */
 function registerCableWebAuthnIpcHandlers(options) {
@@ -1981,20 +1975,19 @@ function registerCableWebAuthnIpcHandlers(options) {
         }
         if (typeof sender.getVisibilityState === 'function' &&
             sender.getVisibilityState() === 'hidden') {
-            throw new Error('[NotAllowedError] WebAuthn caBLEv2 requires a visible <webview>');
+            throw new Error('[NotAllowedError] WebAuthn caBLEv2 requires a visible browser tab');
         }
         // Parked `WebContentsView` tabs stay attached and report `visible`, so
         // consult the registry: a hidden or agent-driven tab must not open a QR
         // prompt over the tab the user is looking at.
-        if (browserGuest !== 'webview' &&
-            (!browserGuest.visible || browserGuest.isAgentStepActive)) {
+        if (!browserGuest.visible || browserGuest.isAgentStepActive) {
             throw new Error('[NotAllowedError] WebAuthn caBLEv2 requires the visible, user-controlled browser tab');
         }
         const isFocused = typeof sender.isFocused === 'function' ? sender.isFocused() : true;
         const lastInputAt = lastInputTimestampBySender.get(sender.id) ?? 0;
         const hasRecentInput = Date.now() - lastInputAt <= USER_ACTIVATION_WINDOW_MS;
         if (!isFocused && !hasRecentInput) {
-            throw new Error('[NotAllowedError] WebAuthn caBLEv2 requires a focused <webview> or recent user interaction');
+            throw new Error('[NotAllowedError] WebAuthn caBLEv2 requires a focused browser tab or recent user interaction');
         }
         const senderId = sender.id;
         if (activeSenderCeremonies.has(senderId)) {
@@ -2016,82 +2009,15 @@ function registerCableWebAuthnIpcHandlers(options) {
             sender.on('did-navigate', abortCeremony);
         }
         try {
-            const hostContents = sender.hostWebContents ?? sender;
-            const isPopupWindow = (w) => Boolean(w &&
-                w
-                    .__isWebviewPopupWindow);
-            const fromHost = typeof electron_1.BrowserWindow.fromWebContents === 'function'
-                ? electron_1.BrowserWindow.fromWebContents(hostContents)
-                : null;
             // Static `BrowserWindow` focus/list lookups never return the Hub's
-            // `BaseWindow`, so fall back through the Hub window registry.
-            const parentWindow = (fromHost && !isPopupWindow(fromHost) ? fromHost : null) ??
-                (0, utils_1.resolveHubWindowFromWebContents)(sender) ??
+            // `BaseWindow`, so resolve through the Hub window registry.
+            const parentWindow = (0, utils_1.resolveHubWindowFromWebContents)(sender) ??
                 (0, utils_1.getFocusedHubWindow)() ??
                 (0, utils_1.getHubWindows)()[0] ??
                 null;
-            let webviewOffsetInParent = null;
-            if (sender.hostWebContents &&
-                (typeof sender.hostWebContents.isDestroyed !== 'function' ||
-                    !sender.hostWebContents.isDestroyed()) &&
-                typeof sender.hostWebContents.executeJavaScript === 'function') {
-                try {
-                    const guestId = Number(sender.id);
-                    const probe = (await sender.hostWebContents.executeJavaScript(`(() => {
-                const wvs = Array.from(document.querySelectorAll('webview'));
-                const target = wvs.find((w) => {
-                  try {
-                    return typeof w.getWebContentsId === 'function' && w.getWebContentsId() === ${guestId};
-                  } catch {
-                    return false;
-                  }
-                });
-                if (!target) {
-                  return { found: false, hidden: true, x: 0, y: 0, width: 0, height: 0 };
-                }
-                const cs = getComputedStyle(target);
-                const r = target.getBoundingClientRect();
-                const hidden =
-                  cs.display === 'none' ||
-                  cs.visibility === 'hidden' ||
-                  r.width <= 0 ||
-                  r.height <= 0;
-                return {
-                  found: true,
-                  hidden,
-                  x: Math.round(r.left),
-                  y: Math.round(r.top),
-                  width: Math.round(r.width),
-                  height: Math.round(r.height),
-                };
-              })()`));
-                    if (!probe ||
-                        probe.found === false ||
-                        probe.hidden === true ||
-                        probe.width <= 0 ||
-                        probe.height <= 0) {
-                        throw new Error('[NotAllowedError] WebAuthn caBLEv2 requires a visible <webview>');
-                    }
-                    webviewOffsetInParent = {
-                        x: probe.x,
-                        y: probe.y,
-                        width: probe.width,
-                        height: probe.height,
-                    };
-                }
-                catch (err) {
-                    if (err instanceof Error &&
-                        err.message.startsWith('[NotAllowedError]')) {
-                        throw err;
-                    }
-                    // Fall back to centering within parentWindow content bounds only if
-                    // hostWebContents.executeJavaScript threw an unexpected IPC error.
-                }
-            }
             return await runAssertion(request, origin, {
                 senderId,
                 parentWindow,
-                webviewOffsetInParent,
                 isHeadless: process.env.ELECTRON_OZONE_PLATFORM_HINT === 'headless',
             });
         }

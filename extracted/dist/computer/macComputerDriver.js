@@ -5,6 +5,7 @@ exports.geometryOf = geometryOf;
 exports.focusedOf = focusedOf;
 exports.windowOf = windowOf;
 exports.actorArgs = actorArgs;
+exports.mouseOutcomeOf = mouseOutcomeOf;
 exports.boundsOf = boundsOf;
 exports.policyArgs = policyArgs;
 exports.gateArgs = gateArgs;
@@ -324,7 +325,7 @@ const CROP_REASONS = new Set([
 /** The helper op and args of a pointer action. */
 function mouseOp(a) {
     const r = mouseOpOf(a);
-    const w = a.type === 'move' ? undefined : a.window;
+    const w = a.window;
     if (w) {
         // Window-scoped coordinates: the helper re-reads the window, checks it
         // and maps the points onto its live frame (WindowClick.swift).
@@ -338,15 +339,39 @@ function mouseOp(a) {
 function mouseOpOf(a) {
     switch (a.type) {
         case 'click': {
-            const op = a.button === 'right'
-                ? 'right_click'
-                : a.clickCount === 2
-                    ? 'double_click'
-                    : 'click';
-            return { op, args: { x: a.x, y: a.y, modifiers: [...(a.modifiers ?? [])] } };
+            let op = 'click';
+            if (a.button === 'right') {
+                op = 'right_click';
+            }
+            else if (a.button === 'middle') {
+                op = 'middle_click';
+            }
+            else if (a.clickCount === 3) {
+                op = 'triple_click';
+            }
+            else if (a.clickCount === 2) {
+                op = 'double_click';
+            }
+            return {
+                op,
+                args: {
+                    x: a.x,
+                    y: a.y,
+                    ...(a.holdMs && a.holdMs > 0 ? { hold_ms: a.holdMs } : {}),
+                    modifiers: [...(a.modifiers ?? [])],
+                },
+            };
         }
         case 'move':
-            return { op: 'move', args: { x: a.x, y: a.y } };
+            return {
+                op: 'move',
+                args: {
+                    x: a.x,
+                    y: a.y,
+                    ...(a.modifiers?.length ? { modifiers: [...a.modifiers] } : {}),
+                    ...(a.holdMs && a.holdMs > 0 ? { hold_ms: a.holdMs } : {}),
+                },
+            };
         case 'drag':
             return {
                 op: 'drag',
@@ -360,6 +385,7 @@ function mouseOpOf(a) {
                     ...(a.viaPoints?.length
                         ? { via: a.viaPoints.map((pt) => [pt.x, pt.y]) }
                         : {}),
+                    ...(a.holdMs && a.holdMs > 0 ? { hold_ms: a.holdMs } : {}),
                     modifiers: [...(a.modifiers ?? [])],
                 },
             };
@@ -415,9 +441,12 @@ const UNSUPPORTED_FALLBACKS = new Set([
     'ASK_USER',
     'WAIT_FOR_USER',
 ]);
-/** Any window-scoped click, drag, or scroll eligible for background-first M4. */
+/** Any window-scoped click, move (hover), drag, or scroll eligible for background-first M4. */
 function windowPointerInBackground(a) {
-    return ((a.type === 'click' || a.type === 'drag' || a.type === 'scroll') &&
+    return ((a.type === 'click' ||
+        a.type === 'move' ||
+        a.type === 'drag' ||
+        a.type === 'scroll') &&
         !!a.window);
 }
 /**
@@ -437,11 +466,37 @@ const BG_POINTER_FALLBACK_REASONS = new Set([
     'TARGET_COVERED',
     'SHOW_MENU_ONLY',
 ]);
+function isHoverOccludedError(de) {
+    const code = (de.unsupported?.code ?? '').split(':')[0].toLowerCase();
+    return code === 'hover_occluded' || de.reason === 'HOVER_OCCLUDED';
+}
+function isRetryOnlyEscalationCode(code) {
+    const base = (code ?? '').split(':')[0].toLowerCase();
+    return base === 'not_focused' || base.startsWith('covered_');
+}
 function rethrowBgFallbackError(err) {
+    if (err instanceof driver_1.ComputerDriverError && isHoverOccludedError(err)) {
+        const u = err.unsupported;
+        throw new driver_1.ComputerDriverError('ACTION_FAILED', err.message, {
+            appId: err.appId,
+            reason: 'HOVER_OCCLUDED',
+            unsupported: {
+                reason: u?.reason ?? 'TARGET_COVERED',
+                fallback: u?.fallback === 'ASK_USER' || u?.fallback === 'WAIT_FOR_USER'
+                    ? u.fallback
+                    : 'FOREGROUND_STEP',
+                code: u?.code || 'hover_occluded',
+                ref: u?.ref ?? '',
+            },
+        });
+    }
     if (windowBgPointerFallsBack(err)) {
         const de = err;
         const u = de.unsupported;
-        const fallback = u?.fallback && u.fallback !== 'NONE' ? u.fallback : 'FOREGROUND_STEP';
+        const defaultFallback = isRetryOnlyEscalationCode(u?.code)
+            ? 'RESNAPSHOT'
+            : 'FOREGROUND_STEP';
+        const fallback = u?.fallback && u.fallback !== 'NONE' ? u.fallback : defaultFallback;
         throw new driver_1.ComputerDriverError('ACTION_FAILED', de.message, {
             appId: de.appId,
             reason: de.reason ?? 'ACTION_NOT_SUPPORTED',
@@ -639,7 +694,9 @@ const FOREGROUND_OPS = new Set([
     'screenshot',
     'click',
     'double_click',
+    'triple_click',
     'right_click',
+    'middle_click',
     'move',
     'drag',
     'scroll',
@@ -656,6 +713,7 @@ const WINDOW_OPS = new Set([
     'ax_scroll',
     'ax_key',
     'ax_type',
+    'ax_menu',
     'window_screenshot',
     'click_ref',
     'window_click',
@@ -706,8 +764,18 @@ class MacComputerSurfaceDriver {
         this.gateSupported = false;
         /** The helper's probe reported fg_restore (foreground batch restores). */
         this.fgRestoreSupported = false;
+        /**
+         * Running helper's probe capability for fail-closed passive post-control
+         * `window_screenshot` (`passive_window_screenshot >= 1`).
+         */
+        this.passiveShotSupport = 'unknown';
+        this.passiveShotProbeInFlight = null;
+        /** Coalesces concurrent prewarm() triggers and stops late warmups on dispose. */
+        this.prewarmInFlight = null;
+        this.disposed = false;
         this.executorListeners = new Set();
         this.capabilityListeners = new Set();
+        this.windowBoundsListeners = new Set();
         /** Preview targets by "<actor>\n<mode>\n<app>", insertion = recency. */
         this.targets = new Map();
         this.targetListeners = new Set();
@@ -715,6 +783,7 @@ class MacComputerSurfaceDriver {
         this.now = () => Date.now();
         /** Set once the helper reported the bridge degraded (for this session). */
         this.bgInputDegraded = false;
+        this.suppressedFinalCaptures = new Map();
         helper.onTakeover((ev) => {
             const e = { reason: ev.reason, observedAtMs: ev.observed_at_unix_ms };
             for (const l of [...this.inputListeners]) {
@@ -722,7 +791,30 @@ class MacComputerSurfaceDriver {
             }
         });
         helper.onReady(() => this.emitExecutor({ state: 'ready' }));
-        helper.onExit?.((reason) => this.emitExecutor({ state: 'exited', reason }));
+        helper.onExit?.((reason) => {
+            this.passiveShotSupport = 'unknown';
+            this.passiveShotProbeInFlight = null;
+            this.emitExecutor({ state: 'exited', reason });
+        });
+        helper.onEvent?.('fg_stage_bounds', (m) => {
+            const appId = typeof m['bundle_id'] === 'string' ? m['bundle_id'] : '';
+            const windowId = windowIdOf(m['window_id']) ?? 0;
+            const bounds = boundsOf(m['bounds']);
+            if (!appId || !(windowId > 0) || !bounds) {
+                return;
+            }
+            if (!(bounds.width > 0) || !(bounds.height > 0)) {
+                return;
+            }
+            for (const l of [...this.windowBoundsListeners]) {
+                try {
+                    l({ appId, windowId, bounds });
+                }
+                catch {
+                    // Listener failure never disrupts helper event processing.
+                }
+            }
+        });
     }
     async describe() {
         const idle = this.opts.idleProbe;
@@ -744,10 +836,19 @@ class MacComputerSurfaceDriver {
                 // An observer never breaks the Hello.
             }
         }
+        else {
+            this.lastIdleGrants = {
+                accessibility: p.grants.accessibility === true,
+                screenRecording: p.grants.screen_recording === true,
+            };
+        }
         const level = Number(p.confinement_version ?? 0);
         this.agentQueues = p.agent_queues === true;
         this.gateSupported = Number(p.sensitive_gate ?? 0) >= 1;
         this.fgRestoreSupported = Number(p.fg_restore ?? 0) >= 1;
+        if (!fromIdle) {
+            this.notePassiveShotProbe(p);
+        }
         return {
             mainDisplay: geometryOf(p.geometry),
             permissions: {
@@ -780,7 +881,110 @@ class MacComputerSurfaceDriver {
             ...(Number(p.foreground_step ?? 0) >= 1 ? { foregroundStep: true } : {}),
             ...(this.fgRestoreSupported ? { fgRestore: true } : {}),
             ...(Number(p.drag_waypoints ?? 0) >= 1 ? { dragWaypoints: true } : {}),
+            ...(Number(p.extended_window_pointer ?? 0) >= 1 &&
+                Number(p.window_coordinates ?? 0) >= 1
+                ? { extendedWindowPointer: true }
+                : {}),
+            // Background file opening: advertised only while background input is
+            // active (flag on, not degraded) and the helper reports open_file >= 1.
+            ...(bgOn && Number(p.open_file ?? 0) >= 1
+                ? { backgroundOpenFile: true }
+                : {}),
+            // Read-only pre-consent batch app lookup: advertised when confinement >= 3
+            // and helper probe.app_precheck >= 1 (read-only; no TCC or bg bridge needed).
+            ...(Number.isInteger(level) &&
+                level >= 3 &&
+                Number(p.app_precheck ?? 0) >= 1
+                ? { appPrecheck: true }
+                : {}),
+            // Background menu-bar invocation: advertised only while confinement >= 3,
+            // background input is active (flag on, not degraded), and ax_menu >= 1.
+            ...(bgOn &&
+                Number.isInteger(level) &&
+                level >= 3 &&
+                Number(p.ax_menu ?? 0) >= 1
+                ? { axMenu: true }
+                : {}),
         };
+    }
+    /**
+     * Asynchronously pre-spawns/warms `agy-desktop-helper serve` on actuator
+     * subscribe/connect so the first real call avoids ~1.5s cold startup. Never
+     * blocks, never throws, skips cleanly when Accessibility is not granted, and
+     * stops immediately if disposed while warming.
+     */
+    prewarm() {
+        if (this.disposed ||
+            this.helper.running === true ||
+            this.prewarmInFlight !== null) {
+            return;
+        }
+        const task = (async () => {
+            try {
+                const idle = this.opts.idleProbe;
+                if (idle &&
+                    this.helper.running === false &&
+                    this.helper.started !== true) {
+                    let grants = this.lastIdleGrants;
+                    if (!grants) {
+                        const ip = await idle();
+                        grants = {
+                            accessibility: ip.grants.accessibility === true,
+                            screenRecording: ip.grants.screen_recording === true,
+                        };
+                        this.lastIdleGrants = grants;
+                    }
+                    if (!grants.accessibility) {
+                        return;
+                    }
+                }
+                if (this.disposed || this.helper.running === true) {
+                    return;
+                }
+                const bgOn = this.opts.bgInput?.() === true && !this.bgInputDegraded;
+                const p = await this.helper.probe(bgOn ? { bgInput: true } : undefined);
+                if (this.disposed) {
+                    this.helper.stop();
+                    return;
+                }
+                this.agentQueues = p.agent_queues === true;
+                this.gateSupported = Number(p.sensitive_gate ?? 0) >= 1;
+                this.fgRestoreSupported = Number(p.fg_restore ?? 0) >= 1;
+                this.notePassiveShotProbe(p);
+                try {
+                    this.opts.onHelperGrants?.({
+                        accessibility: p.grants.accessibility === true,
+                        screenRecording: p.grants.screen_recording === true,
+                    });
+                }
+                catch {
+                    // Best-effort observer.
+                }
+            }
+            catch {
+                // Best-effort pre-warm: missing grants/binary never fail subscribe.
+            }
+        })().finally(() => {
+            if (this.prewarmInFlight === task) {
+                this.prewarmInFlight = null;
+            }
+        });
+        this.prewarmInFlight = task;
+    }
+    dispose() {
+        if (this.disposed) {
+            return;
+        }
+        this.disposed = true;
+        this.prewarmInFlight = null;
+        this.passiveShotSupport = 'unsupported';
+        this.passiveShotProbeInFlight = null;
+        try {
+            this.helper.stop();
+        }
+        catch {
+            // Best-effort shutdown.
+        }
     }
     onCapabilityChange(listener) {
         this.capabilityListeners.add(listener);
@@ -810,6 +1014,11 @@ class MacComputerSurfaceDriver {
     }
     async mouse(action, o) {
         const { op, args } = mouseOp(action);
+        const extraHoldMs = 'holdMs' in action &&
+            typeof action.holdMs === 'number' &&
+            action.holdMs > 0
+            ? action.holdMs
+            : 0;
         const t0 = Date.now();
         let bgAttemptMs = 0;
         let fellBackFromBg = false;
@@ -827,7 +1036,15 @@ class MacComputerSurfaceDriver {
                 });
             }
         }
-        if (windowPointerInBackground(action) && this.bgInputArgs().bg_input) {
+        // Direct foreground hover: when the caller explicitly requested foreground
+        // `move` (or already holds an active same-app `fgSession` under
+        // `req.foreground === true`), route directly to foreground CGEvent `move`
+        // with `hold_ms` dwell instead of dropping into occluded `window_bg_pointer`.
+        // Never bypasses `backgroundOnly === true` (zero silent BG -> FG).
+        const directFgMove = op === 'move' && o.forceForeground === true && o.backgroundOnly !== true;
+        if (!directFgMove &&
+            windowPointerInBackground(action) &&
+            this.bgInputArgs().bg_input) {
             // Background first via M4 + hardened landing verification; fall back to
             // foreground on any non-policy refusal or error ("never worse than today"),
             // EXCEPT when o.backgroundOnly is true (req.foreground === false), where we
@@ -843,7 +1060,9 @@ class MacComputerSurfaceDriver {
                     ...policyArgs(o.policy),
                     ...actorArgs(o),
                     ...gateArgs(o),
-                }, AX_ACTION_TIMEOUT_MS + (o.gate ? exports.GATE_EXTRA_TIMEOUT_MS : 0));
+                }, AX_ACTION_TIMEOUT_MS +
+                    extraHoldMs +
+                    (o.gate ? exports.GATE_EXTRA_TIMEOUT_MS : 0));
                 bgAttemptMs = Date.now() - t0;
                 this.noteBgInput(helperOp, r);
                 const ambiguous = r['bg_ambiguous'] === true;
@@ -880,7 +1099,7 @@ class MacComputerSurfaceDriver {
             ...actorArgs(o),
             ...gateArgs(o),
             ...this.fgSessionArgs(o),
-        }, INPUT_TIMEOUT_MS + (o.gate ? exports.GATE_EXTRA_TIMEOUT_MS : 0));
+        }, INPUT_TIMEOUT_MS + extraHoldMs + (o.gate ? exports.GATE_EXTRA_TIMEOUT_MS : 0));
         const fgMs = Date.now() - tFg0;
         this.opts.log?.(`[ComputerUse] bg_first_timing route=${fellBackFromBg ? 'bg_fallback_fg' : 'foreground'} op=${op} bg_attempt_ms=${bgAttemptMs} fg_ms=${fgMs} total_ms=${Date.now() - t0}`);
         return mouseOutcomeOf(r, false);
@@ -924,9 +1143,24 @@ class MacComputerSurfaceDriver {
         if (!this.fgRestoreSupported || !session) {
             return undefined;
         }
-        // Not through input(): it runs after a Stop too (the helper then skips
-        // it as fenced), and it is not the agent's input.
-        const r = await this.helper.call('fg_restore', { fg_session: session, ...actorArgs(o) }, FG_RESTORE_TIMEOUT_MS);
+        const timeoutMs = typeof o?.timeoutMs === 'number' &&
+            Number.isFinite(o.timeoutMs) &&
+            o.timeoutMs > 0
+            ? Math.min(Math.trunc(o.timeoutMs), FG_RESTORE_TIMEOUT_MS)
+            : FG_RESTORE_TIMEOUT_MS;
+        // Not through input(): it runs after a Stop or non-user teardown abort too
+        // (user takeover always stays fenced/user_input-blocked), and it is not
+        // agent input.
+        // Keep caller teardown bounded (via ComputerActuatorHandler's 500ms
+        // Promise.race) while giving the underlying shared helper RPC >=2000ms so
+        // desktopHelper.call() never SIGKILLs the shared helper mid cursor/focus
+        // restore or drops sibling background ops / live preview streams.
+        const rpcTimeoutMs = o?.teardown ? Math.max(timeoutMs, 2000) : timeoutMs;
+        const r = await this.helper.call('fg_restore', {
+            fg_session: session,
+            ...actorArgs(o),
+            ...(o?.teardown ? { teardown: true } : {}),
+        }, rpcTimeoutMs);
         return r.ok ? foregroundStepOf(r['foreground_step']) : undefined;
     }
     async focused() {
@@ -937,11 +1171,83 @@ class MacComputerSurfaceDriver {
     }
     // ---- background (ComputerBackgroundDriver) ----
     async bindApp(app, o) {
-        const r = await this.input('bind_app', { app, ...actorArgs(o) }, BIND_APP_TIMEOUT_MS);
+        const args = { app, ...actorArgs(o) };
+        if (o?.blockedAppIds?.length) {
+            args['blocked_bundle_ids'] = [...o.blockedAppIds];
+        }
+        const r = await this.input('bind_app', args, BIND_APP_TIMEOUT_MS);
         return {
             appId: String(r['resolved_bundle_id'] ?? ''),
             appName: String(r['app_name'] ?? ''),
             pid: Number(r['pid'] ?? 0),
+        };
+    }
+    async openFile(app, filePath, o) {
+        const args = {
+            app,
+            file_path: filePath,
+            ...policyArgs(o.policy),
+            ...actorArgs(o),
+            ...this.bgInputArgs(),
+            ...this.bgPermissiveArgs(),
+        };
+        if (o.blockedAppIds?.length) {
+            args['blocked_bundle_ids'] = [...o.blockedAppIds];
+        }
+        const r = await this.input('open_file', args, BIND_APP_TIMEOUT_MS);
+        const rawWid = Number(r['window_id'] ?? 0);
+        const windowId = Number.isFinite(rawWid) && rawWid > 0 ? Math.trunc(rawWid) : 0;
+        return {
+            appId: String(r['bundle_id'] ?? ''),
+            appName: String(r['name'] ?? ''),
+            pid: Number(r['pid'] ?? 0),
+            windowId,
+            windowTitle: String(r['window_title'] ?? ''),
+        };
+    }
+    async axMenu(app, menuPath, o) {
+        const trimmed = menuPath.map((s) => s.trim());
+        const bgArgs = this.bgInputArgs();
+        const args = {
+            app,
+            menu_path: trimmed,
+            ...policyArgs(o.policy),
+            ...actorArgs(o),
+            ...gateArgs(o),
+            ...bgArgs,
+            ...this.bgPermissiveArgs(),
+        };
+        if (o.blockedAppIds?.length) {
+            args['blocked_bundle_ids'] = [...o.blockedAppIds];
+        }
+        const r = await this.input('ax_menu', args, AX_ACTION_TIMEOUT_MS + (o.gate ? exports.GATE_EXTRA_TIMEOUT_MS : 0));
+        if ('bg_input' in bgArgs) {
+            this.noteBgInput('ax_menu', r);
+        }
+        const rawPath = r['path'];
+        const path = Array.isArray(rawPath) &&
+            rawPath.length > 0 &&
+            rawPath.every((x) => typeof x === 'string')
+            ? rawPath
+            : trimmed;
+        const selected = typeof r['selected'] === 'string' && r['selected']
+            ? r['selected']
+            : (path[path.length - 1] ?? '');
+        const bundleId = typeof r['bundle_id'] === 'string' && r['bundle_id']
+            ? r['bundle_id']
+            : typeof r['resolved_bundle_id'] === 'string'
+                ? r['resolved_bundle_id']
+                : '';
+        const mark = typeof r['mark'] === 'string' && r['mark'].length > 0
+            ? r['mark']
+            : undefined;
+        const checked = typeof r['checked'] === 'boolean' ? r['checked'] : undefined;
+        return {
+            appId: bundleId,
+            selected,
+            path,
+            ...(mark !== undefined ? { mark } : {}),
+            ...(checked !== undefined ? { checked } : {}),
         };
     }
     async axSnapshot(o) {
@@ -1099,6 +1405,102 @@ class MacComputerSurfaceDriver {
         return typeof id === 'string' && id ? id : undefined;
     }
     /**
+     * Read-only pre-consent batch app lookup (helper `resolve_apps`): never
+     * launches, activates, binds, locks, or exposes window titles/paths/PIDs.
+     */
+    async resolveApps(apps, o) {
+        const blocked = (o?.blockedAppIds ?? []).filter((b) => typeof b === 'string' && b.length > 0);
+        const r = await this.helper.call('resolve_apps', {
+            apps: [...apps],
+            ...(blocked.length > 0 ? { blocked_bundle_ids: blocked } : {}),
+            ...(o?.includeRunningCandidates
+                ? { include_running_candidates: true }
+                : {}),
+            ...(o?.consentedBundleIds && o.consentedBundleIds.length > 0
+                ? { consented_bundle_ids: [...o.consentedBundleIds] }
+                : {}),
+        }, RESOLVE_APP_TIMEOUT_MS);
+        if (!r.ok) {
+            throw failure(r);
+        }
+        const rawResolved = Array.isArray(r['resolved_apps'])
+            ? r['resolved_apps']
+            : [];
+        const parseStatus = (s) => {
+            switch (s) {
+                case 'found':
+                case 'not_found':
+                case 'denied':
+                case 'blocked_by_user':
+                case 'hosted_by_denied':
+                    return s;
+                default:
+                    return 'not_found';
+            }
+        };
+        const resolvedApps = apps.map((query, i) => {
+            const row = i < rawResolved.length &&
+                typeof rawResolved[i] === 'object' &&
+                rawResolved[i] !== null
+                ? rawResolved[i]
+                : undefined;
+            if (!row) {
+                return {
+                    query,
+                    status: 'not_found',
+                    bundleId: '',
+                    appName: '',
+                };
+            }
+            const status = parseStatus(row['status']);
+            if (status === 'not_found') {
+                return {
+                    query,
+                    status: 'not_found',
+                    bundleId: '',
+                    appName: '',
+                };
+            }
+            const bundleId = typeof row['bundle_id'] === 'string'
+                ? row['bundle_id'].slice(0, 256)
+                : '';
+            const appName = typeof row['app_name'] === 'string'
+                ? row['app_name'].slice(0, 256)
+                : '';
+            return { query, status, bundleId, appName };
+        });
+        const hasNotFound = resolvedApps.some((x) => x.status === 'not_found');
+        const runningCandidates = [];
+        if (hasNotFound && Array.isArray(r['running_candidates'])) {
+            const seen = new Set();
+            for (const item of r['running_candidates']) {
+                if (runningCandidates.length >= 5) {
+                    break;
+                }
+                if (typeof item !== 'object' || item === null) {
+                    continue;
+                }
+                const rec = item;
+                const bundleId = typeof rec['bundle_id'] === 'string'
+                    ? rec['bundle_id'].trim().slice(0, 256)
+                    : '';
+                const appName = typeof rec['app_name'] === 'string'
+                    ? rec['app_name'].trim().slice(0, 256)
+                    : '';
+                if (!bundleId || !appName) {
+                    continue;
+                }
+                const key = bundleId.toLowerCase();
+                if (seen.has(key)) {
+                    continue;
+                }
+                seen.add(key);
+                runningCandidates.push({ bundleId, appName });
+            }
+        }
+        return { resolvedApps, runningCandidates };
+    }
+    /**
      * Read-only (helper code_identity): the signing identity of an app named
      * by bundle id or display name; never launches or activates it, and reads
      * only bundles in standard locations (no file-access prompt). Undefined
@@ -1249,6 +1651,12 @@ class MacComputerSurfaceDriver {
             this.executorListeners.delete(listener);
         };
     }
+    onWindowBoundsChange(listener) {
+        this.windowBoundsListeners.add(listener);
+        return () => {
+            this.windowBoundsListeners.delete(listener);
+        };
+    }
     emitExecutor(e) {
         for (const l of [...this.executorListeners]) {
             l(e);
@@ -1302,6 +1710,7 @@ class MacComputerSurfaceDriver {
             if ('bg_input' in args && typeof r['bg_degraded'] === 'string') {
                 this.noteBgInput(op, r);
             }
+            this.noteFinalCaptureRefusal(args, r);
             throw failure(r);
         }
         if ('gated' in r) {
@@ -1310,6 +1719,9 @@ class MacComputerSurfaceDriver {
             const g = args['gate'] === true ? gatedOf(r['gated']) : undefined;
             if (!g) {
                 throw new driver_1.ComputerDriverError('ACTION_FAILED', 'ACTION_FAILED: the desktop helper answered an unexpected confirmation request');
+            }
+            if (g.secureField) {
+                this.suppressFinalCaptureForArgs(args, g.bundleId);
             }
             throw new driver_1.ComputerGatedError(g);
         }
@@ -1334,6 +1746,7 @@ class MacComputerSurfaceDriver {
     }
     /** Forgets an agent's targets (its lease ended or it was stopped). */
     forgetPreviewTargets(actorId) {
+        this.suppressedFinalCaptures.delete(actorId);
         let changed = false;
         for (const [k, t] of this.targets) {
             if (t.actorId === actorId) {
@@ -1343,6 +1756,125 @@ class MacComputerSurfaceDriver {
         }
         if (changed) {
             this.emitTargets();
+        }
+    }
+    /** Cached capability state for `window_screenshot` with `passive: true`. */
+    passiveWindowScreenshotState() {
+        return this.disposed ? 'unsupported' : this.passiveShotSupport;
+    }
+    /**
+     * Verifies that the running helper advertises `passive_window_screenshot >= 1`,
+     * probing once via a non-killing soft timeout when not yet known from a live
+     * `describe()` / `prewarm()`. Fails closed so older helpers never receive an
+     * ignored `passive: true` flag.
+     */
+    ensurePassiveWindowScreenshot(timeoutMs = 1500) {
+        if (this.disposed || this.passiveShotSupport === 'unsupported') {
+            return Promise.resolve(false);
+        }
+        if (this.passiveShotSupport === 'supported') {
+            return Promise.resolve(true);
+        }
+        if (this.helper.running === false) {
+            return Promise.resolve(false);
+        }
+        if (this.passiveShotProbeInFlight) {
+            return this.passiveShotProbeInFlight;
+        }
+        const boundedMs = Math.max(1, Math.min(2500, Math.floor(timeoutMs)));
+        const task = this.helper
+            .call('probe', {}, boundedMs, { softTimeout: true, onlyIfRunning: true })
+            .then((r) => {
+            if (!r.ok || this.disposed) {
+                return false;
+            }
+            this.notePassiveShotProbe(r);
+            return this.passiveShotSupport === 'supported';
+        })
+            .catch(() => false)
+            .finally(() => {
+            if (this.passiveShotProbeInFlight === task) {
+                this.passiveShotProbeInFlight = null;
+            }
+        });
+        this.passiveShotProbeInFlight = task;
+        return task;
+    }
+    notePassiveShotProbe(p) {
+        this.passiveShotSupport =
+            Number(p.passive_window_screenshot ?? 0) >= 1
+                ? 'supported'
+                : 'unsupported';
+    }
+    /**
+     * Whether `actorId` hit a privacy/security refusal (secure field, protected
+     * window, denied app, or blocked URL) on `appId` during its current lease,
+     * suppressing passive post-control final screenshot capture for that app.
+     */
+    isFinalCaptureSuppressed(actorId, appId) {
+        if (!actorId || !appId) {
+            return false;
+        }
+        return (this.suppressedFinalCaptures.get(actorId)?.has(appId.toLowerCase()) ===
+            true);
+    }
+    suppressFinalCaptureForArgs(args, explicitApp) {
+        const actor = args['actor'];
+        const actorId = typeof actor?.id === 'string' ? actor.id : '';
+        const appId = (typeof explicitApp === 'string' && explicitApp) ||
+            (typeof args['app'] === 'string' ? args['app'] : '');
+        if (!actorId || !appId) {
+            return;
+        }
+        let set = this.suppressedFinalCaptures.get(actorId);
+        if (!set) {
+            set = new Set();
+            this.suppressedFinalCaptures.set(actorId, set);
+        }
+        set.add(appId.toLowerCase());
+    }
+    noteFinalCaptureRefusal(args, r) {
+        const code = typeof r.error_code === 'string' ? r.error_code : '';
+        const reason = typeof r['reason'] === 'string' ? r['reason'] : '';
+        const unsupported = r['unsupported'] && typeof r['unsupported'] === 'object'
+            ? r['unsupported']['reason']
+            : undefined;
+        const suppress = reason === 'SECURE_FIELD_REFUSED' ||
+            reason === 'WINDOW_PROTECTED' ||
+            unsupported === 'SECURE_FIELD' ||
+            code === 'WINDOW_PROTECTED' ||
+            code === 'APP_DENIED' ||
+            code === 'APP_NOT_ALLOWED' ||
+            code === 'URL_BLOCKED' ||
+            code === 'URL_UNREADABLE' ||
+            code === 'SCREEN_LOCKED';
+        if (!suppress) {
+            return;
+        }
+        const replied = typeof r['bundle_id'] === 'string' && r['bundle_id']
+            ? r['bundle_id']
+            : undefined;
+        const requested = typeof args['app'] === 'string' && args['app'] ? args['app'] : undefined;
+        if (replied || requested) {
+            if (replied) {
+                this.suppressFinalCaptureForArgs(args, replied);
+            }
+            if (requested && requested.toLowerCase() !== replied?.toLowerCase()) {
+                this.suppressFinalCaptureForArgs(args, requested);
+            }
+            return;
+        }
+        // Fail closed on ref-only refusals that omitted bundle_id: suppress every
+        // window target currently held by that actor.
+        const actor = args['actor'];
+        const actorId = typeof actor?.id === 'string' ? actor.id : '';
+        if (!actorId) {
+            return;
+        }
+        for (const t of this.targets.values()) {
+            if (t.actorId === actorId && t.mode === 'window' && t.appId) {
+                this.suppressFinalCaptureForArgs(args, t.appId);
+            }
         }
     }
     /**

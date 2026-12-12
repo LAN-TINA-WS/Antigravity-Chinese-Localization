@@ -38,7 +38,7 @@ exports.parseMendelBoolFlag = parseMendelBoolFlag;
 exports.parseMendelKillSwitchFlag = parseMendelKillSwitchFlag;
 exports.evaluateRemoteControlBrowserStreamEnabled = evaluateRemoteControlBrowserStreamEnabled;
 exports.startMendelFlagSync = startMendelFlagSync;
-const https = __importStar(require("node:https"));
+const http = __importStar(require("node:http"));
 const constants_1 = require("./constants");
 /** Wall-clock deadline in milliseconds for a single GetMendelFlags loopback RPC. */
 exports.MENDEL_POLL_TIMEOUT_MS = 15000;
@@ -166,11 +166,6 @@ function fetchMendelFlags(port, csrfToken, requestImpl, setAbort) {
                 port,
                 path: GET_MENDEL_FLAGS_PATH,
                 method: 'POST',
-                // Mirrors setupLocalCertTrust (src/languageServer.ts) for 127.0.0.1:
-                // the Language Server embeds its rotated self-signed certificate in
-                // the Go binary rather than shipping a PEM file to Hub, and
-                // authenticates loopback callers via x-codeium-csrf-token.
-                rejectUnauthorized: false,
                 // Disable global keep-alive pooling across LS restarts and quit.
                 agent: false,
                 headers: {
@@ -245,7 +240,7 @@ function fetchMendelFlags(port, csrfToken, requestImpl, setAbort) {
  * them on gets no new key.
  */
 function startMendelFlagSync(options) {
-    const { csrfToken, storageManager, requestImpl = https.request } = options;
+    const { csrfToken, storageManager, requestImpl = http.request } = options;
     let activePort = 0;
     let epoch = 0;
     let disposed = false;
@@ -255,6 +250,7 @@ function startMendelFlagSync(options) {
     let trailingInFlight;
     let abortInFlight;
     let chromeCookieImportEnabled = false;
+    let syncedSnapshot = false;
     function clearRetryTimer() {
         clearTimeout(retryTimer);
         retryTimer = undefined;
@@ -263,6 +259,7 @@ function startMendelFlagSync(options) {
         epoch += 1;
         activePort = nextPort;
         chromeCookieImportEnabled = false;
+        syncedSnapshot = false;
         clearInterval(intervalHandle);
         intervalHandle = undefined;
         clearRetryTimer();
@@ -306,6 +303,7 @@ function startMendelFlagSync(options) {
             customControlsEnabled === undefined ||
             cookieImportEnabled === undefined ||
             fgScreenIndicatorEnabled === undefined) {
+            syncedSnapshot = false;
             if (retryOnEmpty && retryTimer === undefined && activePort > 0) {
                 retryTimer = setTimeout(() => {
                     retryTimer = undefined;
@@ -334,8 +332,8 @@ function startMendelFlagSync(options) {
                     currentItems[constants_1.RC_BROWSER_STREAM_FLAG] !== nextRcVal) {
                 updates[constants_1.RC_BROWSER_STREAM_FLAG] = nextRcVal;
             }
-            // Read at the next launch by src/computer/gate.ts (computer use is
-            // decided before app ready, so it cannot wait for this poll).
+            // Synced for live computer-use activation/teardown (storageManager.onDidChange
+            // in src/main.ts) and cached for the next launch (src/computer/gate.ts).
             // Each OS's flag is cached under its own key; the gate reads only the
             // running OS's.
             for (const [flag, enabled] of [
@@ -366,9 +364,13 @@ function startMendelFlagSync(options) {
                 }
             }
             if (Object.keys(updates).length === 0) {
+                syncedSnapshot = true;
                 return;
             }
             await storageManager.updateItems(updates);
+            if (!disposed && runEpoch === epoch) {
+                syncedSnapshot = true;
+            }
         }
         catch {
             // Contain StorageFullError and transient disk errors so background polls
@@ -439,5 +441,12 @@ function startMendelFlagSync(options) {
     }
     onPortChanged(options.port);
     const isChromeCookieImportEnabled = () => !disposed && chromeCookieImportEnabled;
-    return { refresh, onPortChanged, isChromeCookieImportEnabled, dispose };
+    const hasSyncedSnapshot = () => !disposed && syncedSnapshot;
+    return {
+        refresh,
+        onPortChanged,
+        isChromeCookieImportEnabled,
+        hasSyncedSnapshot,
+        dispose,
+    };
 }

@@ -353,24 +353,14 @@ function viewForHostUrl(url) {
     return view && viewHostUrl(view) === url ? view : undefined;
 }
 /**
- * Hardens a Hub page's `<webview>` attach for MCP App views: only a `src`
- * this module minted for that page, in its partition, with our preload and a
- * sandboxed, isolated guest. Any other guest may not use an MCP App
- * partition. Other `<webview>`s (the built-in browser) are left alone, unless
- * `onlyMcpAppViews`.
+ * Hardens a Hub page's `<webview>` attach for MCP App views: allows only a
+ * `src` this module minted for that page, in its partition, with our preload
+ * and a sandboxed, isolated guest, and refuses all other `<webview>` attaches.
  */
-function installMcpAppViewAttachPolicy(contents, { onlyMcpAppViews = false } = {}) {
+function installMcpAppViewAttachPolicy(contents) {
     contents.on('will-attach-webview', (event, webPreferences, params) => {
         const src = params.src ?? '';
         const partition = params.partition ?? webPreferences.partition ?? '';
-        const ours = src.startsWith(`${exports.MCP_APP_VIEW_SCHEME}:`) ||
-            partition.startsWith(exports.MCP_APP_VIEW_PARTITION_PREFIX);
-        if (!ours) {
-            if (onlyMcpAppViews) {
-                event.preventDefault();
-            }
-            return;
-        }
         const view = viewForHostUrl(src);
         if (!view ||
             view.ownerId !== contents.id ||

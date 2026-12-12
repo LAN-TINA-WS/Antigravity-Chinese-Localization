@@ -27,8 +27,8 @@ const {
   findAvailablePatch,
 } = require('./auto-restore');
 
-const CURRENT_VERSION = '2.39.0';
-const RELEASE_VERSION = '2.39.0'; // 补丁发版追踪号；CURRENT_VERSION 保持与目标客户端及 app.asar.ready 一致
+const CURRENT_VERSION = '2.40.0';
+const RELEASE_VERSION = '2.40.0'; // 补丁发版追踪号；CURRENT_VERSION 保持与目标客户端及 app.asar.ready 一致
 
 function compareVersions(v1, v2) {
   const parse = (v) => {
@@ -986,7 +986,7 @@ function translateMenu(menuItem) {
     }
   }
 
-  // 5. Localize dist/loadingOverlay.js (Legacy splash text guard + v2.37.0 custom window control button tooltips/aria-labels)
+  // 5. Localize dist/loadingOverlay.js & dist/customWindowControls.js (v2.37.0 inline LABELS / v2.40.0 shared WINDOW_CONTROL_LABELS)
   const loadingOverlayPath = path.join(targetExtractDir, 'dist', 'loadingOverlay.js');
   if (fs.existsSync(loadingOverlayPath)) {
     const overlayContent = batchPatcher.read(loadingOverlayPath);
@@ -1002,6 +1002,17 @@ function translateMenu(menuItem) {
         loadingOverlayPath,
         `const LABELS = {\n    minimize: 'Minimize',\n    maximize: 'Maximize',\n    close: 'Close',\n};`,
         `const LABELS = {\n    minimize: '最小化',\n    maximize: '最大化',\n    close: '关闭',\n};`
+      );
+    }
+  }
+  const customWindowControlsPath = path.join(targetExtractDir, 'dist', 'customWindowControls.js');
+  if (fs.existsSync(customWindowControlsPath)) {
+    const cwcContent = batchPatcher.read(customWindowControlsPath);
+    if (cwcContent.includes('const WINDOW_CONTROL_LABELS = {')) {
+      replaceInFile(
+        customWindowControlsPath,
+        `const WINDOW_CONTROL_LABELS = {\n    minimize: 'Minimize',\n    maximize: 'Maximize',\n    close: 'Close',\n};`,
+        `const WINDOW_CONTROL_LABELS = {\n    minimize: '最小化',\n    maximize: '最大化',\n    close: '关闭',\n};`
       );
     }
   }
@@ -1553,22 +1564,39 @@ exports.updateActions = {
     replaceInFile(webviewSecurityPath, "buttons: ['OK'],", "buttons: ['确定'],");
   }
 
-  // 14. Localize dist/remote/disconnectedPage.js (Remote SSH 断开/重连/重启过渡页)
+  // 14. Localize dist/remote/disconnectedPage.js (Remote SSH 断开/重连/重启过渡页；兼容 v2.39 BUTTON_LABELS 与 v2.40 BODY_BUTTON_LABELS)
   const disconnectedPagePath = path.join(targetExtractDir, 'dist', 'remote', 'disconnectedPage.js');
   if (fs.existsSync(disconnectedPagePath)) {
-    replaceInFile(
-      disconnectedPagePath,
-      `const BUTTON_LABELS = {
+    const discContent = batchPatcher.read(disconnectedPagePath);
+    if (discContent.includes('const BODY_BUTTON_LABELS = {')) {
+      replaceInFile(
+        disconnectedPagePath,
+        `const BODY_BUTTON_LABELS = {
     reconnect: 'Reconnect',
     stop: 'Stop Server',
     close: 'Close',
 };`,
-      `const BUTTON_LABELS = {
+        `const BODY_BUTTON_LABELS = {
     reconnect: '重新连接',
     stop: '停止服务端',
     close: '关闭',
 };`
-    );
+      );
+    } else if (discContent.includes('const BUTTON_LABELS = {')) {
+      replaceInFile(
+        disconnectedPagePath,
+        `const BUTTON_LABELS = {
+    reconnect: 'Reconnect',
+    stop: 'Stop Server',
+    close: 'Close',
+};`,
+        `const BUTTON_LABELS = {
+    reconnect: '重新连接',
+    stop: '停止服务端',
+    close: '关闭',
+};`
+      );
+    }
     replaceInFile(
       disconnectedPagePath,
       `    const title = restarting
@@ -1733,8 +1761,11 @@ exports.updateActions = {
     );
     replaceInFile(remoteManagerPath, "title: 'Choose another SSH config file',", "title: '选择其他 SSH 配置文件',");
     replaceInFile(remoteManagerPath, "buttons: ['Choose Another File…', 'Cancel'],", "buttons: ['选择其他文件…', '取消'],");
-    replaceInFile(remoteManagerPath, "title: 'Could not restart the SSH server',", "title: '无法重启 SSH 服务端',");
-    replaceInFile(remoteManagerPath, "message: `${entry.label} still runs Antigravity server ${running}.`,", "message: `${entry.label} 仍在运行 Antigravity 服务端 ${running}。`,");
+    replaceInFile(
+      remoteManagerPath,
+      "throw new types_1.RemoteError('SERVER_TOO_OLD', `${entry.label} is still running an older Antigravity server (${(0, types_1.sanitizeRemoteText)(running.version, 64)}) instead of ${sshSession.expectedVersion}.`, { explainsItself: true });",
+      "throw new types_1.RemoteError('SERVER_TOO_OLD', `${entry.label} 仍在运行旧版 Antigravity 服务端 (${(0, types_1.sanitizeRemoteText)(running.version, 64)})，未能更新至 ${sshSession.expectedVersion}。`, { explainsItself: true });"
+    );
     replaceInFile(remoteManagerPath, "buttons: ['Allow', \"Don't Allow\"],", "buttons: ['允许', '不允许'],");
     replaceInFile(remoteManagerPath, "title: 'Microphone access',", "title: '麦克风访问权限',");
     replaceInFile(remoteManagerPath, "message: `Allow ${label} to use your microphone?`,", "message: `允许 ${label} 使用您的麦克风吗？`,");
@@ -1801,39 +1832,6 @@ exports.updateActions = {
     };
 }`
     );
-    replaceInFile(
-      remoteManagerPath,
-      `function restartSheet(label, { server, terminals }, expected) {
-    const running = (0, types_1.sanitizeRemoteText)(server.version, 64);
-    // Any may run agents, tasks or jobs: the LS doesn't say which.
-    const what = terminals === 0 ? 'agent or task' : 'agent, task or terminal';
-    return {
-        type: 'question',
-        buttons: ['Restart', 'Later'],
-        // Shows by itself: a Return meant for the page mustn't restart.
-        defaultId: 1,
-        cancelId: 1,
-        title: 'Restart SSH server',
-        message: \`\${label} is running server \${running}; this app is \${expected}. Restart the server now?\`,
-        detail: \`Any \${what} still running on it stops. The server starts again with this app's version.\`,
-    };
-}`,
-      `function restartSheet(label, { server, terminals }, expected) {
-    const running = (0, types_1.sanitizeRemoteText)(server.version, 64);
-    // Any may run agents, tasks or jobs: the LS doesn't say which.
-    const what = terminals === 0 ? '智能体或后台任务' : '智能体、后台任务或终端会话';
-    return {
-        type: 'question',
-        buttons: ['立即重启', '稍后'],
-        // Shows by itself: a Return meant for the page mustn't restart.
-        defaultId: 1,
-        cancelId: 1,
-        title: '重启 SSH 服务端',
-        message: \`\${label} 当前运行的服务端版本为 \${running}，而本应用版本为 \${expected}。是否立即重启服务端？\`,
-        detail: \`其上仍在运行的任何\${what}都将停止，随后服务端将以本应用的版本重新启动。\`,
-    };
-}`
-    );
   }
 
   // 18. Localize dist/remote/sshArgs.js (Remote SSH 全部错误码与架构提示)
@@ -1885,6 +1883,7 @@ exports.updateActions = {
       "        case 'LS_START_FAILED':\n            return `SSH 主机上的 Antigravity 服务端启动失败。请查看该主机上 ~/${types_1.REMOTE_INSTALL_ROOT}/data 目录中的日志。`;"
     );
     replaceInFile(sshArgsPath, "case 'LS_STOPPED':\n            return 'The Antigravity server on the SSH host stopped. Reconnect to start it again.';", "case 'LS_STOPPED':\n            return 'SSH 主机上的 Antigravity 服务端已停止。请重新连接以启动它。';");
+    replaceInFile(sshArgsPath, "case 'SERVER_TOO_OLD':\n            return 'The remote server is out of date. Reconnect to restart and update it.';", "case 'SERVER_TOO_OLD':\n            return '远程服务端版本过旧。请重新连接以重启并更新服务端。';");
     replaceInFile(sshArgsPath, "case 'CONNECTION_CLOSED':\n            return 'The SSH connection closed. Check your network connection, then reconnect.';", "case 'CONNECTION_CLOSED':\n            return 'SSH 连接已断开。请检查网络连接后重新连接。';");
     replaceInFile(sshArgsPath, "case 'CANCELLED':\n            return 'The connection was cancelled.';", "case 'CANCELLED':\n            return '连接已取消。';");
     replaceInFile(

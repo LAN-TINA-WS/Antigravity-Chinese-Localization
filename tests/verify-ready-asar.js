@@ -111,7 +111,10 @@ const menuStr = extractFileFromAsar(readyAsarPath, 'dist/menu.js');
 const ipcStr = extractFileFromAsar(readyAsarPath, 'dist/ipcHandlers.js');
 const trayStr = extractFileFromAsar(readyAsarPath, 'dist/tray.js');
 const updaterStr = extractFileFromAsar(readyAsarPath, 'dist/updater.js');
-const loadingOverlayStr = extractFileFromAsar(readyAsarPath, 'dist/loadingOverlay.js');
+const distJsFilesPreCheck = listAsarDistJsFiles(readyAsarPath);
+const windowControlsStr = distJsFilesPreCheck.includes('dist/customWindowControls.js')
+  ? extractFileFromAsar(readyAsarPath, 'dist/customWindowControls.js')
+  : extractFileFromAsar(readyAsarPath, 'dist/loadingOverlay.js');
 
 assertSingleInjectionMatchesSource(preloadStr, 'app.asar.ready/dist/preload.js', expectedInjection);
 assertSingleInjectionMatchesSource(wizardPreloadStr, 'app.asar.ready/dist/ideInstall/wizardPreload.js', expectedInjection);
@@ -119,7 +122,7 @@ assert.ok(menuStr.includes('const menuTranslationMap = {'), 'dist/menu.js 缺少
 assert.ok(ipcStr.includes('const contextMenuTranslationMap = {'), 'dist/ipcHandlers.js 缺少原生右键菜单翻译映射');
 assert.ok(trayStr.includes('退出'), 'dist/tray.js 缺少系统托盘汉化文案');
 assert.ok(updaterStr.includes('检查更新') && updaterStr.includes('重启以应用更新'), 'dist/updater.js 缺少更新菜单状态机汉化映射');
-assert.ok(loadingOverlayStr.includes('最小化') && loadingOverlayStr.includes('关闭'), 'dist/loadingOverlay.js 缺少自定义窗口控制按钮汉化');
+assert.ok(windowControlsStr.includes('最小化') && windowControlsStr.includes('关闭'), '自定义窗口控制按钮模块 (customWindowControls.js / loadingOverlay.js) 缺少汉化');
 console.log('4. 注入一致性核验: preload.js 与 wizardPreload.js 内嵌引擎与 src/build-injection.js 逐字节一致且纯 LF');
 
 // 5. 全量校验 app.asar.ready 内所有 dist/*.js 语法合法性，以及与 extracted/ 的一致性

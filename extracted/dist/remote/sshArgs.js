@@ -347,6 +347,8 @@ function describeRemoteError(code, prompts) {
             return "无法在 SSH 主机上安装 Antigravity 服务端。请确认该主机磁盘空间充足，且该主机或本计算机能够访问互联网下载。";
         case 'LS_START_FAILED':
             return `SSH 主机上的 Antigravity 服务端启动失败。请查看该主机上 ~/${types_1.REMOTE_INSTALL_ROOT}/data 目录中的日志。`;
+        case 'SERVER_TOO_OLD':
+            return '远程服务端版本过旧。请重新连接以重启并更新服务端。';
         case 'LS_STOPPED':
             return 'SSH 主机上的 Antigravity 服务端已停止。请重新连接以启动它。';
         case 'CONNECTION_CLOSED':

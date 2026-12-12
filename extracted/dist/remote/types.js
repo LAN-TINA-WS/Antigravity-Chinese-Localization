@@ -16,6 +16,7 @@ class RemoteError extends Error {
         this.couldPrompt = options.couldPrompt ?? false;
         this.explainsItself = options.explainsItself ?? false;
         this.otherHost = options.otherHost;
+        this.olderServer = options.olderServer;
     }
 }
 exports.RemoteError = RemoteError;

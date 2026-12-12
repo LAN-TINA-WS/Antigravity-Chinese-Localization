@@ -60,15 +60,18 @@ const distDir = path.join(ROOT, 'extracted', 'dist');
 check('extracted/dist/mcpAppViews.js 已同步', fs.existsSync(path.join(distDir, 'mcpAppViews.js')), true);
 check('extracted/dist/mcpAppViewPreload.js 已同步', fs.existsSync(path.join(distDir, 'mcpAppViewPreload.js')), true);
 
-const loadingOverlayJs = fs.readFileSync(path.join(distDir, 'loadingOverlay.js'), 'utf-8');
+const customControlsPath = path.join(distDir, 'customWindowControls.js');
+const windowControlsJs = fs.existsSync(customControlsPath)
+  ? fs.readFileSync(customControlsPath, 'utf-8')
+  : fs.readFileSync(path.join(distDir, 'loadingOverlay.js'), 'utf-8');
 check(
-  'extracted/dist/loadingOverlay.js 自定义窗口按钮 LABELS 已汉化且 ACTIONS 保持英文原样',
-  loadingOverlayJs.includes("minimize: '最小化'") &&
-    loadingOverlayJs.includes("maximize: '最大化'") &&
-    loadingOverlayJs.includes("close: '关闭'") &&
-    loadingOverlayJs.includes("'minimize'") &&
-    loadingOverlayJs.includes("'maximize'") &&
-    loadingOverlayJs.includes("'close'"),
+  '自定义窗口按钮 LABELS (customWindowControls.js / loadingOverlay.js) 已汉化且 ACTIONS 保持英文原样',
+  windowControlsJs.includes("minimize: '最小化'") &&
+    windowControlsJs.includes("maximize: '最大化'") &&
+    windowControlsJs.includes("close: '关闭'") &&
+    windowControlsJs.includes("'minimize'") &&
+    windowControlsJs.includes("'maximize'") &&
+    windowControlsJs.includes("'close'"),
   true
 );
 

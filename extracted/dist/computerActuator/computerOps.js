@@ -10,7 +10,7 @@
  * Platform-free: no DOM, React, Electron or Node built-ins (deps_test.ts).
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.MAX_ACTOR_LABEL_BYTES = exports.AGENT_COLOR_COUNT = exports.ERR_TEXT = exports.MAX_BROWSER_PAGES = exports.MAX_DRAG_VIA_POINTS = exports.MAX_SCROLL_LINES = exports.MAX_AX_TYPE_RUNES = exports.MAX_TEXT_RUNES = exports.MAX_ACTIONS = exports.MAX_SETTLE_MS = exports.MAX_WAIT_MS = exports.MAX_LONG_EDGE_PX = exports.MIN_LONG_EDGE_PX = exports.DEFAULT_LONG_EDGE_PX = exports.MAX_VERSION_BYTES = exports.MAX_FOCUSED_BYTES = exports.MAX_TITLE_BYTES = exports.AX_SNAPSHOT_TRUNCATED_NOTICE = exports.MAX_AX_SNAPSHOT_BYTES = exports.BACKGROUND_CONFINEMENT_VERSION = exports.FOREGROUND_CONFINEMENT_VERSION = exports.HANDLER_CONFINEMENT_VERSION = exports.COMPUTER_ACTUATOR_TYPE_VERSION = exports.COMPUTER_ACTUATOR_TYPE = void 0;
+exports.MAX_ACTOR_LABEL_BYTES = exports.AGENT_COLOR_COUNT = exports.ERR_TEXT = exports.MAX_BROWSER_PAGES = exports.MAX_MENU_ITEM_BYTES = exports.MAX_MENU_PATH_ITEMS = exports.MIN_MENU_PATH_ITEMS = exports.FINDER_BUNDLE_ID = exports.MAX_OPEN_FILE_PATH_BYTES = exports.MAX_POINTER_HOLD_MS = exports.MAX_DRAG_VIA_POINTS = exports.MAX_SCROLL_LINES = exports.MAX_AX_TYPE_RUNES = exports.MAX_TEXT_RUNES = exports.MAX_ACTIONS = exports.MAX_SETTLE_MS = exports.MAX_WAIT_MS = exports.MAX_LONG_EDGE_PX = exports.MIN_LONG_EDGE_PX = exports.DEFAULT_LONG_EDGE_PX = exports.MAX_VERSION_BYTES = exports.MAX_FOCUSED_BYTES = exports.MAX_TITLE_BYTES = exports.AX_SNAPSHOT_TRUNCATED_NOTICE = exports.MAX_AX_SNAPSHOT_BYTES = exports.BACKGROUND_CONFINEMENT_VERSION = exports.FOREGROUND_CONFINEMENT_VERSION = exports.HANDLER_CONFINEMENT_VERSION = exports.COMPUTER_ACTUATOR_TYPE_VERSION = exports.COMPUTER_ACTUATOR_TYPE = void 0;
 exports.truncateUtf8 = truncateUtf8;
 exports.truncateSnapshot = truncateSnapshot;
 exports.clamp = clamp;
@@ -24,6 +24,12 @@ exports.healthKey = healthKey;
 exports.isPointerAction = isPointerAction;
 exports.geometryChanged = geometryChanged;
 exports.toDriverPolicy = toDriverPolicy;
+exports.isFinderAppSpec = isFinderAppSpec;
+exports.openFilePathError = openFilePathError;
+exports.openFileActionArgsError = openFileActionArgsError;
+exports.deniedMenuBundleId = deniedMenuBundleId;
+exports.normalizeMenuPath = normalizeMenuPath;
+exports.menuActionArgsError = menuActionArgsError;
 exports.axTypeTextError = axTypeTextError;
 exports.axKeyActionArgsError = axKeyActionArgsError;
 exports.axTypeActionArgsError = axTypeActionArgsError;
@@ -92,6 +98,17 @@ exports.MAX_AX_TYPE_RUNES = 1500;
 exports.MAX_SCROLL_LINES = 20;
 /** Most intermediate waypoints on a single DRAG action. */
 exports.MAX_DRAG_VIA_POINTS = 32;
+/** Maximum hold/dwell duration (`hold_ms` / `holdMs`) on CLICK, DRAG, and MOVE. */
+exports.MAX_POINTER_HOLD_MS = 5000;
+/** Maximum UTF-8 byte length of `file_path` / `filePath` on OPEN_FILE. */
+exports.MAX_OPEN_FILE_PATH_BYTES = 1024;
+/** Finder bundle ID (refused by OPEN_FILE so files never dispatch to default handlers). */
+exports.FINDER_BUNDLE_ID = 'com.apple.finder';
+/** Minimum and maximum number of items in `menu_path` on MENU / `app.menu`. */
+exports.MIN_MENU_PATH_ITEMS = 2;
+exports.MAX_MENU_PATH_ITEMS = 8;
+/** Maximum UTF-8 byte length of each trimmed item in `menu_path`. */
+exports.MAX_MENU_ITEM_BYTES = 128;
 /** Most browser page reports in one result. */
 exports.MAX_BROWSER_PAGES = 16;
 // LINT.ThenChange(
@@ -262,7 +279,9 @@ function isPointerAction(a) {
     switch (a.type) {
         case computer_payload_pb_1.ComputerActionType.CLICK:
         case computer_payload_pb_1.ComputerActionType.DOUBLE_CLICK:
+        case computer_payload_pb_1.ComputerActionType.TRIPLE_CLICK:
         case computer_payload_pb_1.ComputerActionType.RIGHT_CLICK:
+        case computer_payload_pb_1.ComputerActionType.MIDDLE_CLICK:
         case computer_payload_pb_1.ComputerActionType.MOVE:
         case computer_payload_pb_1.ComputerActionType.DRAG:
             return true;
@@ -308,6 +327,297 @@ function toDriverPolicy(allowedAppIds, urlPolicy) {
         };
     }
     return policy;
+}
+/**
+ * Whether `app` explicitly names macOS Finder (`com.apple.finder` or `Finder`),
+ * which OPEN_FILE refuses so files can never dispatch to arbitrary default
+ * URL/application handlers.
+ */
+function isFinderAppSpec(app) {
+    const lower = app.trim().toLowerCase();
+    return (lower === exports.FINDER_BUNDLE_ID || lower === 'finder' || lower === 'finder.app');
+}
+/**
+ * Validates `filePath` for OPEN_FILE / `app.openFile(filePath)`: non-empty
+ * absolute POSIX path starting with `/`, at most {@link MAX_OPEN_FILE_PATH_BYTES}
+ * UTF-8 bytes, valid Unicode scalars, no NUL or control characters, not `/`,
+ * and no `..` path segments. Undefined when valid.
+ */
+function openFilePathError(filePath) {
+    if (!filePath) {
+        return 'open_file requires a non-empty absolute file_path';
+    }
+    for (const ch of filePath) {
+        const cp = ch.codePointAt(0);
+        if (cp === undefined || (cp >= 0xd800 && cp <= 0xdfff)) {
+            return 'open_file file_path must contain valid Unicode scalars';
+        }
+        if (cp === 0 || cp < 0x20 || cp === 0x7f || (cp >= 0x80 && cp <= 0x9f)) {
+            return 'open_file file_path must not contain NUL or control characters';
+        }
+    }
+    if (utf8.encode(filePath).length > exports.MAX_OPEN_FILE_PATH_BYTES) {
+        return `open_file file_path exceeds max ${exports.MAX_OPEN_FILE_PATH_BYTES} bytes`;
+    }
+    if (!filePath.startsWith('/')) {
+        return "open_file file_path must be an absolute POSIX path starting with '/'";
+    }
+    if (filePath.endsWith('/')) {
+        return "open_file file_path must name a file and must not end with '/'";
+    }
+    const segments = filePath.split('/');
+    if (segments.some((seg) => seg === '..' || seg === '.')) {
+        return "open_file file_path must not contain '.' or '..' path segments";
+    }
+    if (!segments.some((seg) => seg !== '' && seg !== '.')) {
+        return 'open_file file_path must name a file, not the root directory';
+    }
+    return undefined;
+}
+/**
+ * Validates `app`, `filePath`, and disallowed extra fields for OPEN_FILE.
+ */
+function openFileActionArgsError(a) {
+    const app = a.app.trim();
+    if (!app) {
+        return "open_file requires non-empty 'app'";
+    }
+    if (utf8.encode(app).length > 256) {
+        return "open_file 'app' exceeds max 256 bytes";
+    }
+    for (const ch of app) {
+        const cp = ch.codePointAt(0);
+        if (cp === undefined ||
+            cp < 0x20 ||
+            cp === 0x7f ||
+            (cp >= 0x80 && cp <= 0x9f)) {
+            return "open_file 'app' must not contain control characters";
+        }
+    }
+    const pathErr = openFilePathError(a.filePath);
+    if (pathErr) {
+        return pathErr;
+    }
+    if (a.ref !== '' ||
+        a.windowId !== 0 ||
+        a.hasPoint ||
+        a.xPoints !== 0 ||
+        a.yPoints !== 0 ||
+        a.toXPoints !== 0 ||
+        a.toYPoints !== 0 ||
+        a.text !== '' ||
+        a.keys !== '' ||
+        a.scrollDx !== 0 ||
+        a.scrollDy !== 0 ||
+        a.waitMs !== 0 ||
+        a.confirm ||
+        a.includeMenubar ||
+        a.modifiers.length > 0 ||
+        a.viaPoints.length > 0 ||
+        a.holdMs > 0 ||
+        a.expectedWindowWidthPoints !== 0 ||
+        a.expectedWindowHeightPoints !== 0 ||
+        a.visualHint !== undefined ||
+        (a.menuPath?.length ?? 0) > 0) {
+        return "open_file only accepts 'app' and 'file_path'";
+    }
+    return undefined;
+}
+/**
+ * Mirrors BrowserPolicy.swift + Confinement.swift (lowercased) so Layer 2
+ * denies browser and hard-denied targets on MENU / `app.menu` fail-closed
+ * before dispatch, in addition to Layer 1's live-process confinement checks.
+ */
+const MENU_DENIED_BUNDLE_IDS = new Set([
+    // Browsers (BrowserPolicy.swift `browserBundleIds`).
+    'ai.perplexity.comet',
+    'app.zen-browser.zen',
+    'com.apple.safari',
+    'com.apple.safaritechnologypreview',
+    'com.brave.browser',
+    'com.duckduckgo.macos.browser',
+    'com.google.chrome',
+    'com.google.chrome.beta',
+    'com.google.chrome.canary',
+    'com.google.chrome.dev',
+    'com.google.chrome.for.testing',
+    'com.kagi.kagimacos',
+    'com.kagi.orion',
+    'com.microsoft.edgemac',
+    'com.openai.atlas',
+    'com.operasoftware.opera',
+    'com.sigmaos.sigmaos.macos',
+    'com.vivaldi.vivaldi',
+    'company.thebrowser.browser',
+    'company.thebrowser.dia',
+    'org.chromium.chromium',
+    'org.mozilla.firefox',
+    'org.mozilla.firefoxdeveloperedition',
+    'org.mozilla.nightly',
+    'org.mozilla.zen',
+    'org.torproject.torbrowser',
+    // Hard-denied apps (Confinement.swift `denyBundleIds`).
+    'com.apple.keychainaccess',
+    'com.apple.passwords',
+    'com.1password.1password',
+    'com.agilebits.onepassword7',
+    'com.apple.terminal',
+    'com.googlecode.iterm2',
+    'dev.warp.warp-stable',
+    'com.mitchellh.ghostty',
+    'net.kovidgoyal.kitty',
+    'org.alacritty',
+    'com.github.wez.wezterm',
+    'co.zeit.hyper',
+    'com.apple.scripteditor2',
+    'com.apple.automator',
+    'com.apple.shortcuts',
+    'com.apple.dt.xcode',
+    'com.microsoft.vscode',
+    'com.microsoft.vscodeinsiders',
+    'com.google.android.studio',
+    'dev.zed.zed',
+    'com.todesktop.230313mzl4w4u92',
+    'com.exafunction.windsurf',
+    'com.google.antigravity',
+    'com.google.antigravity.insiders',
+    'com.google.antigravity.dev',
+    'com.google.antigravity.companion',
+    'com.google.jetski',
+    'com.github.electron',
+    'com.apple.systempreferences',
+    'com.apple.securityagent',
+    'com.apple.loginwindow',
+    'com.apple.usernotificationcenter',
+    'com.apple.coreservices.uiagent',
+    'com.apple.installer',
+]);
+const MENU_DENIED_BUNDLE_PREFIXES = [
+    'com.brave.browser.',
+    'com.google.chrome.',
+    'com.microsoft.edgemac.',
+    'com.operasoftware.opera',
+    'com.vivaldi.vivaldi.',
+    'org.mozilla.firefox.',
+    'com.apple.safari.webapp.',
+    'com.kagi.kagimacos.webapp.',
+    'com.kagi.orion.webapp.',
+    'com.google.antigravity',
+    'com.google.jetski',
+];
+/**
+ * Returns the canonical lowercased bundle ID when `app` names a browser or
+ * hard-denied bundle ID/prefix refused by MENU / `app.menu`; else undefined.
+ */
+function deniedMenuBundleId(app) {
+    const lower = app.trim().toLowerCase();
+    if (!lower) {
+        return undefined;
+    }
+    if (MENU_DENIED_BUNDLE_IDS.has(lower) ||
+        MENU_DENIED_BUNDLE_PREFIXES.some((p) => lower.startsWith(p))) {
+        return lower;
+    }
+    return undefined;
+}
+/**
+ * Validates and trims `menu_path` for MENU / `app.menu(path)`: 2..8 strings,
+ * each 1..128 UTF-8 bytes after trim, valid Unicode scalars, and no NUL or
+ * control characters (`< 0x20` or `0x7f`).
+ */
+function normalizeMenuPath(menuPath) {
+    if (menuPath.length < exports.MIN_MENU_PATH_ITEMS ||
+        menuPath.length > exports.MAX_MENU_PATH_ITEMS) {
+        return {
+            error: `ax_menu menu_path must contain ${exports.MIN_MENU_PATH_ITEMS}..${exports.MAX_MENU_PATH_ITEMS} items (got ${menuPath.length})`,
+        };
+    }
+    const path = [];
+    for (let i = 0; i < menuPath.length; i++) {
+        const raw = menuPath[i];
+        if (typeof raw !== 'string') {
+            return { error: `ax_menu menu_path[${i}] must be a string` };
+        }
+        for (let j = 0; j < raw.length; j++) {
+            const cu = raw.charCodeAt(j);
+            if (cu < 0x20 || cu === 0x7f) {
+                return {
+                    error: `ax_menu menu_path[${i}] must not contain NUL or control characters`,
+                };
+            }
+            if (cu >= 0xd800 && cu <= 0xdbff) {
+                const next = j + 1 < raw.length ? raw.charCodeAt(j + 1) : 0;
+                if (next < 0xdc00 || next > 0xdfff) {
+                    return {
+                        error: `ax_menu menu_path[${i}] must contain valid Unicode scalars`,
+                    };
+                }
+                j++;
+            }
+            else if (cu >= 0xdc00 && cu <= 0xdfff) {
+                return {
+                    error: `ax_menu menu_path[${i}] must contain valid Unicode scalars`,
+                };
+            }
+        }
+        const trimmed = raw.trim();
+        if (!trimmed) {
+            return { error: `ax_menu menu_path[${i}] must be non-empty after trim` };
+        }
+        if (utf8.encode(trimmed).length > exports.MAX_MENU_ITEM_BYTES) {
+            return {
+                error: `ax_menu menu_path[${i}] exceeds max ${exports.MAX_MENU_ITEM_BYTES} UTF-8 bytes`,
+            };
+        }
+        path.push(trimmed);
+    }
+    return { path };
+}
+/**
+ * Validates `app`, `menuPath`, and disallowed extra fields for MENU.
+ */
+function menuActionArgsError(a) {
+    for (let i = 0; i < a.app.length; i++) {
+        const cu = a.app.charCodeAt(i);
+        if (cu < 0x20 || cu === 0x7f || (cu >= 0x80 && cu <= 0x9f)) {
+            return "ax_menu 'app' must not contain control characters";
+        }
+    }
+    const app = a.app.trim();
+    if (!app) {
+        return "ax_menu requires non-empty 'app'";
+    }
+    if (utf8.encode(app).length > 256) {
+        return "ax_menu 'app' exceeds max 256 bytes";
+    }
+    const norm = normalizeMenuPath(a.menuPath);
+    if ('error' in norm) {
+        return norm.error;
+    }
+    if (a.hasPoint ||
+        a.xPoints !== 0 ||
+        a.yPoints !== 0 ||
+        a.toXPoints !== 0 ||
+        a.toYPoints !== 0 ||
+        a.modifiers.length > 0 ||
+        a.text !== '' ||
+        a.keys !== '' ||
+        a.scrollDx !== 0 ||
+        a.scrollDy !== 0 ||
+        a.waitMs !== 0 ||
+        a.ref !== '' ||
+        a.confirm ||
+        a.includeMenubar ||
+        a.windowId !== 0 ||
+        a.visualHint !== undefined ||
+        a.expectedWindowWidthPoints !== 0 ||
+        a.expectedWindowHeightPoints !== 0 ||
+        a.viaPoints.length > 0 ||
+        a.holdMs !== 0 ||
+        a.filePath !== '') {
+        return "ax_menu only accepts 'app' and 'menu_path'";
+    }
+    return undefined;
 }
 /**
  * Validates `text` for AX_TYPE: non-empty valid Unicode scalars, at most
@@ -400,9 +710,12 @@ function isBackgroundWindowPointerAction(a) {
     switch (a.type) {
         case computer_payload_pb_1.ComputerActionType.CLICK:
         case computer_payload_pb_1.ComputerActionType.DOUBLE_CLICK:
+        case computer_payload_pb_1.ComputerActionType.TRIPLE_CLICK:
         case computer_payload_pb_1.ComputerActionType.RIGHT_CLICK:
+        case computer_payload_pb_1.ComputerActionType.MIDDLE_CLICK:
         case computer_payload_pb_1.ComputerActionType.DRAG:
             return true;
+        case computer_payload_pb_1.ComputerActionType.MOVE:
         case computer_payload_pb_1.ComputerActionType.SCROLL:
             return a.hasPoint;
         default:
@@ -427,6 +740,8 @@ function isForegroundAction(a, bgWindowPointer = false) {
 function isBackgroundAction(a, bgWindowPointer = false) {
     switch (a.type) {
         case computer_payload_pb_1.ComputerActionType.BIND_APP:
+        case computer_payload_pb_1.ComputerActionType.OPEN_FILE:
+        case computer_payload_pb_1.ComputerActionType.MENU:
         case computer_payload_pb_1.ComputerActionType.AX_SNAPSHOT:
         case computer_payload_pb_1.ComputerActionType.AX_PRESS:
         case computer_payload_pb_1.ComputerActionType.AX_SET_VALUE:
@@ -513,11 +828,12 @@ function driverCallFor(a) {
         }
         : {};
     const mods = { modifiers: [...a.modifiers], ...win };
+    const hold = a.holdMs > 0 ? { holdMs: a.holdMs } : {};
     switch (a.type) {
         case computer_payload_pb_1.ComputerActionType.CLICK:
             return {
                 kind: 'mouse',
-                action: { type: 'click', x: a.xPoints, y: a.yPoints, ...mods },
+                action: { type: 'click', x: a.xPoints, y: a.yPoints, ...hold, ...mods },
             };
         case computer_payload_pb_1.ComputerActionType.DOUBLE_CLICK:
             return {
@@ -527,6 +843,17 @@ function driverCallFor(a) {
                     x: a.xPoints,
                     y: a.yPoints,
                     clickCount: 2,
+                    ...mods,
+                },
+            };
+        case computer_payload_pb_1.ComputerActionType.TRIPLE_CLICK:
+            return {
+                kind: 'mouse',
+                action: {
+                    type: 'click',
+                    x: a.xPoints,
+                    y: a.yPoints,
+                    clickCount: 3,
                     ...mods,
                 },
             };
@@ -541,10 +868,30 @@ function driverCallFor(a) {
                     ...mods,
                 },
             };
+        case computer_payload_pb_1.ComputerActionType.MIDDLE_CLICK:
+            return {
+                kind: 'mouse',
+                action: {
+                    type: 'click',
+                    x: a.xPoints,
+                    y: a.yPoints,
+                    button: 'middle',
+                    ...mods,
+                },
+            };
         case computer_payload_pb_1.ComputerActionType.MOVE:
             return {
                 kind: 'mouse',
-                action: { type: 'move', x: a.xPoints, y: a.yPoints },
+                action: {
+                    type: 'move',
+                    x: a.xPoints,
+                    y: a.yPoints,
+                    ...(a.windowId > 0 && a.modifiers.length
+                        ? { modifiers: [...a.modifiers] }
+                        : {}),
+                    ...hold,
+                    ...win,
+                },
             };
         case computer_payload_pb_1.ComputerActionType.DRAG:
             return {
@@ -563,6 +910,7 @@ function driverCallFor(a) {
                             })),
                         }
                         : {}),
+                    ...hold,
                     ...mods,
                 },
             };
@@ -588,6 +936,16 @@ function driverCallFor(a) {
             return { kind: 'focusApp', app: a.app };
         case computer_payload_pb_1.ComputerActionType.BIND_APP:
             return { kind: 'bindApp', app: a.app };
+        case computer_payload_pb_1.ComputerActionType.OPEN_FILE:
+            return { kind: 'openFile', app: a.app, filePath: a.filePath };
+        case computer_payload_pb_1.ComputerActionType.MENU: {
+            const norm = normalizeMenuPath(a.menuPath);
+            return {
+                kind: 'axMenu',
+                app: a.app.trim(),
+                menuPath: 'path' in norm ? norm.path : [...a.menuPath],
+            };
+        }
         case computer_payload_pb_1.ComputerActionType.AX_SNAPSHOT: {
             const call = {
                 kind: 'axSnapshot',

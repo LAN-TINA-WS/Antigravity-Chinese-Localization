@@ -704,4 +704,22 @@ translateNode(dynPicker);
 assert.equal(dynTools.txt.nodeValue, 'tools');
 assert.equal(dynDocs.txt.nodeValue, 'docs');
 
+// 补充回归（PR #156）：无 data-file-uri 包裹时的裸 file-title-name 文件名保护，以及中文化 Fork 横幅前缀后父对话标题继续受保护
+const bareFileTitleText = createText('Settings');
+const bareFileTitleRow = createElement('div', { class: 'flex items-center gap-1' }, [
+  createElement('span', { 'data-testid': 'file-title-name' }, [bareFileTitleText]),
+]);
+translateNode(bareFileTitleRow);
+assert.equal(bareFileTitleText.nodeValue, 'Settings', '无 data-file-uri 的裸 file-title-name 文件名必须保持原样');
+
+for (const cnPrefix of ['派生自', '分叉自', '分支来源']) {
+  const cnForkTitleText = createText('New Project');
+  const cnForkBanner = createElement('div', {}, [
+    createElement('span', {}, [createText(cnPrefix)]),
+    createElement('button', { type: 'button' }, [cnForkTitleText]),
+  ]);
+  translateNode(cnForkBanner);
+  assert.equal(cnForkTitleText.nodeValue, 'New Project', `${cnPrefix} 紧邻的父对话标题按钮必须保持原样`);
+}
+
 console.log('PASS: 全量 10 类真实 DOM 文件/目录名隔离与反向 UI 汉化回归测试全部通过');

@@ -48,6 +48,7 @@ const readline = __importStar(require("readline"));
 const authBootstrap_1 = require("./authBootstrap");
 const utils_1 = require("./utils");
 const languageServer_1 = require("./languageServer");
+const certTrust_1 = require("./certTrust");
 const updater_1 = require("./updater");
 const hostBridgeServer_1 = require("./hostBridgeServer");
 const mendelFlagSync_1 = require("./mendelFlagSync");
@@ -79,6 +80,7 @@ const signInReturn_1 = require("./remote/signInReturn");
 const sshWindowRestore_1 = require("./remote/sshWindowRestore");
 const mainClient_1 = require("./actuator/mainClient");
 const computer_1 = require("./computer");
+const gate_1 = require("./computer/gate");
 const previewIpc_1 = require("./computer/previewIpc");
 const captureWindow_1 = require("./browserStream/captureWindow");
 const browserViewerHandler_1 = require("./browserStream/browserViewerHandler");
@@ -98,8 +100,12 @@ let isQuitting = false;
 // request an update. Kept at module scope so it is not garbage collected.
 let hostBridgeServer;
 let mendelFlagSync;
+let mendelFocusSub;
 let browserViewerStorageSub;
 let browserViewerRegistered = false;
+let computerUseRegistered = false;
+let computerUseUnregistering;
+let computerUseResyncQueued = false;
 let traySettingSub;
 let trayCreated = false;
 let traySyncSeq = 0;
@@ -162,12 +168,16 @@ electron_1.app.commandLine.appendSwitch('disable-features', [disabledFeatures, '
 electron_1.app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 // Computer use (macOS 14+; Windows 10+ once a helper .exe ships): the running
 // OS's flag (`enable-agy-hub-cua-macos` / `enable-agy-hub-cua-windows`) as an
-// override, else that Mendel flag as cached by mendelFlagSync last run, or
-// AGY_ENABLE_CUA=1 in an unpackaged build (src/computer/gate.ts). Off, the Hub
-// sets no loopback WebRTC switch, registers no actuator and starts no helper.
-const computerUseOn = (0, computer_1.computerUseEnabledAtStartup)();
-if (computerUseOn) {
-    // The computer pane's loopback-only WebRTC preview (P3-1); before ready.
+// override, else that Mendel flag as synced by mendelFlagSync, or
+// AGY_ENABLE_CUA=1 in an unpackaged build (src/computer/gate.ts). On Insiders
+// (or when already enabled at startup), configure the loopback-only WebRTC
+// viewer allowlist before ready so Insiders can activate live after the first
+// Mendel poll with no relaunch while Stable avoids the process-wide loopback
+// WebRTC switch and IP policy until computer use is enabled; while the flag is
+// off, no actuator or preview/permission IPC is registered and no helper
+// starts.
+const computerUseLiveReady = (0, computer_1.computerUseSupportedHere)() && (IS_INSIDERS || (0, computer_1.evaluateComputerUseEnabled)());
+if (computerUseLiveReady) {
     (0, computer_1.configurePreviewWebRtc)(languageServer_1.getLsPort);
 }
 // ---------------------------------------------------------------------------
@@ -206,7 +216,7 @@ function sendDeepLinkQuietly(url) {
         hubContents.send('deep-link', url);
     }
 }
-function handleDeepLink(url) {
+function handleDeepLink(url, preferredHostContents) {
     // The sign-in success page's link back after an SSH window's sign-in:
     // that window comes up, not a local one.
     if (remoteManager?.takeSignInReturn(url)) {
@@ -220,17 +230,25 @@ function handleDeepLink(url) {
     const wins = (0, utils_1.getLocalHubWindows)();
     // This block handles deep links when windows are already open.
     if (wins.length > 0) {
-        if (wins[0].isMinimized()) {
-            wins[0].restore();
+        const targetWin = (preferredHostContents
+            ? wins.find((win) => {
+                const wc = (0, utils_1.getHubWebContents)(win);
+                return (wc === preferredHostContents ||
+                    (typeof preferredHostContents.id === 'number' &&
+                        wc?.id === preferredHostContents.id));
+            })
+            : undefined) ?? wins[0];
+        if (targetWin.isMinimized()) {
+            targetWin.restore();
         }
-        wins[0].show();
-        wins[0].focus();
+        targetWin.show();
+        targetWin.focus();
         electron_1.app.focus({ steal: true });
-        const hubContents = (0, utils_1.getHubWebContents)(wins[0]);
+        const hubContents = (0, utils_1.getHubWebContents)(targetWin);
         const isUncommittedNavigation = typeof hubContents?.getURL === 'function' && !hubContents.getURL();
         if (!hubContents ||
             hubContents.isDestroyed?.() ||
-            (0, utils_1.isHubWindowBootstrapping)?.(wins[0]) ||
+            (0, utils_1.isHubWindowBootstrapping)?.(targetWin) ||
             isUncommittedNavigation ||
             hubContents.isLoadingMainFrame?.()) {
             // The window is still loading (e.g. it was just created by
@@ -240,6 +258,17 @@ function handleDeepLink(url) {
             pendingDeepLink = url;
         }
         else {
+            if (preferredHostContents) {
+                for (const entry of wcvBrowserRegistry_1.wcvBrowserRegistry.getEntriesForWindow?.(targetWin) ?? []) {
+                    if (entry.visible && entry.htmlFullscreen) {
+                        wcvBrowserRegistry_1.wcvBrowserRegistry.exitHtmlFullscreen?.(entry.tabKey);
+                    }
+                }
+                // Shift keyboard focus from the built-in browser guest to the Hub
+                // renderer so the guest observes blur (cancelling any "not installed"
+                // fallback timer) and the target composer can focus immediately.
+                hubContents.focus?.();
+            }
             hubContents.send('deep-link', url);
         }
     }
@@ -256,6 +285,9 @@ function handleDeepLink(url) {
     }
 }
 const PROTOCOL = (0, signInReturn_1.protocolSchemeFor)(electron_1.app.getName());
+(0, webviewBrowser_1.setWebviewDeepLinkHandler)((url, hostWebContents) => {
+    handleDeepLink(url, hostWebContents);
+}, PROTOCOL);
 // When running unpackaged (`npm start` / `electron .`), process.execPath is
 // the stock Electron binary, so the app path must be registered too or the OS
 // would launch bare Electron for deep links. Only Windows uses these args.
@@ -335,6 +367,21 @@ electron_1.app.on('open-url', (event, url) => {
     event.preventDefault();
     handleDeepLink(url);
 });
+electron_1.app.on('child-process-gone', (_event, details) => {
+    console.warn(`[ChildProcess] ${details.type} process gone (service=${details.serviceName || 'unknown'}, reason=${details.reason}, exitCode=${details.exitCode})`);
+    if (isQuitting || details.serviceName !== certTrust_1.NETWORK_SERVICE_NAME) {
+        return;
+    }
+    void (0, certTrust_1.reapplyAllCertificateVerifyProcs)(() => !isQuitting)
+        .then((reapplied) => {
+        if (reapplied > 0) {
+            console.log(`[ChildProcess] Re-applied certificate trust for ${reapplied} session(s) after Network Service restart`);
+        }
+    })
+        .catch((err) => {
+        console.error('[ChildProcess] Failed to re-apply certificate trust after Network Service restart:', err);
+    });
+});
 electron_1.app.on('session-created', (targetSession) => {
     if ((0, scriptJail_1.isScriptJailSession)(targetSession) ||
         (0, captureWindow_1.isBrowserStreamSession)(targetSession) ||
@@ -362,19 +409,16 @@ electron_1.app.on('web-contents-created', (_event, contents) => {
         (0, captureWindow_1.isBrowserStreamSession)(contents.session)) {
         return;
     }
+    if (contents.getType() === 'webview') {
+        return;
+    }
     (0, deviceChooser_1.configureSessionDeviceChooser)(contents.session);
     (0, webauthn_1.configureSessionWebAuthn)(contents.session);
     (0, guestPromptController_1.configureSessionPromptPreload)(contents.session);
-    if (contents.getType() !== 'webview') {
-        // Any page that can attach a <webview> may only attach MCP App views it
-        // created, and only with their lockdown. (The sessions skipped above
-        // block <webview> attaches altogether.)
-        (0, mcpAppViews_1.installMcpAppViewAttachPolicy)(contents);
-        return;
-    }
-    (0, webauthn_1.attachWebviewWebAuthnUserActivationTracking)(contents);
-    (0, webviewBrowser_1.configureWebviewBrowserContents)(contents);
-    void (0, beyondcorpPac_1.configureWebviewSessionProxy)(contents.session);
+    // Any page that can attach a <webview> may only attach MCP App views it
+    // created, and only with their lockdown. (The sessions skipped above
+    // block <webview> attaches altogether.)
+    (0, mcpAppViews_1.installMcpAppViewAttachPolicy)(contents);
 });
 /**
  * App entry point. Runs once Electron has finished initializing.
@@ -385,7 +429,7 @@ electron_1.app
     .whenReady()
     .then(async () => {
     // Initialize electron-log on the default window session only so browser
-    // <webview> partitions do not inherit the electron-log-preload script.
+    // guest partitions do not inherit the electron-log-preload script.
     main_1.default.initialize({
         includeFutureSession: false,
         includeFutureSessions: false,
@@ -438,14 +482,9 @@ electron_1.app
     });
     // No menu the page popped up stays over a host question as it shows.
     remoteManager.hostQuestions.onBeforeAsk((win) => ipc.closeContextMenu(win));
-    if (computerUseOn && process.platform !== 'win32') {
-        // The Agents pane's live preview signaling (P3-1), local Hub UI only,
-        // and the macOS permission (TCC) onboarding card. Neither exists on
-        // Windows, and the card reads macOS-only Electron APIs.
-        (0, previewIpc_1.registerComputerPreviewIpc)();
-    }
-    // The Agents pane's Stop all / Stop agent; no-ops with computer use off.
-    (0, previewIpc_1.registerComputerStopIpc)(computerUseOn);
+    // The Agents pane's Stop all / Stop agent; starts as a no-op until
+    // syncComputerUseRegistration turns computer use on.
+    (0, previewIpc_1.registerComputerStopIpc)(false);
     electron_1.ipcMain.handle('deep-link:get-stored', (event) => {
         if ((0, remoteWindowSecurity_1.isRemoteContents)(event?.sender)) {
             return null; // Deep links are for local windows only.
@@ -473,13 +512,13 @@ electron_1.app
     if (!HEADLESS) {
         await (0, ideInstall_1.maybeShowIdeInstallWizard)(storageManager);
     }
-    // Pre-configure the BeyondCorp PAC proxy on known <webview> partitions
-    // before any BrowserWindow or <webview> is created so the first shortlink
+    // Pre-configure the BeyondCorp PAC proxy on known browser guest partitions
+    // before any Hub window or browser tab is created so the first shortlink
     // navigation never races an in-flight setProxy call.
     await (0, beyondcorpPac_1.preconfigureWebviewPartitionProxies)();
     // Configure macOS caBLEv2 WebAuthn IPC handlers and attach the WebAuthn
-    // account chooser to the default session before any BrowserWindow or
-    // <webview> is created.
+    // account chooser to the default session before any Hub window or
+    // browser tab is created.
     (0, webauthn_1.configurePlatformWebAuthn)({
         registerCableIpc: () => (0, cablev2_1.registerCableWebAuthnIpcHandlers)({
             resolveWcvTab: (id) => wcvBrowserRegistry_1.wcvBrowserRegistry.resolveDeviceChooserHost(id),
@@ -590,17 +629,21 @@ electron_1.app
                 (0, captureWindow_1.disposeCaptureWindow)();
                 mendelFlagSync?.onPortChanged(0);
             },
-            onPortChanged: (newPort) => {
+            onPortChanged: (newPort, newHttpsPort) => {
                 lsExited = false;
                 void (0, browserViewerHandler_1.resetBrowserViewerSessions)();
                 (0, captureWindow_1.disposeCaptureWindow)();
                 mendelFlagSync?.onPortChanged(newPort);
                 const newBaseUrl = `${constants_1.WINDOW_ORIGIN}:${newPort}`;
                 console.log(`[Auto-Restart] Port changed! Reloading all windows with URL: ${newBaseUrl}/`);
-                // Apply cert trust
-                (0, languageServer_1.setupLocalCertTrust)();
-                // Main-process ActuatorService streams follow the LS to its new port.
-                (0, mainClient_1.mainActuatorClientPortChanged)(newPort);
+                // Main-process ActuatorService streams still dial TLS HTTP/2 until
+                // migrated to h2c in a separate change.
+                if (newHttpsPort !== undefined) {
+                    (0, mainClient_1.mainActuatorClientPortChanged)(newHttpsPort);
+                }
+                else {
+                    console.error('[Main] Language server restart did not report an HTTPS port; main ActuatorClient not updated');
+                }
                 if (!HEADLESS) {
                     // Hub windows only: aux windows and SSH windows keep their own pages.
                     const windows = (0, utils_1.getLocalHubWindows)();
@@ -656,13 +699,75 @@ electron_1.app
             (0, captureWindow_1.disposeCaptureWindow)();
         }
     };
+    const syncComputerUseRegistration = () => {
+        if (isQuitting) {
+            return;
+        }
+        const items = typeof storageManager?.getItemsSync === 'function'
+            ? storageManager.getItemsSync()
+            : undefined;
+        const enabled = computerUseLiveReady && (0, computer_1.evaluateComputerUseEnabled)(items);
+        if (enabled && !computerUseRegistered) {
+            if (computerUseUnregistering) {
+                if (!computerUseResyncQueued) {
+                    computerUseResyncQueued = true;
+                    void computerUseUnregistering.finally(() => {
+                        computerUseResyncQueued = false;
+                        syncComputerUseRegistration();
+                    });
+                }
+                return;
+            }
+            computerUseRegistered = true;
+            if (process.platform !== 'win32') {
+                // The Agents pane's live preview signaling (P3-1), local Hub UI
+                // only, and the macOS permission (TCC) onboarding card. Neither
+                // exists on Windows, and the card reads macOS-only Electron APIs.
+                (0, previewIpc_1.registerComputerPreviewIpc)();
+            }
+            (0, previewIpc_1.registerComputerStopIpc)(true);
+            (0, computer_1.registerComputerUse)(); // `computer` actuator
+        }
+        else if (!enabled && computerUseRegistered) {
+            computerUseRegistered = false;
+            if (process.platform !== 'win32') {
+                (0, previewIpc_1.unregisterComputerPreviewIpc)();
+            }
+            (0, previewIpc_1.registerComputerStopIpc)(false);
+            const unregisterPromise = (0, computer_1.unregisterComputerUse)()
+                .catch((err) => {
+                console.error('[ComputerUse] failed to unregister:', err);
+            })
+                .finally(() => {
+                if (computerUseUnregistering === unregisterPromise) {
+                    computerUseUnregistering = undefined;
+                }
+            });
+            computerUseUnregistering = unregisterPromise;
+        }
+    };
     mendelFlagSync = (0, mendelFlagSync_1.startMendelFlagSync)({
         port: lsExited ? 0 : handle.port,
         csrfToken: csrf,
         storageManager,
     });
+    mendelFocusSub?.();
+    mendelFocusSub = (0, utils_1.onHubWindowFocusChange)(() => {
+        if (isQuitting || !mendelFlagSync || mendelFlagSync.hasSyncedSnapshot()) {
+            return;
+        }
+        const hasFocusedLocalWindow = (0, utils_1.getLocalHubWindows)().some((win) => !win.isDestroyed?.() && Boolean(win.isFocused?.()));
+        if (hasFocusedLocalWindow) {
+            void mendelFlagSync.refresh();
+        }
+    });
     browserViewerStorageSub?.dispose();
     browserViewerStorageSub = storageManager.onDidChange?.((changes) => {
+        const cuaFlag = (0, gate_1.cuaFlagFor)(process.platform);
+        if ((cuaFlag !== undefined && cuaFlag in changes) ||
+            constants_1.CUSTOM_FLAG_OVERRIDES_STORAGE_KEY in changes) {
+            syncComputerUseRegistration();
+        }
         if (constants_1.RC_BROWSER_STREAM_FLAG in changes ||
             constants_1.CUSTOM_FLAG_OVERRIDES_STORAGE_KEY in changes) {
             syncBrowserViewerRegistration(true);
@@ -684,11 +789,14 @@ electron_1.app
     const url = `${constants_1.WINDOW_ORIGIN}:${handle.port}/`;
     // Main-process ActuatorClient (actuator types hosted by the main process
     // register on it); it dials the LS's ActuatorService from here on.
-    if (computerUseOn) {
-        (0, computer_1.registerComputerUse)(); // `computer` actuator
-    }
+    syncComputerUseRegistration();
     syncBrowserViewerRegistration(false);
-    (0, mainClient_1.startMainActuatorClient)(handle.port, csrf);
+    if (handle.httpsPort !== undefined) {
+        (0, mainClient_1.startMainActuatorClient)(handle.httpsPort, csrf);
+    }
+    else {
+        console.error('[Main] Language server did not report an HTTPS port; skipping main ActuatorClient startup');
+    }
     console.log('\n' + '='.repeat(60));
     console.log(`  Local:       ${url}`);
     console.log(`  LS Logs:     ${(0, paths_1.getLsLogPath)()}`);
@@ -856,9 +964,13 @@ electron_1.app.on('before-quit', async (event) => {
             ++traySyncSeq;
             (0, tray_1.destroyTray)();
         }
+        mendelFocusSub?.();
+        mendelFocusSub = undefined;
         browserViewerStorageSub?.dispose();
         browserViewerStorageSub = undefined;
         browserViewerRegistered = false;
+        computerUseRegistered = false;
+        computerUseResyncQueued = false;
         mendelFlagSync?.dispose();
         void (0, browserViewerHandler_1.resetBrowserViewerSessions)();
         (0, captureWindow_1.disposeCaptureWindow)();
@@ -887,10 +999,13 @@ electron_1.app.on('before-quit', async (event) => {
         // (rt P3-21); only on a confirmed quit, never before the Cmd+Q dialog.
         await Promise.race([
             (async () => {
+                const pendingComputerUnregister = computerUseUnregistering;
+                computerUseUnregistering = undefined;
                 await Promise.all([
-                    (0, computer_1.unregisterComputerUse)().catch((err) => {
-                        console.error('[ComputerUse] failed to unregister:', err);
-                    }),
+                    pendingComputerUnregister ??
+                        (0, computer_1.unregisterComputerUse)().catch((err) => {
+                            console.error('[ComputerUse] failed to unregister:', err);
+                        }),
                     (0, browserViewerHandler_1.unregisterBrowserViewer)().catch((err) => {
                         console.error('[BrowserViewer] failed to unregister:', err);
                     }),
@@ -946,6 +1061,8 @@ electron_1.app.on('before-quit', async (event) => {
 electron_1.app.on('will-quit', () => {
     traySettingSub?.dispose?.();
     traySettingSub = undefined;
+    mendelFocusSub?.();
+    mendelFocusSub = undefined;
     browserViewerStorageSub?.dispose();
     browserViewerStorageSub = undefined;
     mendelFlagSync?.dispose();

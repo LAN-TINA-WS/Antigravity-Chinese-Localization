@@ -296,10 +296,7 @@ class GuestPromptController {
         return this.pendingByWcId.has(webContentsId);
     }
     resolveHostContext(guest) {
-        return (this.hostResolver?.(guest) ??
-            (guest.getType?.() === 'webview' && guest.hostWebContents
-                ? { hostSender: guest.hostWebContents, visible: true }
-                : null));
+        return this.hostResolver?.(guest) ?? null;
     }
 }
 exports.GuestPromptController = GuestPromptController;

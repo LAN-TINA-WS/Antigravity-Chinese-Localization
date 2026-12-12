@@ -1,0 +1,445 @@
+'use strict';
+
+/**
+ * Ticket-74：Antigravity v2.40.0 官方大版本全量适配与专项回归测试
+ *
+ * 覆盖内容：
+ * 1. v2.40.0 版本元数据与双语文档一致（localize.js / package.json / extracted / app.asar.ready / index.html / README / CHANGELOG / architecture）；
+ * 2. 主进程重构补丁核验（dist/customWindowControls.js、disconnectedPage.js BODY_BUTTON_LABELS、remoteManager.js & sshArgs.js SERVER_TOO_OLD、3 个新增官方模块同步）；
+ * 3. Web UI v2.40.0 静态词条与精选 PR #156 净新增词条/精修（含 Orchestrator 保留英文、无“账号”残留）；
+ * 4. v2.40.0 动态规则（模式化模型选择器、备用重置单数限额、Cloud (cloning)、实时浏览器、项目邀请、排队/回退、自动化搜索空态与重复 ID 等，$ 安全与幂等）；
+ * 5. 多节点合句修复（artifact-review-popup Submit comments / Review N comments、project-invites-list Invited by @user、Hold <kbd>Shift</kbd> to upload）与媒体序号预览/标签页 aria-label；
+ * 6. v2.40.0 全新 10 项用户内容与动态名称防误译保护（mobile-deployment-name、model-selector-row-label-text/custom-item、update-confirm-modal 活跃对话列表、project-invites-list、rewind-request-step 摘要与 title、queued-message-drag-overlay / data-queued-msg-id、coordinators-show-item、sidebar-agents-show-item 及 title、sidebar-agent-row-* 及 title）。
+ */
+
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+const { readAsarPackageVersion } = require('../asar-version');
+const { extractChangelogSection } = require('../release-assets/generate-release-assets');
+const { loadTranslatorSandbox, compareSemver } = require('./helpers/translator-loader');
+
+const ROOT = path.resolve(__dirname, '..');
+const {
+  translateString,
+  translateNode,
+  shouldSkipNode,
+} = loadTranslatorSandbox();
+
+let passed = 0;
+let total = 0;
+
+function check(desc, actual, expected) {
+  total++;
+  try {
+    assert.deepStrictEqual(actual, expected);
+    console.log(`PASS [${total}]: ${desc}`);
+    passed++;
+  } catch (err) {
+    console.error(`FAIL [${total}]: ${desc}`);
+    console.error('   期望:', expected);
+    console.error('   实际:', actual);
+  }
+}
+
+function mockText(val) {
+  return { nodeType: 3, nodeValue: val, parentElement: null };
+}
+
+function mockEl(tagName, children = [], attrs = {}, classes = []) {
+  const classSet = new Set(classes);
+  const el = {
+    nodeType: 1,
+    tagName: String(tagName || 'DIV').toUpperCase(),
+    childNodes: [],
+    parentElement: null,
+    attributes: new Map(Object.entries(attrs)),
+    className: classes.join(' '),
+    classList: {
+      contains: (c) => classSet.has(c),
+      add: (c) => { classSet.add(c); el.className = [...classSet].join(' '); },
+    },
+    isContentEditable: false,
+    setAttribute(k, v) { this.attributes.set(k, String(v)); },
+    getAttribute(k) { return this.attributes.has(k) ? this.attributes.get(k) : null; },
+    hasAttribute(k) { return this.attributes.has(k); },
+    matches(sel) {
+      if (sel.includes('[class~="group/media"]')) {
+        const p1 = this.parentElement;
+        const p2 = p1 && p1.parentElement;
+        if (!p2 || !p2.classList || !p2.classList.contains('group/media')) return false;
+      }
+      if (sel.includes('[data-testid=')) {
+        const m = sel.match(/\[data-testid="([^"]+)"\]/);
+        if (m && this.getAttribute('data-testid') !== m[1]) return false;
+      }
+      if (sel.includes('[role="button"]')) {
+        if (this.getAttribute('role') !== 'button') return false;
+      }
+      if (sel.includes('[aria-label]')) {
+        if (!this.hasAttribute('aria-label')) return false;
+      }
+      if (sel.includes('img.object-contain[alt]')) {
+        if (this.tagName !== 'IMG' || !this.classList.contains('object-contain') || !this.hasAttribute('alt')) return false;
+      }
+      return true;
+    },
+    closest(selector) {
+      const parts = selector.split(',').map((s) => s.trim());
+      let cur = this;
+      while (cur) {
+        for (const p of parts) {
+          if (p.startsWith('[data-testid="') && p.endsWith('"]')) {
+            const want = p.slice('[data-testid="'.length, -2);
+            if (cur.getAttribute && cur.getAttribute('data-testid') === want) return cur;
+          } else if (p === '[data-markdown-root]') {
+            if (cur.hasAttribute && cur.hasAttribute('data-markdown-root')) return cur;
+          }
+        }
+        cur = cur.parentElement;
+      }
+      return null;
+    },
+    get firstChild() {
+      return this.childNodes[0] || null;
+    },
+    get textContent() {
+      return this.childNodes.map((c) => (c.nodeType === 3 ? c.nodeValue : c.textContent)).join('');
+    },
+  };
+  for (const ch of children) {
+    ch.parentElement = el;
+    el.childNodes.push(ch);
+  }
+  return el;
+}
+
+console.log('=== 开始 Ticket-74 Antigravity v2.40.0 全量适配专项回归测试 ===\n');
+
+// ---------------------------------------------------------------------------
+// 1. 版本元数据与双语文档一致性
+// ---------------------------------------------------------------------------
+const localizeSrc = fs.readFileSync(path.join(ROOT, 'localize.js'), 'utf8');
+const curVer = (localizeSrc.match(/const CURRENT_VERSION = '([^']+)'/) || [])[1];
+const relVer = (localizeSrc.match(/const RELEASE_VERSION = '([^']+)'/) || [])[1];
+const rootPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+const extPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'extracted', 'package.json'), 'utf8'));
+const readyAsarVer = readAsarPackageVersion(path.join(ROOT, 'app.asar.ready'));
+const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+const indexVer = (indexHtml.match(/控制中心 v([0-9.]+)/) || [])[1];
+const readmeZh = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+const readmeEn = fs.readFileSync(path.join(ROOT, 'README.en.md'), 'utf8');
+const changelogZh = fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8');
+const changelogEn = fs.readFileSync(path.join(ROOT, 'CHANGELOG.en.md'), 'utf8');
+const archZh = fs.readFileSync(path.join(ROOT, 'docs', 'architecture.md'), 'utf8');
+const archEn = fs.readFileSync(path.join(ROOT, 'docs', 'architecture.en.md'), 'utf8');
+
+check('localize.js CURRENT_VERSION >= 2.40.0', compareSemver(curVer, '2.40.0') >= 0, true);
+check('localize.js RELEASE_VERSION >= 2.40.0', compareSemver(relVer, '2.40.0') >= 0, true);
+check('package.json version >= 2.40.0', compareSemver(rootPkg.version, '2.40.0') >= 0, true);
+check('extracted/package.json version >= 2.40.0', compareSemver(extPkg.version, '2.40.0') >= 0, true);
+check('app.asar.ready version >= 2.40.0', compareSemver(readyAsarVer, '2.40.0') >= 0, true);
+check('index.html 控制中心版本号 >= 2.40.0', Boolean(indexVer) && compareSemver(indexVer, '2.40.0') >= 0, true);
+check('README.md 与 README.en.md 同步 v2.40.0+', readmeZh.includes('v2.40.0+') && readmeEn.includes('v2.40.0+'), true);
+check('docs/architecture.md 与 architecture.en.md 同步 v2.40.0', archZh.includes('v2.40.0') && archEn.includes('v2.40.0'), true);
+check(
+  'extractChangelogSection 精确提取 2.40.0 发布说明',
+  extractChangelogSection(changelogZh, '2.40.0').matchedExact && extractChangelogSection(changelogEn, '2.40.0').matchedExact,
+  true
+);
+
+// ---------------------------------------------------------------------------
+// 2. 主进程 v2.40.0 模块重构与补丁核验
+// ---------------------------------------------------------------------------
+const distDir = path.join(ROOT, 'extracted', 'dist');
+check(
+  'v2.40.0 新增 3 个官方主进程模块已同步',
+  fs.existsSync(path.join(distDir, 'actuator', 'rendererProxy.js')) &&
+    fs.existsSync(path.join(distDir, 'certTrust.js')) &&
+    fs.existsSync(path.join(distDir, 'desktopHost', 'finalScreenshots.js')),
+  true
+);
+
+const customControlsJs = fs.readFileSync(path.join(distDir, 'customWindowControls.js'), 'utf8');
+check(
+  'dist/customWindowControls.js WINDOW_CONTROL_LABELS 已汉化且保留英文动作键',
+  customControlsJs.includes("minimize: '最小化'") &&
+    customControlsJs.includes("maximize: '最大化'") &&
+    customControlsJs.includes("close: '关闭'") &&
+    customControlsJs.includes('WINDOW_CONTROL_LABELS'),
+  true
+);
+
+const discPageJs = fs.readFileSync(path.join(distDir, 'remote', 'disconnectedPage.js'), 'utf8');
+check(
+  'dist/remote/disconnectedPage.js BODY_BUTTON_LABELS 已汉化',
+  discPageJs.includes('BODY_BUTTON_LABELS') &&
+    discPageJs.includes("reconnect: '重新连接'") &&
+    discPageJs.includes("stop: '停止服务端'"),
+  true
+);
+
+const sshArgs = require(path.join(distDir, 'remote', 'sshArgs.js'));
+check(
+  'dist/remote/sshArgs.js describeRemoteError 支持 SERVER_TOO_OLD 中文提示',
+  sshArgs.describeRemoteError('SERVER_TOO_OLD', 'devbox').includes('远程服务端版本过旧'),
+  true
+);
+
+const remoteMgrJs = fs.readFileSync(path.join(distDir, 'remote', 'remoteManager.js'), 'utf8');
+check(
+  'dist/remote/remoteManager.js 包含 SERVER_TOO_OLD 中文报错文案',
+  remoteMgrJs.includes('仍在运行旧版 Antigravity 服务端'),
+  true
+);
+
+// ---------------------------------------------------------------------------
+// 3. v2.40.0 静态词条与精选 PR #156 精修校验
+// ---------------------------------------------------------------------------
+const staticCases = [
+  ["When toggled on, Antigravity will use your AI credits to fulfill model requests once you're out of model quota. Antigravity will always use your model quota first before using AI credits.", '开启后，Antigravity 始终先使用模型配额。配额用尽后，后续请求将消耗 AI 点数。'],
+  ['Cut me off', '打断我说话'],
+  ['Mode', '模式'],
+  ['Choose model', '选择模型'],
+  ['Out of quota', '配额已用尽'],
+  ['About thinking effort', '关于思考深度'],
+  ['Banked resets vault', '备用配额重置库'],
+  ['Open in Workspace', '在工作区中打开'],
+  ['Watch live', '实时观看'],
+  ['Browser is working', '浏览器正在运行'],
+  ['No active browser session', '当前无活动浏览器会话'],
+  ['Local Chrome', '本地 Chrome'],
+  ['Your Chrome tabs', '您的 Chrome 标签页'],
+  ['Accept an invitation to add the project to your sidebar.', '接受邀请即可将该项目添加到您的侧边栏。'],
+  ['Admin', '管理员'],
+  ['Accept', '接受'],
+  ['Declining…', '正在拒绝…'],
+  ['Disabled by your organization', '已被您的组织禁用'],
+  ['Hosted remote agents are disabled by your organization administrator.', '您的组织管理员已禁用托管远程智能体。'],
+  ['Open the Swarm UI', '打开 Swarm 界面'],
+  ['Shared team agent', '共享团队智能体'],
+  ['Installed plugins sync across your desktop and remote sessions.', '已安装的插件将在桌面端与远程会话间自动同步。'],
+  ['Signed in to Gemini Enterprise', '已登录 Gemini 企业版'],
+  ['Signed in with Google', '已使用 Google 账户登录'],
+  ['Sending is currently disabled', '当前无法发送消息'],
+  ['Rewind to before', '回退至此前'],
+  ['Rewind', '回退'],
+  ['Resolve / Return to Inbox', '解决 / 返回收件箱'],
+  ['Conversations (Archived)', '对话（已归档）'],
+  ['Select ABFS Workspace (Beta)', '选择 ABFS 工作区（测试版）'],
+  ['Plugin permissions', '插件权限'],
+  ['Customize Shortcuts', '自定义快捷键'],
+  ['Orchestrator', 'Orchestrator'],
+];
+for (const [en, zh] of staticCases) {
+  check(`静态词条: ${en}`, translateString(en), zh);
+}
+
+// ---------------------------------------------------------------------------
+// 4. v2.40.0 动态规则（含 $ 安全、幂等与负向反误伤）
+// ---------------------------------------------------------------------------
+const dynamicCases = [
+  ['Model: Claude 3.7 Sonnet', '模型：Claude 3.7 Sonnet'],
+  ['Mode: Plan', '模式：Plan'],
+  ['Choose model for Plan', '为 Plan 选择模型'],
+  ['Models for Plan', 'Plan 的可用模型'],
+  ['Back to modes, choose model for Plan', '返回模式列表，为 Plan 选择模型'],
+  ['Change Plan model, currently Gemini 3.1 Pro. Your quota for this model is running low.', '更改 Plan 模型，当前为 Gemini 3.1 Pro。此模型的配额即将用尽。'],
+  ['Thinking effort for Gemini 3.1 Pro', 'Gemini 3.1 Pro 的思考深度'],
+  ['Out of quota · resets in 2h 30m', '配额已用尽 · 2 小时 30 分钟 后重置'],
+  ['Out of quota · resets in <1m', '配额已用尽 · 不到 1 分钟 后重置'],
+  ['Low–High', '低–高'],
+  ['Gemini 3.1 Pro · High', 'Gemini 3.1 Pro · 高'],
+  ['2 left', '剩余 2 次'],
+  ['Gemini 5-hour limit', 'Gemini 5 小时限额'],
+  ['Redeemed Gemini quota reset! Gemini 5-hour limit is back to 100%.', '已兑换 Gemini 配额重置！Gemini 5 小时限额已恢复至 100%。'],
+  ['Where the agent runs, current: Cloud (cloning)', '智能体运行位置，当前：云端（正在克隆）'],
+  ['Where the agent runs, current: Remote (my-host)', '智能体运行位置，当前：远程 (my-host)'],
+  ['Blocked or slow to embed. Open it in MyCloud instead.', '嵌入受阻或加载缓慢。请改为在 MyCloud 中打开。'],
+  ['Pages load without iframe restrictions. Take control at any time to pause the agent, or open a Local Chrome tab when a site needs your personal sign-in or security key.', '页面加载不受 iframe 限制。您可随时接管以暂停智能体；若网站需要您的个人登录态或安全密钥，请打开“本地 Chrome”标签页。'],
+  ['Starting Computer Use', '正在启动桌面控制'],
+  ['Started Computer Use, Watch live', '已启动桌面控制，实时观看'],
+  ['Starting Custom Agent $&, Watch live', '正在启动 Custom Agent $&，实时观看'],
+  ['Opening example.com/docs', '正在打开 example.com/docs'],
+  ['Opening a new chapter', 'Opening a new chapter'],
+  ['Pressing Enter', '正在按下 Enter'],
+  ['1 invite', '1 条邀请'],
+  ['3 invites, review project invitations', '3 条邀请，查看项目邀请'],
+  ['2 project invitations', '2 条项目邀请'],
+  ['Accept invitation to Core $& Team', '接受加入 Core $& Team 的邀请'],
+  ['Decline invitation to Docs', '拒绝加入 Docs 的邀请'],
+  ['Joined Core Repo', '已加入 Core Repo'],
+  ['Declined invite to Docs', '已拒绝加入 Docs 的邀请'],
+  ['Research (Disabled)', 'Research（已禁用）'],
+  ['Hold Shift to upload', '按住 Shift 以上传'],
+  ['Question 2 of 5', '第 2 / 5 个问题'],
+  ['Maximum 10 attachments reached', '已达最大附件数量上限（10 个）'],
+  ['Recording exceeds 15MB limit (18.42MB)', '录音超过 15MB 限制（18.42MB）'],
+  ['Cancel sending message: Fix $& bug', '取消发送消息：Fix $& bug'],
+  ['Moved queued message to position 2 of 4', '已将排队消息移至第 2 / 4 位'],
+  ['Moved Drive up', '已将 Drive 上移'],
+  ['Reorder: Refactor parser', '调整顺序：Refactor parser'],
+  ['Remove context from src/app.js', '移除来自 src/app.js 的上下文'],
+  ['Rewind to before Settings fix', '回退至 Settings fix 之前'],
+  ['Topic: Release v2.40', '话题：Release v2.40'],
+  ['No automations match “Settings”.', '未找到与“Settings”匹配的自动化任务。'],
+  ['An automation with the ID “daily-sync” already exists.', 'ID 为“daily-sync”的自动化任务已存在。'],
+  ['Every hour, 9:00 AM to 5:00 PM, on Mon–Fri', '每小时一次，9:00 AM 至 5:00 PM，Mon–Fri'],
+  ['Connected "Gmail". Please continue.', '已连接“Gmail”。请继续。'],
+  ['Exceeded the customization token budget (4,096 tokens) and was excluded from context.', '超出自定义配置 Token 预算（4,096 Token），已从上下文中排除。'],
+  ['Move this conversation to "Workspace $1"', '将此对话移动到“Workspace $1”'],
+  ['In review · Code-Review +1', '审核中 · Code-Review +1'],
+  ['Approved · Code-Review +2', '已批准 · Code-Review +2'],
+  ['Source 3', '来源 3'],
+  ['Back to reference 4', '返回引用 4'],
+  ['Failed to load trajectory: timeout', '加载执行轨迹失败：timeout'],
+  ['Deleted 2 recordings (12.4 MB)', '已删除 2 条录音（12.4 MB）'],
+];
+for (const [en, zh] of dynamicCases) {
+  const actual = translateString(en);
+  check(`动态规则: ${en}`, actual, zh);
+  check(`动态规则幂等: ${en}`, translateString(actual), zh);
+}
+
+// ---------------------------------------------------------------------------
+// 5. 多节点合句修复、媒体序号预览与标签页 aria-label
+// ---------------------------------------------------------------------------
+{
+  const submitH2 = mockEl('h2', [mockText('Submit comment'), mockText('s')]);
+  translateNode(submitH2);
+  check('artifact-review-popup 2-TextNode Submit comments 消除残余 s', submitH2.textContent, '提交评论');
+  translateNode(submitH2);
+  check('artifact-review-popup 2-TextNode Submit comments 幂等', submitH2.textContent, '提交评论');
+
+  const reviewSpan = mockEl('span', [mockText('Review '), mockText('3'), mockText(' comment'), mockText('s')]);
+  translateNode(reviewSpan);
+  check('artifact-review-popup 4-TextNode Review 3 comments 精准补量词消 s', reviewSpan.textContent, '审查 3 条评论');
+  translateNode(reviewSpan);
+  check('artifact-review-popup 4-TextNode Review 3 comments 幂等', reviewSpan.textContent, '审查 3 条评论');
+
+  const invSpan = mockEl('span', [mockText('Invited by @'), mockText('Settings')]);
+  translateNode(invSpan);
+  check('project-invites-list 2-TextNode Invited by @ 锁死用户名不被误翻', [invSpan.childNodes[0].nodeValue, invSpan.childNodes[1].nodeValue], ['邀请人：@', 'Settings']);
+
+  const kbd = mockEl('kbd', [mockText('Shift')]);
+  const holdSpan = mockEl('span', [mockText('Hold '), kbd, mockText(' to upload')]);
+  translateNode(holdSpan);
+  check('拖拽上传 3-slot Hold <kbd>Shift</kbd> to upload 保留 kbd', [holdSpan.childNodes[0].nodeValue, kbd.textContent, holdSpan.childNodes[2].nodeValue], ['按住 ', 'Shift', ' 以上传']);
+
+  const indexedMedia = mockEl('div', [], { role: 'button', 'aria-label': 'Open image preview 2 of 4, diagram.png' });
+  const mediaWrap = mockEl('div', [mockEl('div', [indexedMedia], { 'data-testid': 'media-card-frame' })], {}, ['group/media']);
+  translateNode(mediaWrap);
+  check('media-card-frame 序号图片预览 aria-label 翻译', indexedMedia.getAttribute('aria-label'), '打开图片预览 2 / 4：diagram.png');
+
+  const muteBtn = mockEl('button', [], { 'aria-label': 'Mute Browser' });
+  const unmuteBtn = mockEl('button', [], { 'aria-label': 'Unmute YouTube Music' });
+  const tabRoleBtn = mockEl('button', [], { 'aria-label': 'Browser tab, playing audio' });
+  translateNode(muteBtn);
+  translateNode(unmuteBtn);
+  translateNode(tabRoleBtn);
+  check('标签页静音 aria-label: Mute Browser', muteBtn.getAttribute('aria-label'), '静音浏览器');
+  check('标签页取消静音外部标题 aria-label: Unmute YouTube Music', unmuteBtn.getAttribute('aria-label'), '取消静音 YouTube Music');
+  check('标签页角色 aria-label: Browser tab', tabRoleBtn.getAttribute('aria-label').startsWith('浏览器标签页'), true);
+}
+
+// ---------------------------------------------------------------------------
+// 6. v2.40.0 全新 10 项用户内容防误译与放行边界校验
+// ---------------------------------------------------------------------------
+{
+  const deploySpan = mockEl('span', [mockEl('span', [mockText('Preview')])], { 'data-testid': 'mobile-deployment-name' });
+  translateNode(deploySpan);
+  check('mobile-deployment-name 部署名 Preview 受保护', deploySpan.textContent, 'Preview');
+
+  const modelBase = mockEl('span', [mockText('Default')], { 'data-testid': 'model-selector-row-label-text' });
+  const modelDefaultPro = mockEl('span', [mockText('Default (Gemini Pro)')], { 'data-testid': 'model-selector-row-label-text' });
+  translateNode(modelBase);
+  translateNode(modelDefaultPro);
+  check('model-selector-row-label-text 模型基名 Default 受保护', modelBase.textContent, 'Default');
+  check('model-selector-row-label-text 放行 Default (Gemini Pro)', modelDefaultPro.textContent, '默认（Gemini Pro）');
+
+  const customModelItem = mockEl('div', [
+    mockEl('span', [mockEl('span', [mockText('Fast')])], { 'data-testid': 'model-selector-row-label' }),
+  ], { 'data-testid': 'model-selector-custom-item' });
+  translateNode(customModelItem);
+  check('model-selector-custom-item 自定义模型名 Fast 受保护', customModelItem.textContent, 'Fast');
+
+  const modalConvLi = mockEl('li', [mockText('Settings')]);
+  const modalConfirmBtn = mockEl('button', [mockText('Update Anyway')]);
+  const updateModal = mockEl('div', [
+    mockEl('ul', [modalConvLi]),
+    modalConfirmBtn,
+  ], { 'data-testid': 'update-confirm-modal' });
+  translateNode(updateModal);
+  check('update-confirm-modal 活跃对话标题 Settings 受保护', modalConvLi.textContent, 'Settings');
+  check('update-confirm-modal 按钮 Update Anyway 正常翻译', modalConfirmBtn.textContent, '仍然更新');
+
+  const invProjName = mockEl('span', [mockText('Settings')], {}, ['truncate', 'text-compact', 'font-medium']);
+  const invRoleBadge = mockEl('span', [mockText('Admin')], {}, ['shrink-0', 'rounded-full']);
+  const invExecId = mockEl('span', [mockText('tools')], {}, ['truncate', 'font-mono']);
+  const invAcceptBtn = mockEl('button', [mockText('Accept')]);
+  const invList = mockEl('div', [
+    mockEl('div', [
+      mockEl('div', [invProjName, invRoleBadge]),
+      invExecId,
+      invAcceptBtn,
+    ], { 'data-testid': 'project-invite-row-1' }),
+  ], { 'data-testid': 'project-invites-list' });
+  translateNode(invList);
+  check('project-invites-list 项目名 Settings 受保护', invProjName.textContent, 'Settings');
+  check('project-invites-list 执行身份 tools 受保护', invExecId.textContent, 'tools');
+  check('project-invites-list 角色徽章 Admin 正常翻译', invRoleBadge.textContent, '管理员');
+  check('project-invites-list 按钮 Accept 正常翻译', invAcceptBtn.textContent, '接受');
+
+  const rewindLabel = mockEl('span', [mockText('Rewind to before')], {}, ['shrink-0']);
+  const rewindSummary = mockEl('span', [mockText('Settings')], { title: 'Settings' }, ['truncate', 'text-secondary-foreground']);
+  const rewindStep = mockEl('div', [
+    mockEl('div', [rewindLabel, rewindSummary]),
+  ], { 'data-testid': 'rewind-request-step' });
+  translateNode(rewindStep);
+  check('rewind-request-step 首标签 Rewind to before 正常翻译', rewindLabel.textContent, '回退至此前');
+  check('rewind-request-step 用户摘要 Settings 与 title 均受保护', [rewindSummary.textContent, rewindSummary.getAttribute('title')], ['Settings', 'Settings']);
+
+  const dragUserBody = mockEl('div', [mockEl('div', [mockText('Settings')], {}, ['line-clamp-2'])], {}, ['flex-1', 'overflow-hidden']);
+  const dragEmpty = mockEl('span', [mockText('Empty message')], {}, ['line-clamp-2', 'text-muted-foreground']);
+  const dragOverlay = mockEl('div', [dragUserBody, dragEmpty], { 'data-testid': 'queued-message-drag-overlay' });
+  translateNode(dragOverlay);
+  check('queued-message-drag-overlay 用户排队消息 Settings 受保护', dragUserBody.textContent, 'Settings');
+  check('queued-message-drag-overlay 占位 Empty message 正常翻译', dragEmpty.textContent, '空消息');
+
+  const queuedClip = mockEl('div', [mockText('Settings')], { 'data-queued-text-clip': '' });
+  const queuedRow = mockEl('div', [queuedClip], { 'data-queued-msg-id': 'q-1' });
+  translateNode(queuedRow);
+  check('data-queued-msg-id data-queued-text-clip 用户文本受保护', queuedClip.textContent, 'Settings');
+
+  const coordCustom = mockEl('div', [mockText('Settings')], { 'data-testid': 'coordinators-show-item' });
+  const coordDefault = mockEl('div', [mockText('Coordinator')], { 'data-testid': 'coordinators-show-item' });
+  translateNode(coordCustom);
+  translateNode(coordDefault);
+  check('coordinators-show-item 自定义名 Settings 受保护', coordCustom.textContent, 'Settings');
+  check('coordinators-show-item 兜底 Coordinator 正常翻译', coordDefault.textContent, '协调器');
+
+  const showAgentName = mockEl('span', [mockText('Settings')], {}, ['truncate']);
+  const showAgentBadge = mockEl('span', [mockText('Non-admin')], {}, ['shrink-0']);
+  const showAgentId = mockEl('span', [mockText('tools')], {}, ['truncate', 'font-mono']);
+  const showAgentWrap = mockEl('span', [mockEl('span', [showAgentName, showAgentBadge]), showAgentId], { title: 'Settings' });
+  const showAgentItem = mockEl('div', [showAgentWrap], { 'data-testid': 'sidebar-agents-show-item' });
+  translateNode(showAgentItem);
+  check('sidebar-agents-show-item 智能体名、身份与外层 title 受保护', [showAgentName.textContent, showAgentId.textContent, showAgentWrap.getAttribute('title')], ['Settings', 'tools', 'Settings']);
+  check('sidebar-agents-show-item 放行 Non-admin 徽章', showAgentBadge.textContent, '非管理员');
+
+  const rowAgentName = mockEl('span', [mockText('Settings')], {}, ['truncate']);
+  const rowSharedIcon = mockEl('span', [], { 'data-testid': 'sidebar-agent-shared-icon', 'aria-label': 'Shared team agent' });
+  const rowProv = mockEl('span', [mockText('Provisioning')], { 'data-testid': 'sidebar-agent-row-provisioning-status' }, ['truncate']);
+  const agentRow = mockEl('a', [
+    mockEl('span', [mockEl('span', [rowAgentName, rowSharedIcon]), rowProv]),
+  ], { 'data-testid': 'sidebar-agent-row-a1', title: 'Settings', 'aria-label': 'Settings (Disabled)' });
+  translateNode(agentRow);
+  check('sidebar-agent-row-* 智能体名与纯名 title 受保护', [rowAgentName.textContent, agentRow.getAttribute('title')], ['Settings', 'Settings']);
+  check('sidebar-agent-row-* 禁用态 aria-label 仅译后缀', agentRow.getAttribute('aria-label'), 'Settings（已禁用）');
+  check('sidebar-agent-row-* 放行 shared-icon 与 provisioning-status', [rowSharedIcon.getAttribute('aria-label'), rowProv.textContent], ['共享团队智能体', '正在配置环境']);
+}
+
+console.log(`\n=== Ticket-74 测试结果: ${passed}/${total} 断言通过 ===`);
+if (passed !== total) {
+  process.exit(1);
+}
