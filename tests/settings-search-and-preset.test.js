@@ -56,6 +56,16 @@ check('中文搜索无结果与关键词提示（外观）', translateString('No
 check('中文搜索无结果与关键词提示（隐藏姓名与邮箱）', translateString('No settings match “隐藏姓名与邮箱”'), '未找到与“隐藏姓名与邮箱”匹配的设置。可试试英文关键词 hide name。');
 check('未知中文关键词仅有通用提示', translateString('No settings match “未知选项”'), '未找到与“未知选项”匹配的设置。可试试英文关键词。');
 check('引号与空白原样保留', translateString('No settings match "  Chat Layout  "'), '未找到与“  Chat Layout  ”匹配的设置。');
+for (const [query, keyword] of [
+  ['对比度', 'contrast'], ['高对比度', 'high contrast'], ['配色', 'color'], ['界面布局', 'layout'],
+  ['设备名称', 'device name'], ['二维码', 'qr code'], ['休眠', 'sleep'], ['版本', 'version'],
+  ['环境变量', 'environment variables'], ['网络密钥', 'network secrets'], ['凭据', 'credentials'],
+  ['文件访问', 'file access'], ['沙盒外', 'unsandboxed'], ['云端权限', 'cloud preset'],
+  ['营销邮件', 'marketing emails'], ['清除数据', 'clear data'], ['余额', 'balance'], ['预算', 'budget'],
+]) {
+  check(`设置关键词：${query}`, translateString(`No settings match “${query}”`),
+    `未找到与“${query}”匹配的设置。可试试英文关键词 ${keyword}。`);
+}
 check('查询中的字面 $& 不触发替换注入', translateString('No settings match “foo $& bar”'), '未找到与“foo $& bar”匹配的设置。');
 check('未闭合左弯引号前缀不被误改', translateString('No settings match “'), 'No settings match “');
 check('未闭合左直引号前缀不被误改', translateString('No settings match "'), 'No settings match "');
@@ -127,5 +137,78 @@ exact.el.childNodes[1] = swappedBlank;
 swappedZh.parentElement = null;
 notifyObserver([{ type: 'childList', target: exact.el, addedNodes: [swappedBlank], removedNodes: [swappedZh] }]);
 check('childList 替换为空白 query 后清理旧关键词提示', exact.suffix.nodeValue, '”匹配的设置。');
+
+// 2.40 的空状态是单一文本节点。模拟两个并存的设置面板及观察器的二次扫描。
+class SearchInput extends EventTarget {
+  focus() { this.focused = true; }
+}
+function chipElement(tag) {
+  const el = search(tag.toUpperCase(), '').el;
+  el.childNodes = [];
+  el.style = {};
+  el.setAttribute = (key, value) => { el[key] = value; };
+  el.addEventListener = (name, fn) => { el[name] = fn; };
+  el.appendChild = child => {
+    child.parentElement = el;
+    el.childNodes.push(child);
+  };
+  el.remove = () => {
+    const siblings = el.parentElement.childNodes;
+    siblings.splice(siblings.indexOf(el), 1);
+    el.parentElement = null;
+  };
+  Object.defineProperty(el, 'textContent', {
+    set(value) {
+      el.firstChild = text(value);
+      el.appendChild(el.firstChild);
+    },
+  });
+  return el;
+}
+const panel = chipElement('div');
+const empty = search().el;
+const queryNode = text('No settings match “主题”');
+queryNode.parentElement = empty;
+empty.childNodes = [queryNode];
+panel.appendChild(empty);
+const otherInput = new SearchInput();
+const localInput = new SearchInput();
+panel.querySelector = selector => selector.startsWith('input') ? localInput : null;
+let inputEvents = 0;
+localInput.addEventListener('input', () => inputEvents++);
+let onChange;
+const chips = loadTranslatorSandbox({
+  document: {
+    body, documentElement: body, readyState: 'complete', addEventListener() {},
+    createElement: chipElement, querySelector: () => otherInput, querySelectorAll: () => [],
+  },
+  HTMLInputElement: SearchInput,
+  Event,
+  MutationObserver: class { constructor(fn) { onChange = fn; } observe() {} },
+});
+chips.translateNode(empty);
+const bar = panel.childNodes[1];
+chips.translateNode(bar);
+chips.translateNode(empty);
+check('重复扫描只保留一组改搜按钮', panel.childNodes.length, 2);
+const themeButton = bar.childNodes[1];
+check('按钮保留实际英文关键词', themeButton.firstChild.nodeValue, 'theme');
+themeButton.click(new Event('click'));
+check('只修改当前面板的搜索框', localInput.value, 'theme');
+check('其他面板的输入保持原值', otherInput.value, undefined);
+check('点击触发一次输入事件', inputEvents, 1);
+check('焦点回到本面板搜索框', localInput.focused, true);
+check('点击后清理改搜按钮', panel.childNodes.length, 1);
+queryNode.nodeValue = 'No settings match “设备名称”';
+chips.translateNode(empty);
+check('按实际设置项提示设备名称', panel.childNodes[1].childNodes[1].firstChild.nodeValue, 'device name');
+panel.childNodes.shift();
+empty.parentElement = null;
+onChange([{ type: 'childList', target: panel, addedNodes: [], removedNodes: [empty] }]);
+check('清空搜索移除空状态时清理旧按钮', panel.childNodes.length, 0);
+queryNode.nodeValue = 'No settings match “前缀”匹配的设置。$&“原文”';
+chips.translateNode(empty);
+chips.translateNode(empty);
+check('搜索词中的引号和提示片段完整保留', queryNode.nodeValue, '未找到与“前缀”匹配的设置。$&“原文”匹配的设置。可试试英文关键词。');
 
 console.log(`RESULT: ${passed}/${total} settings search and preset assertions passed`);

@@ -154,7 +154,7 @@ const dynamicChecks = [
   ['⚠️ Failed to render LaTeX: $1 + $& syntax error', '⚠️ 渲染 LaTeX 失败：$1 + $& syntax error'],
   ['⚠️ Failed to render Mermaid diagram: Parse error on line 2', '⚠️ 渲染 Mermaid 图表失败：Parse error on line 2'],
   ['Every hour', '每小时'],
-  ['Every hour at :30 · UTC', '每小时 :30 · UTC'],
+  ['Every hour at :30 · UTC', '每小时 30 分执行一次 · UTC'],
   ['Today 14:30', '今天 14:30'],
   ['Tomorrow 9:05 AM', '明天 9:05 AM'],
   ['Yesterday 23:59', '昨天 23:59'],

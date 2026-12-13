@@ -6224,7 +6224,7 @@ if (!isRemoteWindow) {
     "Press Ctrl+Enter to send, Enter for a new line.": "按 Ctrl+Enter 发送，按 Enter 换行。",
     "Press Enter to send, Shift+Enter for a new line.": "按 Enter 发送，按 Shift+Enter 换行。",
     "Messages now send immediately. Configure in": "消息现在将立即发送。前往",
-    "Instead of queueing, try asking the agent to do something after the current task.": "消息现在直接发送而非排队；如需后续处理，请让智能体在当前任务完成后再执行。",
+    "Instead of queueing, try asking the agent to do something after the current task.": "若想稍后处理，可以告诉智能体等当前任务完成后再做。",
     "Cmd+click to open": "Cmd+单击打开",
     "Ctrl+click to open": "Ctrl+单击打开",
     "Describe your changes": "描述您的更改",
@@ -7995,10 +7995,10 @@ if (!isRemoteWindow) {
     "Unverified": "未验证",
     "Target preview in app": "应用内目标预览",
     "Enter credentials directly in the app, then reply in chat.": "请直接在应用中输入凭据，然后回到对话回复。",
-    "This action can’t be allowed.": "此操作不可被允许。",
-    "This action can't be allowed.": "此操作不可被允许。",
-    "Target preview unavailable. This action can’t be allowed.": "目标预览不可用，此操作不可被允许。",
-    "Target preview unavailable. This action can't be allowed.": "目标预览不可用，此操作不可被允许。",
+    "This action can’t be allowed.": "无法批准此操作。",
+    "This action can't be allowed.": "无法批准此操作。",
+    "Target preview unavailable. This action can’t be allowed.": "无法预览操作目标，因此无法批准此操作。",
+    "Target preview unavailable. This action can't be allowed.": "无法预览操作目标，因此无法批准此操作。",
     "Snooze": "稍后提醒",
     "Snoozed": "已设稍后提醒",
     "Snooze conversation": "稍后提醒此对话",
@@ -8211,7 +8211,52 @@ if (!isRemoteWindow) {
     "Title:": "标题：",
     "License:": "许可证：",
     "Failed to load trajectory": "加载执行轨迹失败",
-    "Run command step not found": "未找到运行命令步骤"
+    "Run command step not found": "未找到运行命令步骤",
+    "Image and media attachments are not supported with /btw in remote conversations": "在远程对话中使用 /btw 时，无法添加图片或其他媒体附件。",
+    "Enter a side question after /btw": "请在 /btw 后输入您的问题。",
+    "Queued messages updated before reorder completed": "调整顺序时，待发送消息已更新。",
+    "Messages now send immediately. Configure in settings. Instead of queueing, try asking the agent to do something after the current task.": "消息现在会立即发送，可在设置中调整。若想稍后处理，可以告诉智能体等当前任务完成后再做。",
+    "Cannot revert a message that is still being sent": "消息正在发送，暂时无法回退。",
+    "Send command input?": "要向正在运行的命令发送输入吗？",
+    "Failed to submit comment. Please try again.": "提交评论失败，请重试。",
+    "Please fill out all required argument values before continuing.": "请填写所有必填参数后再继续。",
+    "Failed to load plugin. Please try again.": "加载插件失败，请重试。",
+    "Unnamed MCP Server": "未命名的 MCP 服务器",
+    "Paste new key": "粘贴新密钥",
+    "Allowed hosts": "允许使用此凭据的主机",
+    "Required by your organization": "组织要求启用",
+    "Turned off by your admin": "管理员已停用",
+    "Needs sign-in": "需要登录",
+    "Browse Connectors": "浏览连接器",
+    "Use enterprise SSO": "使用企业单点登录（SSO）",
+    "Workforce Identity Federation URL": "员工身份联合（WIF）网址",
+    "Available plans": "可选套餐",
+    "Please provide more detailed steps to reproduce (at least 5 characters).": "请详细说明复现步骤（至少 5 个字符）。",
+    "Validation failed. Please verify requirements and try again.": "验证失败，请确认已满足各项要求后重试。",
+    "An error occurred while checking the port. Please try again.": "检查端口时出错，请重试。",
+    "Chrome on the machine you are controlling is not accepting remote debugging. Complete these steps on that machine, not in this tab:": "受控设备上的 Chrome 无法接受远程调试连接。请在受控设备上完成以下步骤，当前标签页无需操作。",
+    "Credentials expiring soon. Refresh credentials to keep this automation running": "凭据即将过期。请刷新凭据，以便此自动化任务继续运行。",
+    "Credentials expired. This automation will not run until credentials are refreshed": "凭据已过期。刷新凭据后，此自动化任务才能继续运行。",
+    "Scheduled run is waiting for your input.": "定时任务正在等待您提供信息。",
+    "Subagent is blocked and needs your decision.": "子智能体需要您做出决定才能继续。",
+    "Needs permission to continue.": "需要获得授权才能继续。",
+    "Ready for your review.": "请您审阅。",
+    "Ready for your review and sign-off.": "请您审阅并确认。",
+    "Goal Verification": "目标验证",
+    "Idle Guard Warning": "空闲保护警告",
+    "Couldn't load branches": "无法加载分支列表",
+    "Base branch for new worktree": "新工作树的基准分支",
+    "No commits yet": "暂无提交",
+    "Failed to create workspace": "创建工作区失败",
+    "Failed to create new workspace": "创建新工作区失败",
+    "No workspaces": "暂无工作区",
+    "No projects": "暂无项目",
+    "This site uses an unsupported TLS protocol or cipher suite.": "此网站使用的 TLS 协议或加密套件不受支持。",
+    "This page says": "此网页提示",
+    "An embedded page on this page says": "此网页中的嵌入页面提示",
+    "Document created and ready to review.": "文档已创建，请您审阅。",
+    "Published site ready to view.": "网站已发布，可以查看了。",
+    "Deliverable ready to review.": "交付物已准备好，请您审阅。"
 };
 
   const coreWords = {
@@ -8445,6 +8490,73 @@ if (!isRemoteWindow) {
       .trim();
   }
 
+  // 自动化摘要由客户端按英文星期和 12 小时制拼接。只转换显示格式，不换算时区。
+  const SCHEDULE_DAYS = new Map([
+    ['sun', '周日'], ['mon', '周一'], ['tue', '周二'], ['wed', '周三'],
+    ['thu', '周四'], ['fri', '周五'], ['sat', '周六'],
+    ['sundays', '周日'], ['mondays', '周一'], ['tuesdays', '周二'], ['wednesdays', '周三'],
+    ['thursdays', '周四'], ['fridays', '周五'], ['saturdays', '周六']
+  ]);
+
+  function formatScheduleDays(value) {
+    const days = value.toLowerCase();
+    if (days === 'daily') return '每天';
+    if (days === 'weekdays') return '周一至周五';
+    if (days === 'weekends') return '周末';
+    const labels = days.split(/, | and |–/).map(day => SCHEDULE_DAYS.get(day));
+    if (labels.some(day => !day)) return null;
+    return days.includes('–') ? labels.join('至') : '每' + labels.join('、');
+  }
+
+  function formatScheduleTime(value) {
+    const match = /^(1[0-2]|[1-9])(?::([0-5]\d))? (AM|PM)$/.exec(value);
+    if (!match) return null;
+    const hour = Number(match[1]) % 12 + (match[3] === 'PM' ? 12 : 0);
+    return String(hour).padStart(2, '0') + ':' + (match[2] || '00');
+  }
+
+  function formatHourlySchedule(minute) {
+    return minute ? '每小时 ' + minute + ' 分执行一次' : '每小时一次';
+  }
+
+  function formatAutomationSchedule(value) {
+    if (value.length > 360) return null;
+    const zone = value.match(/ (?:[A-Z]{2,5}(?:[+-]\d{1,2}(?::\d{2})?)?|[A-Za-z_]+\/[A-Za-z_]+)$/);
+    const suffix = zone && zone[0] !== ' AM' && zone[0] !== ' PM' ? zone[0] : '';
+    const source = value.slice(0, value.length - suffix.length);
+    const range = /^Every hour, (.{4,8}) to (.{4,8})(?:, on (.+))?$/.exec(source);
+    if (range) {
+      const start = formatScheduleTime(range[1]);
+      const end = formatScheduleTime(range[2]);
+      const days = formatScheduleDays(range[3] || 'daily');
+      if (!start || !end || !days) return null;
+      return days + ' ' + start + ' 至 ' + end + '，每小时一次' + suffix;
+    }
+
+    const hourly = /^Every hour(?: at :([0-5]\d))? on (.+)$/.exec(source);
+    if (hourly) {
+      const days = formatScheduleDays(hourly[2]);
+      if (!days) return null;
+      return days + '，' + formatHourlySchedule(hourly[1]) + suffix;
+    }
+    const interval = /^Every (\d+) (hours?|minutes?) on (.+)$/.exec(source);
+    if (interval) {
+      const days = formatScheduleDays(interval[3]);
+      if (!days) return null;
+      const unit = interval[2].startsWith('hour') ? '小时' : '分钟';
+      return days + '，每 ' + interval[1] + ' ' + unit + '一次' + suffix;
+    }
+
+    const at = /^(.{3,60}) at (.+)$/.exec(source);
+    if (!at) return null;
+    const monthly = /^Monthly on the ([1-9]|[12]\d|3[01])(?:st|nd|rd|th)$/.exec(at[1]);
+    const days = monthly ? '每月 ' + monthly[1] + ' 日' : formatScheduleDays(at[1]);
+    if (!days) return null;
+    const times = at[2].split(/, | and /).map(formatScheduleTime);
+    if (times.some(time => !time)) return null;
+    return days + ' ' + times.join('、') + suffix;
+  }
+
   const ENGLISH_MONTHS = {
     january: 1, jan: 1,
     february: 2, feb: 2,
@@ -8567,7 +8679,12 @@ if (!isRemoteWindow) {
     '远程': 'remote', '远程控制': 'remote', '电脑': 'computer', '计算机': 'computer', '桌面': 'computer',
     '智能体': 'agent', '表情': 'emotes', '像素': 'emotes', '编排器': 'orchestrator',
     '账户': 'account', '账号': 'account', '方案': 'plan', '订阅': 'plan', '企业': 'enterprise',
-    '语言': 'language', '实验': 'labs', '排队': 'queued', '自动运行': 'auto'
+    '语言': 'language', '实验': 'labs', '排队': 'queued', '自动运行': 'auto',
+    '对比度': 'contrast', '高对比度': 'high contrast', '配色': 'color', '界面布局': 'layout',
+    '设备名称': 'device name', '二维码': 'qr code', '休眠': 'sleep', '版本': 'version',
+    '环境变量': 'environment variables', '网络密钥': 'network secrets', '凭据': 'credentials',
+    '文件访问': 'file access', '沙盒外': 'unsandboxed', '云端权限': 'cloud preset',
+    '营销邮件': 'marketing emails', '清除数据': 'clear data', '余额': 'balance', '预算': 'budget'
   }));
 
   function lookupSettingsKeywords(query) {
@@ -8598,21 +8715,28 @@ if (!isRemoteWindow) {
     return /[\u3400-\u9fff]/.test(query) ? '可试试英文关键词。' : '';
   }
 
+  // 同一页面可能同时挂载多个设置面板，关键词按钮只属于生成它的搜索框。
+  const settingsSearchChips = new WeakMap();
+
+  function removeSettingsSearchChips(parent) {
+    const chips = settingsSearchChips.get(parent);
+    if (!chips) return;
+    settingsSearchChips.delete(parent);
+    chips.bar.remove();
+  }
+
   function syncSettingsSearchQuickChips(emptyEl, query) {
     try {
       if (!emptyEl || typeof document === 'undefined' || typeof document.createElement !== 'function') return;
       const parent = emptyEl.parentElement;
       if (!parent || typeof parent.querySelector !== 'function') return;
       const keywords = lookupSettingsKeywords(query);
-      let bar = parent.querySelector('[data-agy-cn-search-chips="true"]');
-      if (keywords.length === 0) {
-        if (bar && bar.parentElement) bar.parentElement.removeChild(bar);
-        return;
-      }
+      const current = settingsSearchChips.get(parent);
       const keySig = keywords.join('|');
-      if (bar && bar.getAttribute('data-agy-cn-chip-sig') === keySig) return;
-      if (bar && bar.parentElement) bar.parentElement.removeChild(bar);
-      bar = document.createElement('div');
+      if (current && current.emptyEl === emptyEl && current.bar.parentElement === parent && current.keySig === keySig) return;
+      removeSettingsSearchChips(parent);
+      if (!keywords.length) return;
+      const bar = document.createElement('div');
       bar.setAttribute('data-agy-cn-search-chips', 'true');
       bar.setAttribute('data-agy-cn-chip-sig', keySig);
       bar.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center;font-size:12px;';
@@ -8624,36 +8748,27 @@ if (!isRemoteWindow) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.textContent = kw;
+        // 保留实际发送给英文搜索的关键词，防止观察器又把 theme 等按钮译成中文。
+        translatedNodes.set(btn.firstChild, kw);
         btn.style.cssText = 'padding:2px 8px;border-radius:999px;border:1px solid currentColor;background:transparent;color:inherit;cursor:pointer;font-size:11px;opacity:0.85;';
         btn.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
-          const input = document.querySelector('input[data-testid="settings-search-input"], input[data-settings-search="true"]');
+          const input = parent.querySelector('input[data-testid="settings-search-input"], input[data-settings-search="true"]');
           if (input && typeof HTMLInputElement !== 'undefined') {
+            removeSettingsSearchChips(parent);
             const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
             if (setter) setter.call(input, kw);
             else input.value = kw;
             input.dispatchEvent(new Event('input', { bubbles: true }));
             input.focus();
           }
-          if (bar.parentElement) bar.parentElement.removeChild(bar);
         });
         bar.appendChild(btn);
       }
       if (emptyEl.nextSibling) parent.insertBefore(bar, emptyEl.nextSibling);
       else parent.appendChild(bar);
-      const searchInput = document.querySelector('input[data-testid="settings-search-input"], input[data-settings-search="true"]');
-      if (searchInput && !searchInput.__agyCnChipsCleanupBound) {
-        searchInput.__agyCnChipsCleanupBound = true;
-        searchInput.addEventListener('input', () => {
-          queueMicrotask(() => {
-            if (!document.querySelector('[data-testid="settings-search-empty"]')) {
-              const stale = document.querySelectorAll('[data-agy-cn-search-chips="true"]');
-              stale.forEach((el) => { if (el.parentElement) el.parentElement.removeChild(el); });
-            }
-          });
-        });
-      }
+      settingsSearchChips.set(parent, { emptyEl, bar, keySig });
     } catch (_) {}
   }
 
@@ -9430,6 +9545,12 @@ if (!isRemoteWindow) {
             cacheSet(trimmed, fixed);
             return replaceTrimmed(text, trimmed, fixed);
           }
+    }],
+    [['every', 'monthly', 'daily', 'weekdays', 'weekends', ...SCHEDULE_DAYS.keys()], (trimmed, text) => {
+      const fixed = formatAutomationSchedule(trimmed);
+      if (!fixed) return;
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }],
     [["every"], (trimmed, text) => {
       let _rx;
@@ -12443,8 +12564,8 @@ if (!isRemoteWindow) {
     }],
     [["every"], (trimmed, text) => {
       let _rx;
-      if ((_rx = /^Every hour(?: at :(\d{2}))?(?:\s*·\s*(.+))?$/.exec(trimmed))) {
-            const fixed = ((_m, min, tz) => '每小时' + (min ? ' :' + min : '') + (tz ? ' · ' + tz : '')).apply(null, _rx);
+      if ((_rx = /^Every hour(?: at :([0-5]\d))?(?:\s*·\s*(.+))?$/.exec(trimmed))) {
+            const fixed = (_rx[1] ? formatHourlySchedule(_rx[1]) : '每小时') + (_rx[2] ? ' · ' + _rx[2] : '');
             cacheSet(trimmed, fixed);
             return replaceTrimmed(text, trimmed, fixed);
           }
@@ -15707,6 +15828,11 @@ if (!isRemoteWindow) {
     }],
     [["no"], (trimmed, text) => {
       let _rx;
+      if ((_rx = /^No connectors match “([^\r\n]{1,160})”$/.exec(trimmed))) {
+        const fixed = '未找到与“' + _rx[1] + '”匹配的连接器';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
       if ((_rx = /^No automations match [“"]([^\r\n]{1,160})[”"]\.?$/.exec(trimmed))) {
         const fixed = '未找到与“' + _rx[1] + '”匹配的自动化任务。';
         cacheSet(trimmed, fixed);
@@ -17658,7 +17784,9 @@ if (!isRemoteWindow) {
     if (children.length === 1 && children[0].nodeType === Node.TEXT_NODE) {
       const val = children[0].nodeValue || '';
       const trimmed = val.trim();
-      const m = trimmed.match(/^(?:No settings match |未找到与)[“"](.+?)[”"](?:匹配的设置。.*)?$/);
+      // 用户输入本身可能含有右引号或“匹配的设置。”，只剥离最外层提示。
+      const m = trimmed.match(/^No settings match [“"](.+)[”"]$/) ||
+        trimmed.match(/^未找到与“(.+)”匹配的设置。/);
       if (!m) return false;
       const query = m[1];
       const nextVal = '未找到与“' + query + '”匹配的设置。' + settingsSearchHint(query);
@@ -19074,6 +19202,11 @@ if (!isRemoteWindow) {
       for (let i = 0; i < mutations.length; i++) {
         const mutation = mutations[i];
         if (mutation.type === 'childList') {
+          // 清空按钮与 Esc 可直接移除空状态，不一定派发 input 事件。
+          if (mutation.removedNodes?.length) {
+            const chips = settingsSearchChips.get(mutation.target);
+            if (chips && chips.emptyEl.parentElement !== mutation.target) removeSettingsSearchChips(mutation.target);
+          }
           const added = mutation.addedNodes;
           for (let j = 0; j < added.length; j++) {
             const node = added[j];
