@@ -39,18 +39,20 @@ cp.spawn = (file, args, options) => {
     child.calls.push(call);
     const { id, method, params, sessionId } = call;
     const ports = { work: 50101, ssh: 50102, auxiliary: 50103 };
+    const schemes = { work: 'https:', ssh: 'http:', auxiliary: 'http:' };
     let result = {};
     if (method === 'Target.attachToTarget') result = { sessionId: params.targetId };
     if (method === 'Page.getFrameTree') {
       const url = sessionId === 'sidecar'
         ? 'plugin://test/'
-        : `https://127.0.0.1:${ports[sessionId]}/${sessionId === 'work' ? 'conversation/restored' : 'settings'}`;
+        : `${schemes[sessionId]}//127.0.0.1:${ports[sessionId]}/${sessionId === 'work' ? 'conversation/restored' : 'settings'}`;
       result = { frameTree: { frame: { id: sessionId, url } } };
     }
     if (method === 'Page.addScriptToEvaluateOnNewDocument') {
       assert.equal(params.worldName, worldName);
       assert(params.source.includes('location.ancestorOrigins'));
-      assert(params.source.includes(`https://127.0.0.1:${ports[sessionId === 'sidecar' ? 'work' : sessionId]}`));
+      const originSession = sessionId === 'sidecar' ? 'work' : sessionId;
+      assert(params.source.includes(`${schemes[originSession]}//127.0.0.1:${ports[originSession]}`));
       result = { identifier: sessionId };
     }
     if (method === 'Page.createIsolatedWorld') {
@@ -74,10 +76,11 @@ cp.spawn = (file, args, options) => {
       if (method !== 'Target.setDiscoverTargets' || scenario !== 'normal') return;
       for (const [targetId, type, url] of [
         ['work', 'page', 'https://127.0.0.1:50101/conversation/restored'],
-        ['ssh', 'page', 'https://127.0.0.1:50102/settings'],
-        ['auxiliary', 'page', 'https://127.0.0.1:50103/'],
+        ['ssh', 'page', 'http://127.0.0.1:50102/settings'],
+        ['auxiliary', 'page', 'http://127.0.0.1:50103/'],
         ['devtools', 'page', 'devtools://devtools/bundled/inspector.html'],
         ['nonHub', 'page', 'https://example.com/'],
+        ['nonHubHttp', 'page', 'http://example.com/'],
       ]) {
         child.reply({
           method: 'Target.targetCreated',

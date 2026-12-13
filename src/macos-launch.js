@@ -82,7 +82,8 @@ function connectPipe(input, output) {
 function hubOrigin(url) {
   try {
     const address = new URL(url);
-    if (address.protocol === 'https:' && address.hostname === '127.0.0.1' && address.port) {
+    // Antigravity 2.40.0 switched WINDOW_ORIGIN from https://127.0.0.1 to http://127.0.0.1.
+    if ((address.protocol === 'https:' || address.protocol === 'http:') && address.hostname === '127.0.0.1' && address.port) {
       return address.origin;
     }
   } catch (_) {}
