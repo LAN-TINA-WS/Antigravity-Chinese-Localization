@@ -15,15 +15,30 @@ const localizeSource = fs.readFileSync(path.join(ROOT_DIR, 'localize.js'), 'utf-
 const START_MARKER = '// Antigravity 2.0 Chinese Localization Engine Enhanced';
 const END_MARKER = '// Antigravity 2.0 Chinese Localization Engine End';
 
+function readExactSync(fd, size, offset, fileSize, label) {
+  assert.ok(
+    Number.isSafeInteger(size) && Number.isSafeInteger(offset) && size >= 0 && offset >= 0 && offset + size <= fileSize,
+    `ASAR 越界读取 (${label}): offset=${offset}, size=${size}, fileSize=${fileSize}`
+  );
+  const out = Buffer.alloc(size);
+  let totalRead = 0;
+  while (totalRead < size) {
+    const bytesRead = fs.readSync(fd, out, totalRead, size - totalRead, offset + totalRead);
+    if (bytesRead <= 0) break;
+    totalRead += bytesRead;
+  }
+  assert.strictEqual(totalRead, size, `ASAR 截断或短读 (${label}): 预期 ${size} 字节，实际 ${totalRead} 字节`);
+  return out;
+}
+
 function extractFileFromAsar(asarPath, relPath) {
   const fd = fs.openSync(asarPath, 'r');
   try {
-    const pre = Buffer.alloc(16);
-    fs.readSync(fd, pre, 0, 16, 0);
+    const fileSize = fs.fstatSync(fd).size;
+    const pre = readExactSync(fd, 16, 0, fileSize, `${relPath}:preamble`);
     const headerSize = pre.readUInt32LE(4);
     const jsonLen = pre.readUInt32LE(12);
-    const headerBuf = Buffer.alloc(jsonLen);
-    fs.readSync(fd, headerBuf, 0, jsonLen, 16);
+    const headerBuf = readExactSync(fd, jsonLen, 16, fileSize, `${relPath}:header`);
     const header = JSON.parse(headerBuf.toString('utf-8'));
     const baseOffset = 8 + headerSize;
     const segments = relPath.split('/').filter(Boolean);
@@ -37,8 +52,7 @@ function extractFileFromAsar(asarPath, relPath) {
     const size = Number(node.size);
     const offset = baseOffset + Number(node.offset);
     assert.ok(Number.isFinite(size) && Number.isFinite(offset) && size >= 0 && offset >= baseOffset, `Invalid ASAR offset/size for "${relPath}"`);
-    const out = Buffer.alloc(size);
-    fs.readSync(fd, out, 0, size, offset);
+    const out = readExactSync(fd, size, offset, fileSize, relPath);
     return out.toString('utf-8');
   } finally {
     fs.closeSync(fd);
@@ -48,11 +62,10 @@ function extractFileFromAsar(asarPath, relPath) {
 function listAsarDistJsFiles(asarPath) {
   const fd = fs.openSync(asarPath, 'r');
   try {
-    const pre = Buffer.alloc(16);
-    fs.readSync(fd, pre, 0, 16, 0);
+    const fileSize = fs.fstatSync(fd).size;
+    const pre = readExactSync(fd, 16, 0, fileSize, 'list:preamble');
     const jsonLen = pre.readUInt32LE(12);
-    const headerBuf = Buffer.alloc(jsonLen);
-    fs.readSync(fd, headerBuf, 0, jsonLen, 16);
+    const headerBuf = readExactSync(fd, jsonLen, 16, fileSize, 'list:header');
     const header = JSON.parse(headerBuf.toString('utf-8'));
     const out = [];
     function walk(node, prefix) {
@@ -71,6 +84,25 @@ function listAsarDistJsFiles(asarPath) {
   } finally {
     fs.closeSync(fd);
   }
+}
+
+function listExtractedDistJsFiles(rootExtractedDir) {
+  const distRoot = path.join(rootExtractedDir, 'dist');
+  assert.ok(fs.existsSync(distRoot), `未找到 extracted/dist 目录: ${distRoot}`);
+  const out = [];
+  function walk(dir, prefix) {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const rel = prefix ? `${prefix}/${ent.name}` : ent.name;
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        walk(full, rel);
+      } else if (ent.isFile() && rel.endsWith('.js')) {
+        out.push(`dist/${rel}`);
+      }
+    }
+  }
+  walk(distRoot, '');
+  return out.sort();
 }
 
 function assertSingleInjectionMatchesSource(content, label, expectedPayload) {
@@ -125,20 +157,26 @@ assert.ok(updaterStr.includes('检查更新') && updaterStr.includes('重启以�
 assert.ok(windowControlsStr.includes('最小化') && windowControlsStr.includes('关闭'), '自定义窗口控制按钮模块 (customWindowControls.js / loadingOverlay.js) 缺少汉化');
 console.log('4. 注入一致性核验: preload.js 与 wizardPreload.js 内嵌引擎与 src/build-injection.js 逐字节一致且纯 LF');
 
-// 5. 全量校验 app.asar.ready 内所有 dist/*.js 语法合法性，以及与 extracted/ 的一致性
+// 5. 全量校验 app.asar.ready 内所有 dist/*.js 语法合法性，以及与 extracted/dist/ 的双向精确一致性
 const distJsFiles = listAsarDistJsFiles(readyAsarPath);
 assert.ok(distJsFiles.length >= 20, `ASAR dist/*.js 数量异常 (${distJsFiles.length})`);
+const extractedDistJsFiles = listExtractedDistJsFiles(extractedDir);
+const asarDistSet = new Set(distJsFiles);
+const extractedDistSet = new Set(extractedDistJsFiles);
+const missingInAsar = extractedDistJsFiles.filter((rel) => !asarDistSet.has(rel));
+const extraInAsar = distJsFiles.filter((rel) => !extractedDistSet.has(rel));
+assert.deepStrictEqual(missingInAsar, [], `extracted/dist 中存在未打入 app.asar.ready 的 JS 文件: ${missingInAsar.join(', ')}`);
+assert.deepStrictEqual(extraInAsar, [], `app.asar.ready 中存在多余的陈旧 JS 文件（extracted/dist 中不存在）: ${extraInAsar.join(', ')}`);
 let parityChecked = 0;
 for (const rel of distJsFiles) {
   const code = extractFileFromAsar(readyAsarPath, rel);
   new vm.Script(code, { filename: `app.asar.ready/${rel}` });
   const extPath = path.join(extractedDir, rel);
-  if (fs.existsSync(extPath)) {
-    const extCode = fs.readFileSync(extPath, 'utf-8');
-    assert.strictEqual(code, extCode, `app.asar.ready/${rel} 与 extracted/${rel} 内容不一致`);
-    parityChecked++;
-  }
+  const extCode = fs.readFileSync(extPath, 'utf-8');
+  assert.strictEqual(code, extCode, `app.asar.ready/${rel} 与 extracted/${rel} 内容不一致`);
+  parityChecked++;
 }
-console.log(`5. 语法与源码一致性: ${distJsFiles.length} 个 dist/*.js 全部通过 JS 语法校验（${parityChecked} 个与 extracted/ 逐字节一致）`);
+assert.strictEqual(parityChecked, distJsFiles.length, 'app.asar.ready 与 extracted/dist 双向一致性计数不匹配');
+console.log(`5. 语法与源码一致性: ${distJsFiles.length} 个 dist/*.js 全部通过 JS 语法校验（${parityChecked}/${extractedDistJsFiles.length} 个与 extracted/ 双向逐字节一致）`);
 
 console.log('\n验收 100% 通过：app.asar.ready 版本、轻量体积、纯 LF 注入与全量 dist/*.js 语法全部完整有效！');

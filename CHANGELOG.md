@@ -16,7 +16,13 @@
 
 ### 3. `v2.40.0` 界面译文、设置改搜与自动化日程精修（PR #158 `@renayorha`）
 - **设置搜索中文联想三项修复**：锁定改搜按钮文本防止 `MutationObserver` 二次将 `theme` 等英文关键词译回中文；多设置面板并存时按当前容器精准定位搜索框；清空按钮与 `Esc` 移除空状态时自动清理残留改搜按钮，保留查询中的引号与 `$&`，并新增 18 个中文设置搜索关键词。
-- **自动化日程 24 小时制中文化与净增词条**：新增 `formatAutomationSchedule` 完整覆盖多星期、多时间、每小时 `:MM`、间隔与月度日程（保留原时区、拦截非法时间），新增 `No connectors match “...”` 规则并补齐 45 条 `v2.40.0` 静态词条与 5 条表述精修（词典扩充至 **`6,403` 键**，`DYNAMIC_RULES` **`770` 组**，`app.asar.ready` **`9,745,896` 字节 / `9.29 MiB`**，全工程 **89/89 组 TDD 100% ALL GREEN**）。
+- **自动化日程 24 小时制中文化与净增词条**：新增 `formatAutomationSchedule` 完整覆盖多星期、多时间、每小时 `:MM`、间隔与月度日程（保留原时区、拦截非法时间），新增 `No connectors match “...”` 规则并补齐 45 条 `v2.40.0` 静态词条与 5 条表述精修。
+
+### 4. 全仓库四维深度 Bug 排雷与根治加固（47 项实锤 Bug 修复：3 P0 + 23 P1 + 21 P2）
+- **主进程、安装器与四端启动脚本加固（3 P0 + 5 P1 + 7 P2）**：修复 `一键更新汉化.bat` 离线 `[Enter/R]` 直接按回车触发 `cmd.exe` 255 崩溃、`POST /api/launch` 缺少 `ChildProcess` `'error'` 监听导致控制中心进程崩溃、`localize.js` `getAppDir` 混合斜杠 UNC 路径（`\/`、`/\\`）绕过安全门禁；修复重复汉化已打补丁 `app.asar` 时 `dist/utils.js` 重复注入 `const` 语法崩溃（改为优先读取同版本官方备份 + 边界标记幂等替换）、`process-check.js` 在 BusyBox 下 `pgrep -xi` 返回码 `1` 导致的 fail-open 漏检、`src/macos-launch.js` 固定 6 秒 RPC 超时错杀慢冷启动与 `null` 帧/写入抛错泄漏、`compareVersions` 多连字符与数字预发布排序、`打开汉化控制中心.bat` 含 `^` 路径与未校验 `PORT` 注入、macOS `~/Applications` 默认路径、`package-installer.js` 备份 `.stage` 原子落盘，以及 `运行汉化.sh` 和 `release-assets/*.js` 跨平台 UTF-8/时区/参数校验边界。
+- **网络代理、安全鉴权与 ASAR/备份引擎加固（5 P1 + 4 P2）**：修复 `src/proxy-https.js` 在 `CONNECT` 握手期间 `req.destroy(err)` 与 `req.setTimeout` 未中止在途代理请求及延迟 TLS 握手、OS 代理缓存错误持久化和 `<local>` / IPv6 / CIDR / WinINet 空格分协议 / `DEP0123` 边界；修复 `src/http-security.js` 省略端口或尾随冒号绕过 `expectedPort` 及非规范 `Origin` 校验；修复 `src/backup-utils.js` `compareNormalizedVersionsDesc` 将预发布版排在正式版之前、`getAsarSha256Cached` TOCTOU 返回撕裂哈希或符号链接目标哈希（改为单句柄读取 + `ino` 校验与单次重试）、`isLocalizedAsar` 解包项漏扫，以及 `release-manager.js` `SHA256SUMS.txt` BOM/`./` 兼容与 `asar-version.js` 边界校验。
+- **DOM 翻译引擎与规则管线加固（7 P1 + 4 P2）**：修复 `translateNode` 剪枝导致受保护父节点内放行的 `queued-decorators` / `user-message-actions` / `project-header-offline` 漏翻、`update-confirm-modal` 7 层真实嵌套 `maxHops=6` 漏防、排队列表消息（`data-quotable="true"`）漏防、`formatAutomationSchedule` 小写/无 `on`/多段 IANA 时区/`· This computer` 后缀与混合区间问题、通配规则遮蔽与二次翻幂等破损、激活死代码 `cacheMiss()` 令 `longMissCache` 真正生效、清理 7 条冗余/遮蔽规则，并修复设置改搜无 `.remove()` 环境兼容、单字中文空格残留与 3-TextNode 站点数据重入守卫。
+- **控制中心 UI 状态机与 CI/测试门禁加固（6 P1 + 6 P2）**：修复 `index.html` `pendingReleaseInstall` 在 `idle` 时永久死锁、`/api/status` 400 校验错报离线并触发 2.5 秒重连风暴、`fetchLogs()` 并发重复行与代际回滚、`updateStatus()` 被覆盖误报断连、空自定义路径离线误判在线与冷启动顶栏卡死、`renderReleaseDownload()` 覆盖活跃安装态、错误面板不可关闭与进度刷新按钮残留、`loadReleases()` 空列表卡在加载中、Issue `#160` 代理报错被误判为「API 限流」以及镜像按钮状态失步；加固 `tests/run-all-tests.js` Windows 大小写环境变量清洗与超时 `SIGKILL` 兜底、`.github/workflows/ci.yml` `timeout-minutes: 20`，以及 `tests/verify-ready-asar.js` 双向 `extracted/dist/` 集合对账与精确字节读校验（词典 **`6,403` 键**，`DYNAMIC_RULES` 收敛为 **`763` 组**，`app.asar.ready` **`9,750,407` 字节 / `9.30 MiB`**，**89/89 组 TDD 100% ALL GREEN**）。
 
 ---
 

@@ -1676,3 +1676,446 @@ test('边界文案自洽：未汉化与未检测到客户端不误报「发现�
   await env3.ctx.checkReleaseUpdate(false);
   assert.equal(env3.doc.getElementById('snack-msg').textContent, '未检测到客户端；GitHub 最新版本为 v2.39.0');
 });
+
+test('回归 P1-1：下载态变为 idle 时必须清理 pendingReleaseInstall，禁止界面永久死锁', async () => {
+  let dlState = { status: 'idle' };
+  const { ctx, doc } = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/api/status')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            isInstalled: true, hasBackup: true, isRunning: false,
+            asarPath: 'C:\\Antigravity\\resources\\app.asar', platform: 'win32', defaultUsername: 'Tester',
+            currentVersion: '2.40.0', releaseVersion: '2.40.0',
+            installedPackageVersion: '2.40.0', isLocalized: false, isUpdateOverwritten: true,
+            patchAvailable: false, patchVersion: null, patchIsMatch: false,
+          })
+        };
+      }
+      if (u.includes('/api/releases')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            success: true, page: 1, hasMore: false,
+            releases: [{
+              id: 401, tag: 'v2.40.0', name: 'v2.40.0', prerelease: false,
+              publishedAt: '2026-12-10T00:00:00Z', body: 'notes',
+              asset: { name: 'app.asar.ready', size: 1000, sha256: 'b'.repeat(64) }
+            }]
+          })
+        };
+      }
+      if (u.includes('/api/release-download') && opts.method === 'POST') {
+        dlState = { status: 'downloading', releaseId: 401, tag: 'v2.40.0', receivedBytes: 10, totalBytes: 100, percent: 10 };
+        return { ok: true, status: 202, json: async () => ({ success: true, download: dlState }) };
+      }
+      if (u.includes('/api/release-download')) {
+        return { ok: true, status: 200, json: async () => ({ success: true, download: dlState }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ success: true, files: [], logs: [] }) };
+    }
+  });
+  await flushMicrotasks();
+
+  await ctx.startReleaseAction({ id: 401, tag: 'v2.40.0' }, true);
+  assert.equal(ctx.releaseWriteBusy(), true);
+
+  // 模拟服务端重启或状态重置为 idle
+  dlState = { status: 'idle' };
+  await ctx.readReleaseDownload();
+  await flushMicrotasks();
+
+  assert.equal(ctx.releaseWriteBusy(), false, '下载态变为 idle 后必须清理 pendingReleaseInstall 解除忙锁');
+  const dlBtn = doc.getElementById('rel-list').querySelectorAll('button').find(b => b.textContent === '下载并安装');
+  assert.ok(dlBtn && dlBtn.disabled === false, '解除忙锁后版本卡片按钮应恢复可点击');
+});
+
+test('回归 P1-2：/api/status 返回 400 参数校验错误时不误报断连且不触发 2.5s 无限重连风暴', async () => {
+  let statusCalls = 0;
+  let cacheCalls = 0;
+  const errMsg = 'username 包含非法路径字符或控制字符';
+  const { doc, intervals } = createHarness({
+    initialStorage: { localizer_username: 'DOMAIN\\Alice', localizer_use_default: 'true' },
+    fetchImpl: async (url) => {
+      const u = String(url);
+      if (u.includes('/api/status')) {
+        statusCalls++;
+        return { ok: false, status: 400, json: async () => ({ success: false, error: errMsg }) };
+      }
+      if (u.includes('/api/release-cache')) {
+        cacheCalls++;
+        return { ok: true, status: 200, json: async () => ({ success: true, files: [] }) };
+      }
+      if (u.includes('/api/logs')) {
+        return { ok: true, status: 200, json: async () => ({ logs: [], nextSeq: 0, generation: 999, reset: false }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ success: true, releases: [], download: { status: 'idle' } }) };
+    }
+  });
+  await flushMicrotasks();
+
+  assert.equal(doc.getElementById('top-status').textContent, '本地服务在线');
+  assert.equal(doc.getElementById('hero-title').textContent, '请修正安装路径或账户名');
+  assert.equal(doc.getElementById('hero-desc').textContent, errMsg);
+  assert.equal(doc.getElementById('btn-localize').disabled, true);
+  assert.equal(doc.getElementById('btn-detect').disabled, false);
+
+  const beforeStatus = statusCalls;
+  const beforeCache = cacheCalls;
+  const pollFn = [...intervals.values()][0].fn;
+  for (let i = 0; i < 3; i++) {
+    await pollFn();
+    await flushMicrotasks();
+  }
+  assert.equal(statusCalls, beforeStatus, '400 配置错误不应导致每次日志轮询重发 /api/status');
+  assert.equal(cacheCalls, beforeCache, '400 配置错误不应触发 syncAfterReconnect 反复拉取缓存');
+});
+
+test('回归 P1-3：并发 fetchLogs 串行合并防重复追加与代际回滚，clearLogs 不被在途请求覆写', async () => {
+  const pendingLogs = [];
+  const { ctx, doc } = createHarness({
+    fetchImpl: async (url) => {
+      const u = String(url);
+      if (u.includes('/api/logs')) {
+        return new Promise(resolve => { pendingLogs.push({ url: u, resolve }); });
+      }
+      if (u.includes('/api/status')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            isInstalled: true, hasBackup: true, isRunning: false,
+            asarPath: 'C:\\Antigravity\\resources\\app.asar', platform: 'win32', defaultUsername: 'Tester',
+            currentVersion: '2.40.0', releaseVersion: '2.40.0',
+            installedPackageVersion: '2.40.0', isLocalized: true, isUpdateOverwritten: false,
+            patchAvailable: false, patchVersion: null, patchIsMatch: false,
+          })
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ success: true, releases: [], files: [], download: { status: 'idle' } }) };
+    }
+  });
+  await flushMicrotasks();
+  assert.equal(pendingLogs.length, 1);
+  pendingLogs.shift().resolve({ ok: true, status: 200, json: async () => ({ logs: ['[10:00:00] 初始化'], nextSeq: 1, generation: 100, reset: false }) });
+  await flushMicrotasks();
+
+  // 并发触发 3 次 fetchLogs：在途仅允许 1 个请求，后续合并为 1 次接力请求并使用更新后的 since=2
+  const p1 = ctx.fetchLogs();
+  const p2 = ctx.fetchLogs();
+  const p3 = ctx.fetchLogs();
+  assert.equal(pendingLogs.length, 1, '并发 fetchLogs 不应同时发出多个相同 since 的请求');
+  assert.ok(pendingLogs[0].url.includes('since=1&gen=100'));
+  pendingLogs.shift().resolve({ ok: true, status: 200, json: async () => ({ logs: ['[10:00:02] 汉化成功'], nextSeq: 2, generation: 100, reset: false }) });
+  await flushMicrotasks();
+
+  assert.equal(pendingLogs.length, 1, '排队请求应在上一请求完成后携带新 since 发出');
+  assert.ok(pendingLogs[0].url.includes('since=2&gen=100'));
+  pendingLogs.shift().resolve({ ok: true, status: 200, json: async () => ({ logs: [], nextSeq: 2, generation: 100, reset: false }) });
+  await Promise.all([p1, p2, p3]);
+  assert.deepEqual(
+    doc.getElementById('console').children.map(c => c.textContent),
+    ['[10:00:00] 初始化', '[10:00:02] 汉化成功'],
+    '并发拉取不得产生重复日志行'
+  );
+
+  // 在途 fetchLogs 期间点击 clearLogs：旧响应不得覆写清屏态，且后续拉取推进 cursor 不复活旧日志
+  const pBeforeClear = ctx.fetchLogs();
+  assert.equal(pendingLogs.length, 1);
+  ctx.clearLogs();
+  pendingLogs.shift().resolve({ ok: true, status: 200, json: async () => ({ logs: ['[10:00:03] 清屏前在途旧日志'], nextSeq: 3, generation: 100, reset: false }) });
+  await pBeforeClear;
+  assert.deepEqual(
+    doc.getElementById('console').children.map(c => c.textContent),
+    ['[系统] 控制台已清空。等待后续操作...'],
+    '清屏前在途请求返回后不得覆写清空后的控制台'
+  );
+  const pAfterClear = ctx.fetchLogs();
+  assert.ok(pendingLogs[0].url.includes('since=3&gen=100'), '清屏丢弃在途渲染的同时应前移 nextSeq 游标');
+  pendingLogs.shift().resolve({ ok: true, status: 200, json: async () => ({ logs: ['[10:00:05] 清屏后新日志'], nextSeq: 4, generation: 100, reset: false }) });
+  await pAfterClear;
+  assert.deepEqual(
+    doc.getElementById('console').children.map(c => c.textContent),
+    ['[10:00:05] 清屏后新日志']
+  );
+});
+
+test('回归 P1-4 & P1-5：被取代的 updateStatus 不误报断连；空自定义路径断连不误报已连接、在线冷启动不卡「正在连接控制中心…」', async () => {
+  // P1-4: superseded updateStatus
+  const statusResolvers = [];
+  const hSup = createHarness({
+    fetchImpl: async (url) => {
+      const u = String(url);
+      if (u.includes('/api/status')) {
+        return new Promise(resolve => { statusResolvers.push(resolve); });
+      }
+      return { ok: true, status: 200, json: async () => ({ success: true, releases: [], files: [], download: { status: 'idle' }, logs: [] }) };
+    }
+  });
+  await flushMicrotasks();
+  const okStatus = () => ({
+    ok: true, status: 200,
+    json: async () => ({
+      isInstalled: true, hasBackup: true, isRunning: false,
+      asarPath: 'C:\\Antigravity\\resources\\app.asar', platform: 'win32', defaultUsername: 'Tester',
+      currentVersion: '2.40.0', releaseVersion: '2.40.0',
+      installedPackageVersion: '2.40.0', isLocalized: true, isUpdateOverwritten: false,
+      patchAvailable: false, patchVersion: null, patchIsMatch: false,
+    })
+  });
+  statusResolvers.shift()(okStatus());
+  await flushMicrotasks();
+
+  hSup.doc.getElementById('snack-msg').textContent = '';
+  const pDetect = hSup.ctx.manualDetectPath();
+  const pNewer = hSup.ctx.updateStatus();
+  statusResolvers.shift()(okStatus());
+  statusResolvers.shift()(okStatus());
+  await Promise.all([pDetect, pNewer]);
+  assert.notEqual(hSup.doc.getElementById('snack-msg').textContent, '检测失败，服务未响应', '被新 revision 取代时 manualDetectPath 不应误报服务未响应');
+
+  hSup.doc.getElementById('snack-msg').textContent = '';
+  const pRetry = hSup.ctx.retryConnection();
+  const pNewer2 = hSup.ctx.updateStatus();
+  statusResolvers.shift()(okStatus());
+  statusResolvers.shift()(okStatus());
+  await Promise.all([pRetry, pNewer2]);
+  assert.equal(hSup.doc.getElementById('snack-msg').textContent.includes('仍无法连接控制中心'), false, '被新 revision 取代时 retryConnection 不应误报断连');
+
+  // P1-5a: 在线冷启动 + 空自定义路径 -> top-status 必须显示「本地服务在线」
+  const hColdOnline = createHarness({
+    initialStorage: { localizer_use_default: 'false', localizer_custom_path: '' },
+  });
+  await flushMicrotasks();
+  assert.equal(hColdOnline.doc.getElementById('top-status').textContent, '本地服务在线');
+
+  // P1-5b: 真正离线 + 空自定义路径 -> retryConnection 与 updateStatus 均不得虚报已连接或解锁按钮
+  const hColdOffline = createHarness({
+    initialStorage: { localizer_use_default: 'false', localizer_custom_path: '' },
+    fetchImpl: async () => { throw new TypeError('Failed to fetch'); }
+  });
+  await flushMicrotasks();
+  assert.equal(hColdOffline.doc.getElementById('hero-title').textContent, '无法连接控制中心');
+  assert.equal(hColdOffline.doc.getElementById('btn-kill').disabled, true);
+
+  const upRes = await hColdOffline.ctx.updateStatus();
+  assert.equal(upRes, false);
+  assert.equal(hColdOffline.doc.getElementById('hero-title').textContent, '无法连接控制中心');
+  assert.equal(hColdOffline.doc.getElementById('btn-kill').disabled, true);
+
+  await hColdOffline.ctx.retryConnection();
+  assert.ok(hColdOffline.doc.getElementById('snack-msg').textContent.includes('仍无法连接控制中心'));
+  assert.equal(hColdOffline.doc.getElementById('hero-title').textContent, '无法连接控制中心');
+  assert.equal(hColdOffline.doc.getElementById('btn-kill').disabled, true);
+});
+
+test('回归 P1-6 & P2-1：安装进行中不被陈旧下载状态覆盖；被动读取失败不弹死窗且刷新进度按钮不泄漏', async () => {
+  const cacheIdB = `release-v2.40.0-2-${'b'.repeat(64)}`;
+  let dlBehavior = 'fail';
+  const { ctx, doc } = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/api/status')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            isInstalled: true, hasBackup: true, isRunning: false,
+            asarPath: 'C:\\Antigravity\\resources\\app.asar', platform: 'win32', defaultUsername: 'Tester',
+            currentVersion: '2.40.0', releaseVersion: '2.40.0',
+            installedPackageVersion: '2.40.0', isLocalized: true, isUpdateOverwritten: false,
+            patchAvailable: false, patchVersion: null, patchIsMatch: false,
+          })
+        };
+      }
+      if (u.includes('/api/release-download')) {
+        if (dlBehavior === 'throw') throw new TypeError('Failed to fetch');
+        if (dlBehavior === 'fail') return { ok: true, status: 200, json: async () => ({ success: true, download: { status: 'failed', tag: 'v2.39.0', error: '旧下载超时' } }) };
+        return { ok: true, status: 200, json: async () => ({ success: true, download: { status: 'idle' } }) };
+      }
+      if (u.includes('/api/release-install') && opts.method === 'POST') {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            success: true,
+            installed: { tag: 'v2.40.0', asarPath: 'C:\\Antigravity\\resources\\app.asar', backupPath: 'C:\\bak', sha256: 'b'.repeat(64), skipped: false }
+          })
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ success: true, releases: [], files: [], logs: [] }) };
+    }
+  });
+  await flushMicrotasks();
+
+  // P2-1a: 重置为 idle 后被动读取失败不得弹出空 install-flow；主动读取失败必须显示关闭按钮
+  dlBehavior = 'idle';
+  await ctx.readReleaseDownload();
+  assert.equal(doc.getElementById('install-flow').hidden, true);
+
+  dlBehavior = 'throw';
+  await ctx.readReleaseDownload({ passive: true });
+  assert.equal(doc.getElementById('install-flow').hidden, true, 'passive idle 探测失败不应强弹空安装面板');
+
+  await ctx.readReleaseDownload({ passive: false });
+  assert.equal(doc.getElementById('install-flow').hidden, false);
+  assert.equal(doc.getElementById('btn-flow-dismiss').hidden, false, '主动读取失败时关闭按钮必须可见');
+  assert.equal(doc.getElementById('btn-progress-refresh').hidden, false);
+
+  // P2-1b: dismiss 后以及 idle 恢复后均须隐藏 btn-progress-refresh，不得泄漏到 installReleaseCache
+  ctx.dismissInstallFlow();
+  assert.equal(doc.getElementById('btn-progress-refresh').hidden, true);
+
+  await ctx.readReleaseDownload({ passive: false });
+  assert.equal(doc.getElementById('btn-progress-refresh').hidden, false);
+  dlBehavior = 'idle';
+  await ctx.readReleaseDownload();
+  assert.equal(doc.getElementById('btn-progress-refresh').hidden, true, 'renderReleaseDownload(idle) 必须隐藏 btn-progress-refresh');
+
+  // P1-6: 安装 B 进行中收到陈旧 A failed 响应不得覆盖步骤条与报错区
+  dlBehavior = 'fail';
+  const instP = ctx.installReleaseCache({ cacheId: cacheIdB, tag: 'v2.40.0', path: 'C:\\cache\\b' });
+  await flushMicrotasks();
+  assert.equal(doc.getElementById('st-3').classList.contains('active'), true);
+  assert.equal(doc.getElementById('btn-progress-refresh').hidden, true);
+
+  await ctx.readReleaseDownload();
+  assert.equal(doc.getElementById('st-3').classList.contains('active'), true, '安装中收到旧下载失败状态不得覆盖第 3 步状态');
+  assert.equal(doc.getElementById('flow-err').hidden, true, '安装中不得展示旧下载报错');
+
+  doc.getElementById('modal-btn-confirm').dispatchClick();
+  await instP;
+  assert.equal(doc.getElementById('btn-progress-refresh').hidden, true);
+});
+
+test('回归 P2-2 & P2-3 & P2-4：空版本列表不卡加载态、Issue #160 代理诊断不误判限流、镜像按钮与 autoRestoreBusy 同步禁用', async () => {
+  // P2-2: /api/releases 慢于本地状态并返回空列表，不能卡死在「正在获取…」或旧报错
+  let failReleases = false;
+  const hEmpty = createHarness({
+    fetchImpl: async (url) => {
+      const u = String(url);
+      if (u.includes('/api/status')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            isInstalled: true, hasBackup: true, isRunning: false,
+            asarPath: 'C:\\Antigravity\\resources\\app.asar', platform: 'win32', defaultUsername: 'Tester',
+            currentVersion: '2.40.0', releaseVersion: '2.40.0',
+            installedPackageVersion: '2.40.0', isLocalized: true, isUpdateOverwritten: false,
+            patchAvailable: false, patchVersion: null, patchIsMatch: false,
+          })
+        };
+      }
+      if (u.includes('/api/releases')) {
+        await new Promise(r => setTimeout(r, 15));
+        if (failReleases) return { ok: false, status: 502, json: async () => ({ success: false, error: '网络超时' }) };
+        return { ok: true, status: 200, json: async () => ({ success: true, releases: [], page: 1, hasMore: false }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ success: true, files: [], download: { status: 'idle' }, logs: [] }) };
+    }
+  });
+  await new Promise(r => setTimeout(r, 40));
+  await flushMicrotasks();
+  assert.equal(hEmpty.doc.getElementById('b-ver').textContent, '暂无版本');
+  assert.equal(hEmpty.doc.getElementById('summary-tag').textContent, '暂无');
+
+  failReleases = true;
+  await hEmpty.ctx.loadReleases(true);
+  assert.equal(hEmpty.doc.getElementById('b-ver').textContent, '获取失败');
+  failReleases = false;
+  await hEmpty.ctx.loadReleases(true);
+  assert.equal(hEmpty.doc.getElementById('b-ver').textContent, '暂无版本');
+
+  // P2-3: Issue #160 代理诊断（含 HTTP 403 隧道拒绝或 :4030/:4290 端口）应识别为「代理异常」而非「API 限流」
+  for (const proxyMsg of [
+    '代理 127.0.0.1:7890 隧道握手失败（HTTP 403），请检查代理认证或节点状态',
+    '通过代理 127.0.0.1:4030 连接 GitHub 失败，请检查代理软件是否已启动',
+    '通过代理 127.0.0.1:4290 连接 GitHub 超时，请检查代理软件状态',
+  ]) {
+    const hProxy = createHarness({
+      fetchImpl: async (url) => {
+        const u = String(url);
+        if (u.includes('/api/releases')) return { ok: false, status: 502, json: async () => ({ success: false, error: proxyMsg }) };
+        if (u.includes('/api/status')) {
+          return {
+            ok: true, status: 200,
+            json: async () => ({
+              isInstalled: true, hasBackup: true, isRunning: false,
+              asarPath: 'C:\\Antigravity\\resources\\app.asar', platform: 'win32', defaultUsername: 'Tester',
+              currentVersion: '2.40.0', releaseVersion: '2.40.0',
+              installedPackageVersion: '2.40.0', isLocalized: true, isUpdateOverwritten: false,
+              patchAvailable: false, patchVersion: null, patchIsMatch: false,
+            })
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({ success: true, files: [], download: { status: 'idle' }, logs: [] }) };
+      }
+    });
+    await flushMicrotasks();
+    assert.equal(hProxy.doc.getElementById('b-ver').textContent, '代理异常');
+    assert.equal(hProxy.doc.getElementById('summary-tag').textContent, '代理异常');
+    assert.equal(hProxy.doc.getElementById('summary-meta').textContent.includes('GITHUB_TOKEN'), false);
+    assert.ok(hProxy.doc.getElementById('summary-meta').textContent.includes('代理'));
+  }
+
+  // P2-4: syncActionButtonStates 不得在 restore/kill/cleanCache/manualDetect 执行期间提前解锁镜像按钮，且 releaseWriteBusy 纳入 autoRestoreBusy
+  let resolveRestore, resolveAuto;
+  const hBusy = createHarness({
+    fetchImpl: async (url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/api/status')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            isInstalled: true, hasBackup: true, isRunning: true,
+            asarPath: 'C:\\Antigravity\\resources\\app.asar', platform: 'win32', defaultUsername: 'Tester',
+            currentVersion: '2.40.0', releaseVersion: '2.40.0',
+            installedPackageVersion: '2.40.0', isLocalized: false, isUpdateOverwritten: true,
+            patchAvailable: true, patchVersion: '2.40.0', patchIsMatch: true,
+          })
+        };
+      }
+      if (u.includes('/api/restore') && opts.method === 'POST') return new Promise(r => { resolveRestore = r; });
+      if (u.includes('/api/auto-restore') && opts.method === 'POST') return new Promise(r => { resolveAuto = r; });
+      return { ok: true, status: 200, json: async () => ({ success: true, releases: [], files: [], download: { status: 'idle' }, logs: [] }) };
+    }
+  });
+  await flushMicrotasks();
+
+  const restoreP = hBusy.ctx.restore();
+  await flushMicrotasks();
+  hBusy.doc.getElementById('modal-btn-confirm').dispatchClick();
+  await flushMicrotasks();
+  hBusy.ctx.syncActionButtonStates();
+  assert.equal(hBusy.doc.getElementById('btn-restore').disabled, true);
+  assert.equal(hBusy.doc.getElementById('quick-restore').disabled, true, 'restore 进行中 syncActionButtonStates 不得提前解锁 quick-restore');
+  resolveRestore({ ok: true, status: 200, json: async () => ({ success: true, logs: [] }) });
+  await restoreP;
+
+  const autoP = hBusy.ctx.triggerAutoRestore();
+  await flushMicrotasks();
+  hBusy.doc.getElementById('modal-btn-confirm').dispatchClick();
+  await flushMicrotasks();
+  assert.equal(hBusy.ctx.releaseWriteBusy(), true, 'triggerAutoRestore 进行中 releaseWriteBusy() 必须返回 true');
+  resolveAuto({ ok: true, status: 200, json: async () => ({ success: true, result: { message: '已恢复' } }) });
+  await autoP;
+  assert.equal(hBusy.ctx.releaseWriteBusy(), false);
+});
+
+test('回归 P2-5 & P2-6：run-all-tests.js 清洗任意大小写 TLS 环境变量与超时兜底、ci.yml timeout-minutes 与 verify-ready-asar.js 双向校验', () => {
+  const runAllSrc = fs.readFileSync(path.join(ROOT, 'tests', 'run-all-tests.js'), 'utf8');
+  assert.equal(runAllSrc.includes('\r'), false, 'tests/run-all-tests.js 应保持纯 LF');
+  assert.ok(runAllSrc.includes("key.toLowerCase() === 'node_tls_reject_unauthorized'"));
+  assert.ok(runAllSrc.includes('!timedOut && code === 0'));
+  assert.ok(runAllSrc.includes("child.kill('SIGKILL')"));
+  assert.ok(runAllSrc.includes("child.stdout.setEncoding('utf8')"));
+
+  const ciSrc = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
+  assert.equal(ciSrc.includes('\r'), false, '.github/workflows/ci.yml 应保持纯 LF');
+  assert.ok(/timeout-minutes:\s*20/.test(ciSrc), 'ci.yml verify 作业应声明 timeout-minutes: 20');
+
+  const verifySrc = fs.readFileSync(path.join(ROOT, 'tests', 'verify-ready-asar.js'), 'utf8');
+  assert.equal(verifySrc.includes('\r'), false, 'tests/verify-ready-asar.js 应保持纯 LF');
+  assert.ok(verifySrc.includes('function readExactSync('));
+  assert.ok(verifySrc.includes('function listExtractedDistJsFiles('));
+  assert.ok(verifySrc.includes('missingInAsar') && verifySrc.includes('extraInAsar'));
+});

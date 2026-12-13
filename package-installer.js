@@ -154,10 +154,12 @@ function createPackageInstaller({
     assertCompatiblePackageVersion(asarPath, cache.path);
     const token = `${Date.now()}-${crypto.randomBytes(8).toString('hex')}`;
     const stagePath = path.join(resourcesDir, `.app.asar.install-${token}.stage`);
+    const backupStagePath = path.join(resourcesDir, `.app.asar.backup-${originalHash.slice(0, 16)}-${token}.stage`);
     const rollbackPath = path.join(resourcesDir, `.app.asar.rollback-${token}.stage`);
     let backupPath;
     let backupReused = false;
     let stageCreated = false;
+    let backupStageCreated = false;
     let rollbackCreated = false;
     let commitAttempted = false;
     try {
@@ -171,7 +173,17 @@ function createPackageInstaller({
       backupReused = Boolean(backupPath);
       if (!backupPath) {
         backupPath = path.join(resourcesDir, `app.asar.backup-${originalHash.slice(0, 16)}-${token}`);
-        await fsp.copyFile(asarPath, backupPath, fs.constants.COPYFILE_EXCL);
+        try {
+          await fsp.copyFile(asarPath, backupStagePath, fs.constants.COPYFILE_EXCL);
+          backupStageCreated = true;
+        } catch (copyErr) {
+          if (copyErr && copyErr.code !== 'EEXIST') backupStageCreated = true;
+          throw copyErr;
+        }
+        await regularFile(backupStagePath);
+        if (await hashFile(backupStagePath) !== originalHash) throw failure('备份期间原文件发生变化，已暂停安装', 409);
+        await fsp.rename(backupStagePath, backupPath);
+        backupStageCreated = false;
       }
       await regularFile(backupPath);
       if (await hashFile(backupPath) !== originalHash) throw failure('备份期间原文件发生变化，已暂停安装', 409);
@@ -236,7 +248,11 @@ function createPackageInstaller({
       throw error;
     } finally {
       // Backups and downloaded packages are never removed automatically.
-      for (const [filePath, created] of [[stagePath, stageCreated], [rollbackPath, rollbackCreated]]) {
+      for (const [filePath, created] of [
+        [stagePath, stageCreated],
+        [backupStagePath, backupStageCreated],
+        [rollbackPath, rollbackCreated]
+      ]) {
         if (!created) continue;
         try { await fsp.unlink(filePath); } catch (_) {}
       }

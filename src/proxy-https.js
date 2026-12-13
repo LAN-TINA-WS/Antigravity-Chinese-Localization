@@ -16,8 +16,7 @@ const { execFileSync } = require('child_process');
 const SYSTEM_PROXY_CACHE_TTL_MS = 15000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 15000;
 
-let cachedSystemProxy = null;
-let cachedSystemProxyAt = 0;
+const cachedSystemProxyByPlatform = new Map();
 
 function stripQuotes(value) {
   const s = String(value || '').trim();
@@ -85,12 +84,113 @@ function parseBypassList(raw) {
     .filter(Boolean);
 }
 
-function matchSingleBypassRule(ruleRaw, targetHost, targetPort) {
-  const rule = String(ruleRaw || '').trim().toLowerCase();
+function canonicalizeIpv6(ip) {
+  if (!net.isIPv6(ip)) return null;
+  try {
+    return new URL(`http://[${ip}]`).hostname.slice(1, -1).toLowerCase();
+  } catch (_) {
+    return null;
+  }
+}
+
+function parseIpv4ToUint32(ip, allowShort = false) {
+  const parts = String(ip || '').split('.');
+  if (allowShort) {
+    if (parts.length < 1 || parts.length > 4) return null;
+  } else if (parts.length !== 4) {
+    return null;
+  }
+  let val = 0;
+  for (let i = 0; i < 4; i++) {
+    const seg = i < parts.length ? parts[i] : '0';
+    if (!/^\d{1,3}$/.test(seg)) return null;
+    const n = Number(seg);
+    if (n < 0 || n > 255) return null;
+    val = ((val << 8) | n) >>> 0;
+  }
+  return val;
+}
+
+function parseIpv6ToBigInt(ip) {
+  const canon = canonicalizeIpv6(ip);
+  if (!canon) return null;
+  let expanded = canon;
+  const ipv4Tail = expanded.match(/:(\d+\.\d+\.\d+\.\d+)$/);
+  if (ipv4Tail) {
+    const v4 = parseIpv4ToUint32(ipv4Tail[1], false);
+    if (v4 === null) return null;
+    const hi = ((v4 >>> 16) & 0xffff).toString(16);
+    const lo = (v4 & 0xffff).toString(16);
+    expanded = expanded.slice(0, -ipv4Tail[1].length) + `${hi}:${lo}`;
+  }
+  const halves = expanded.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const missing = 8 - (left.length + right.length);
+  if (missing < 0 || (halves.length === 1 && missing !== 0)) return null;
+  const groups = [...left, ...new Array(missing).fill('0'), ...right];
+  if (groups.length !== 8) return null;
+  let result = 0n;
+  for (const g of groups) {
+    if (!/^[0-9a-f]{1,4}$/i.test(g)) return null;
+    result = (result << 16n) | BigInt(parseInt(g, 16));
+  }
+  return result;
+}
+
+function matchCidrRule(ruleHost, targetHost) {
+  const slashIdx = ruleHost.indexOf('/');
+  if (slashIdx <= 0 || ruleHost.indexOf('/', slashIdx + 1) !== -1) return false;
+  const baseRaw = ruleHost.slice(0, slashIdx).replace(/^\[|\]$/g, '');
+  const prefixRaw = ruleHost.slice(slashIdx + 1);
+  if (!/^\d+$/.test(prefixRaw)) return false;
+  const prefix = Number(prefixRaw);
+
+  if (net.isIPv4(targetHost)) {
+    if (prefix < 0 || prefix > 32) return false;
+    const baseInt = parseIpv4ToUint32(baseRaw, true);
+    const targetInt = parseIpv4ToUint32(targetHost, false);
+    if (baseInt === null || targetInt === null) return false;
+    if (prefix === 0) return true;
+    const mask = (0xffffffff << (32 - prefix)) >>> 0;
+    return ((targetInt & mask) >>> 0) === ((baseInt & mask) >>> 0);
+  }
+
+  if (net.isIPv6(targetHost)) {
+    if (prefix < 0 || prefix > 128) return false;
+    const baseInt = parseIpv6ToBigInt(baseRaw);
+    const targetInt = parseIpv6ToBigInt(targetHost);
+    if (baseInt === null || targetInt === null) return false;
+    if (prefix === 0) return true;
+    const shift = BigInt(128 - prefix);
+    return (targetInt >> shift) === (baseInt >> shift);
+  }
+
+  return false;
+}
+
+function matchSingleBypassRule(ruleRaw, targetHost, targetPort, targetProtocol = '') {
+  let rule = String(ruleRaw || '').trim().toLowerCase();
   if (!rule) return false;
   if (rule === '*') return true;
   if (rule === '<local>') {
-    return !targetHost.includes('.') || targetHost === 'localhost' || targetHost === '127.0.0.1' || targetHost === '::1';
+    return (!targetHost.includes('.') && !net.isIPv6(targetHost)) ||
+      targetHost === 'localhost' || targetHost === '127.0.0.1' || targetHost === '::1';
+  }
+
+  // Strip optional scheme:// prefix (e.g. https://github.com, http://localhost:8080, https://*.github.com)
+  const schemeMatch = /^([a-z][a-z0-9+.-]*):\/\//.exec(rule);
+  if (schemeMatch) {
+    const ruleProto = `${schemeMatch[1]}:`;
+    if (targetProtocol && ruleProto !== targetProtocol) return false;
+    rule = rule.slice(schemeMatch[0].length).replace(/\/+$/, '');
+    if (!rule || rule.includes('/')) return false;
+  }
+
+  // CIDR notation (e.g. 169.254/16 from macOS ExceptionsList, 127.0.0.0/8, 10.0.0.0/8, fe80::/10)
+  if (rule.includes('/')) {
+    return matchCidrRule(rule, targetHost);
   }
 
   // Split optional :port (handling [ipv6]:port safely)
@@ -98,22 +198,30 @@ function matchSingleBypassRule(ruleRaw, targetHost, targetPort) {
   let rulePort = null;
   if (rule.startsWith('[')) {
     const closeIdx = rule.indexOf(']');
-    if (closeIdx > 0) {
-      ruleHost = rule.slice(1, closeIdx);
-      const rest = rule.slice(closeIdx + 1);
-      if (rest.startsWith(':') && /^\d+$/.test(rest.slice(1))) {
-        rulePort = Number(rest.slice(1));
-      }
+    if (closeIdx <= 1) return false;
+    ruleHost = rule.slice(1, closeIdx);
+    const rest = rule.slice(closeIdx + 1);
+    if (rest) {
+      if (!/^:\d+$/.test(rest)) return false;
+      rulePort = Number(rest.slice(1));
     }
   } else {
     const colonIdx = rule.lastIndexOf(':');
-    if (colonIdx > 0 && rule.indexOf(':') === colonIdx && /^\d+$/.test(rule.slice(colonIdx + 1))) {
+    if (colonIdx > 0 && rule.indexOf(':') === colonIdx) {
+      const portStr = rule.slice(colonIdx + 1);
+      if (!/^\d+$/.test(portStr)) return false;
       ruleHost = rule.slice(0, colonIdx);
-      rulePort = Number(rule.slice(colonIdx + 1));
+      rulePort = Number(portStr);
     }
   }
 
   if (rulePort !== null && rulePort !== targetPort) return false;
+
+  // Canonicalize IPv6 rules (e.g. 0:0:0:0:0:0:0:1 -> ::1)
+  if (net.isIPv6(ruleHost)) {
+    const canon = canonicalizeIpv6(ruleHost);
+    return Boolean(canon) && targetHost === canon;
+  }
 
   // Glob patterns from Windows ProxyOverride / macOS ExceptionsList (e.g. 127.*, *.github.com)
   if (ruleHost.includes('*')) {
@@ -136,6 +244,9 @@ function matchSingleBypassRule(ruleRaw, targetHost, targetPort) {
 
   const cleanRuleHost = ruleHost.replace(/\.$/, '');
   if (!cleanRuleHost) return false;
+  if (net.isIPv4(cleanRuleHost)) {
+    return targetHost === cleanRuleHost;
+  }
   return targetHost === cleanRuleHost || targetHost.endsWith('.' + cleanRuleHost);
 }
 
@@ -145,8 +256,9 @@ function shouldBypassProxy(targetUrl, bypassRules) {
   const targetPort = targetUrl.port
     ? Number(targetUrl.port)
     : (targetUrl.protocol === 'https:' ? 443 : 80);
+  const targetProtocol = String(targetUrl.protocol || '').toLowerCase();
   if (!targetHost) return false;
-  return bypassRules.some(rule => matchSingleBypassRule(rule, targetHost, targetPort));
+  return bypassRules.some(rule => matchSingleBypassRule(rule, targetHost, targetPort, targetProtocol));
 }
 
 function parseWindowsProxyServer(rawServer) {
@@ -154,9 +266,14 @@ function parseWindowsProxyServer(rawServer) {
   const trimmed = rawServer.trim();
   if (!trimmed) return null;
 
+  // Bare URL with explicit scheme (e.g. http://user:a=b@127.0.0.1:7890)
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed) && !/\s/.test(trimmed)) {
+    return parseProxyUrl(trimmed);
+  }
+
   if (trimmed.includes('=')) {
     const map = Object.create(null);
-    for (const part of trimmed.split(';')) {
+    for (const part of trimmed.replace(/\s*=\s*/g, '=').split(/[;\s]+/)) {
       const eqIdx = part.indexOf('=');
       if (eqIdx <= 0) continue;
       const scheme = part.slice(0, eqIdx).trim().toLowerCase();
@@ -192,7 +309,7 @@ function parseWindowsRegQueryOutput(output) {
     }
   }
 
-  if (proxyEnable !== 1 || !proxyServer) return null;
+  if (!Number.isFinite(proxyEnable) || proxyEnable <= 0 || !proxyServer) return null;
   const proxy = parseWindowsProxyServer(proxyServer);
   if (!proxy) return null;
 
@@ -238,6 +355,10 @@ function parseMacScutilProxyOutput(output) {
   }
   if (!proxy) return null;
 
+  if (scalars.ExcludeSimpleHostnames === '1' && !exceptions.includes('<local>')) {
+    exceptions.push('<local>');
+  }
+
   return {
     proxy,
     bypass: exceptions,
@@ -251,11 +372,15 @@ function readOsSystemProxy({
   useCache = true,
   now = Date.now(),
 } = {}) {
-  if (useCache && cachedSystemProxyAt > 0 && (now - cachedSystemProxyAt) < SYSTEM_PROXY_CACHE_TTL_MS) {
-    return cachedSystemProxy;
+  if (useCache) {
+    const entry = cachedSystemProxyByPlatform.get(platform);
+    if (entry && now >= entry.at && (now - entry.at) < SYSTEM_PROXY_CACHE_TTL_MS) {
+      return entry.value;
+    }
   }
 
   let result = null;
+  let querySucceeded = true;
   try {
     if (platform === 'win32') {
       const out = execFileSyncImpl(
@@ -274,18 +399,17 @@ function readOsSystemProxy({
     }
   } catch (_) {
     result = null;
+    querySucceeded = false;
   }
 
-  if (useCache) {
-    cachedSystemProxy = result;
-    cachedSystemProxyAt = now;
+  if (useCache && querySucceeded) {
+    cachedSystemProxyByPlatform.set(platform, { value: result, at: now });
   }
   return result;
 }
 
 function clearSystemProxyCache() {
-  cachedSystemProxy = null;
-  cachedSystemProxyAt = 0;
+  cachedSystemProxyByPlatform.clear();
 }
 
 function resolveProxyForUrl(targetUrl, {
@@ -294,7 +418,14 @@ function resolveProxyForUrl(targetUrl, {
   readSystemProxy = readOsSystemProxy,
 } = {}) {
   const urlObj = targetUrl instanceof URL ? targetUrl : new URL(String(targetUrl));
-  const envNoProxy = parseBypassList(env.NO_PROXY || env.no_proxy || '');
+  const rawNoProxy = (typeof env.NO_PROXY === 'string' && env.NO_PROXY.trim())
+    ? env.NO_PROXY
+    : (typeof env.no_proxy === 'string' ? env.no_proxy : '');
+  const envNoProxy = parseBypassList(rawNoProxy);
+
+  if (envNoProxy.length > 0 && shouldBypassProxy(urlObj, envNoProxy)) {
+    return null;
+  }
 
   // 1. Environment variables (HTTPS_PROXY > https_proxy > ALL_PROXY > all_proxy > HTTP_PROXY > http_proxy)
   const envCandidates = urlObj.protocol === 'https:'
@@ -317,15 +448,13 @@ function resolveProxyForUrl(targetUrl, {
     if (!rawVal || !String(rawVal).trim()) continue;
     const proxy = parseProxyUrl(String(rawVal));
     if (!proxy) continue;
-    if (shouldBypassProxy(urlObj, envNoProxy)) return null;
     return { proxy, source: `env:${varName}` };
   }
 
   // 2. OS system proxy fallback (Windows Internet Settings / macOS scutil --proxy)
   const sys = readSystemProxy({ platform });
   if (!sys || !sys.proxy) return null;
-  const combinedBypass = envNoProxy.length ? [...envNoProxy, ...(sys.bypass || [])] : (sys.bypass || []);
-  if (shouldBypassProxy(urlObj, combinedBypass)) return null;
+  if (shouldBypassProxy(urlObj, sys.bypass || [])) return null;
   return { proxy: sys.proxy, source: sys.source };
 }
 
@@ -335,10 +464,25 @@ class HttpConnectHttpsAgent extends https.Agent {
     this.proxyInfo = proxyInfo;
     this.connectTimeoutMs = connectTimeoutMs;
     this.tlsOptions = tlsOptions;
+    this._pendingConnects = new Set();
+  }
+
+  destroy() {
+    for (const abortPending of Array.from(this._pendingConnects)) {
+      abortPending(new Error(`通过代理 ${this.proxyInfo.proxy.display} 的连接已取消`));
+    }
+    this._pendingConnects.clear();
+    super.destroy();
+  }
+
+  addRequest(req, options) {
+    const enrichedOptions = { ...options, _agClientReq: req };
+    return super.addRequest(req, enrichedOptions);
   }
 
   createConnection(options, callback) {
     const { proxy } = this.proxyInfo;
+    const clientReq = options._agClientReq || null;
     const rawHost = options.host || options.hostname || '';
     const targetHost = String(rawHost).replace(/^\[|\]$/g, '');
     const targetPort = Number(options.port) || 443;
@@ -346,6 +490,12 @@ class HttpConnectHttpsAgent extends https.Agent {
     if (!targetHost || /[\r\n\s]/.test(targetHost) || !Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65535) {
       const invalidErr = new Error('代理隧道目标地址无效');
       process.nextTick(() => callback(invalidErr));
+      return;
+    }
+
+    if (clientReq && clientReq.destroyed) {
+      const abortedErr = clientReq.errored || Object.assign(new Error('代理连接已取消'), { code: 'ECONNRESET' });
+      process.nextTick(() => callback(abortedErr));
       return;
     }
 
@@ -368,24 +518,112 @@ class HttpConnectHttpsAgent extends https.Agent {
       agent: false,
     };
     if (proxy.protocol === 'https:') {
-      connectReqOpts.servername = proxy.hostname;
+      // RFC 6066 forbids IP literals in SNI; passing '' prevents Node from
+      // deriving servername from headers.Host (target authority) while still
+      // verifying the proxy certificate against proxy.hostname.
+      connectReqOpts.servername = net.isIP(proxy.hostname) ? '' : proxy.hostname;
       connectReqOpts.rejectUnauthorized = true;
       if (this.tlsOptions.proxyCa) connectReqOpts.ca = this.tlsOptions.proxyCa;
     }
 
+    let connectReq;
+    try {
+      connectReq = proxyTransport.request(connectReqOpts);
+    } catch (reqErr) {
+      process.nextTick(() => callback(reqErr));
+      return;
+    }
+
     let settled = false;
+    let preSocketTimer = null;
+    let restoreClientReq = null;
+
+    const cleanup = () => {
+      if (preSocketTimer) {
+        clearTimeout(preSocketTimer);
+        preSocketTimer = null;
+      }
+      if (restoreClientReq) {
+        restoreClientReq();
+        restoreClientReq = null;
+      }
+      this._pendingConnects.delete(abortPending);
+    };
+
     const finish = (err, socket) => {
       if (settled) {
         if (socket && !socket.destroyed) socket.destroy();
         return;
       }
       settled = true;
+      cleanup();
       callback(err, socket);
     };
 
-    const connectReq = proxyTransport.request(connectReqOpts);
+    const abortPending = (err) => {
+      if (settled) return;
+      connectReq.setTimeout(0);
+      connectReq.destroy();
+      const abortErr = err || Object.assign(new Error('代理连接已取消'), { code: 'ECONNRESET' });
+      finish(abortErr);
+    };
 
-    connectReq.setTimeout(this.connectTimeoutMs, () => {
+    this._pendingConnects.add(abortPending);
+
+    if (clientReq) {
+      const origDestroy = clientReq.destroy;
+      const origSetTimeout = clientReq.setTimeout;
+      const onClientClose = () => {
+        if (!settled) abortPending(clientReq.errored);
+      };
+
+      const armPreSocketTimeout = (ms) => {
+        if (preSocketTimer) {
+          clearTimeout(preSocketTimer);
+          preSocketTimer = null;
+        }
+        if (!settled && Number.isFinite(ms) && ms > 0) {
+          preSocketTimer = setTimeout(() => {
+            preSocketTimer = null;
+            if (!settled && !clientReq.destroyed) {
+              clientReq.emit('timeout');
+            }
+          }, ms);
+          if (preSocketTimer.unref) preSocketTimer.unref();
+        }
+      };
+
+      restoreClientReq = () => {
+        clientReq.destroy = origDestroy;
+        clientReq.setTimeout = origSetTimeout;
+        clientReq.removeListener('close', onClientClose);
+      };
+
+      clientReq.destroy = function wrappedDestroy(err) {
+        const ret = origDestroy.call(this, err);
+        if (!settled) abortPending(err);
+        return ret;
+      };
+
+      clientReq.setTimeout = function wrappedSetTimeout(ms, cb) {
+        const ret = origSetTimeout.call(this, ms, cb);
+        armPreSocketTimeout(ms);
+        return ret;
+      };
+
+      clientReq.once('close', onClientClose);
+
+      const initialTimeout = Number(options.timeout || clientReq.timeout);
+      if (Number.isFinite(initialTimeout) && initialTimeout > 0) {
+        armPreSocketTimeout(initialTimeout);
+      }
+    }
+
+    const effectiveConnectTimeout = (Number.isFinite(this.connectTimeoutMs) && this.connectTimeoutMs > 0)
+      ? this.connectTimeoutMs
+      : DEFAULT_CONNECT_TIMEOUT_MS;
+
+    connectReq.setTimeout(effectiveConnectTimeout, () => {
       const err = new Error(`通过代理 ${proxy.display} 连接超时`);
       err.proxyDiagnostic = `通过代理 ${proxy.display} 连接 GitHub 超时，请检查代理软件状态`;
       connectReq.destroy(err);
@@ -399,16 +637,24 @@ class HttpConnectHttpsAgent extends https.Agent {
     });
 
     connectReq.once('response', res => {
+      connectReq.setTimeout(0);
       res.resume();
       const err = new Error(`代理 ${proxy.display} 拒绝隧道请求 (HTTP ${res.statusCode || 0})`);
       err.proxyDiagnostic = `代理 ${proxy.display} 拒绝建立 HTTPS 隧道（HTTP ${res.statusCode || 0}），请检查代理配置`;
+      connectReq.destroy();
       finish(err);
     });
 
     connectReq.once('connect', (res, socket, head) => {
       connectReq.setTimeout(0);
+      if (settled || (clientReq && clientReq.destroyed)) {
+        socket.destroy();
+        connectReq.destroy();
+        return;
+      }
       if (res.statusCode !== 200) {
         socket.destroy();
+        connectReq.destroy();
         const err = new Error(`代理 ${proxy.display} 隧道握手失败 (HTTP ${res.statusCode || 0})`);
         err.proxyDiagnostic = `代理 ${proxy.display} 隧道握手失败（HTTP ${res.statusCode || 0}），请检查代理认证或节点状态`;
         finish(err);
@@ -432,7 +678,14 @@ class HttpConnectHttpsAgent extends https.Agent {
         tlsConnectOpts.checkServerIdentity = this.tlsOptions.checkServerIdentity || options.checkServerIdentity;
       }
 
-      const tlsSocket = tls.connect(tlsConnectOpts);
+      let tlsSocket;
+      try {
+        tlsSocket = tls.connect(tlsConnectOpts);
+      } catch (tlsErr) {
+        if (!socket.destroyed) socket.destroy();
+        finish(tlsErr);
+        return;
+      }
       finish(null, tlsSocket);
     });
 
@@ -463,7 +716,12 @@ function createProxyHttpsRequest({
     });
 
     if (!resolved) {
-      return https.request(urlObj, { ...opts, rejectUnauthorized: true }, cb);
+      const directOpts = { ...opts, rejectUnauthorized: true };
+      if (tlsOptions.ca && !directOpts.ca) directOpts.ca = tlsOptions.ca;
+      if (tlsOptions.checkServerIdentity && !directOpts.checkServerIdentity) {
+        directOpts.checkServerIdentity = tlsOptions.checkServerIdentity;
+      }
+      return https.request(urlObj, directOpts, cb);
     }
 
     const agent = new HttpConnectHttpsAgent(resolved, {

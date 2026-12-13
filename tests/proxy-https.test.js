@@ -20,6 +20,7 @@ const {
   parseMacScutilProxyOutput,
   readOsSystemProxy,
   clearSystemProxyCache,
+  HttpConnectHttpsAgent,
 } = require('../src/proxy-https');
 const { createReleaseManager } = require('../release-manager');
 
@@ -484,4 +485,247 @@ test('proxy handshake rejection (HTTP 407) and proxy connect timeout surface cle
     }),
     err => Boolean(err.proxyDiagnostic && err.proxyDiagnostic.includes('超时'))
   );
+});
+
+test('mid-CONNECT req.destroy, agent.destroy, and requestTimeoutMs abort immediately without late tls.connect', async t => {
+  const tls = require('tls');
+  let lastProxySock = null;
+  let proxySawEnd = false;
+  const hungProxy = http.createServer();
+  const sockets = new Set();
+  hungProxy.on('connect', (_req, socket) => {
+    lastProxySock = socket;
+    sockets.add(socket);
+    socket.resume();
+    socket.on('end', () => { proxySawEnd = true; });
+    socket.on('close', () => sockets.delete(socket));
+    socket.on('error', () => {});
+  });
+  await new Promise(resolve => hungProxy.listen(0, '127.0.0.1', resolve));
+  const hungPort = hungProxy.address().port;
+  const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), 'antigravity-proxy-abort-'));
+  t.after(async () => {
+    for (const s of sockets) s.destroy();
+    hungProxy.closeAllConnections();
+    await new Promise(resolve => hungProxy.close(resolve));
+    await fs.rm(workspaceDir, { recursive: true, force: true });
+  });
+
+  const proxiedReq = createProxyHttpsRequest({
+    env: { HTTPS_PROXY: `http://127.0.0.1:${hungPort}` },
+    readSystemProxy: () => null,
+    connectTimeoutMs: 3000,
+  });
+
+  // 1. req.destroy(err) mid-CONNECT aborts immediately with caller error, closes proxy socket, and never calls tls.connect
+  let tlsCalled = false;
+  const origTlsConnect = tls.connect;
+  tls.connect = function (...args) {
+    tlsCalled = true;
+    return origTlsConnect.apply(this, args);
+  };
+  try {
+    const t0 = Date.now();
+    const errors = [];
+    await new Promise(resolve => {
+      const req = proxiedReq(new URL('https://api.github.com/repos/a/b'), {}, () => {});
+      req.on('error', err => errors.push(err.message));
+      req.once('close', resolve);
+      req.end();
+      setTimeout(() => req.destroy(new Error('MANUAL_ABORT')), 60);
+    });
+    const elapsed = Date.now() - t0;
+    assert.ok(elapsed < 800, `Expected immediate abort (<800ms), got ${elapsed}ms`);
+    assert.deepEqual(errors, ['MANUAL_ABORT']);
+    await new Promise(r => setTimeout(r, 40));
+    assert.equal(proxySawEnd, true, 'proxy socket should receive FIN immediately on req.destroy');
+    if (lastProxySock && !lastProxySock.destroyed) {
+      lastProxySock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+    }
+    await new Promise(r => setTimeout(r, 40));
+    assert.equal(tlsCalled, false, 'tls.connect must never run after req.destroy');
+  } finally {
+    tls.connect = origTlsConnect;
+  }
+
+  // 2. agent.destroy() aborts in-flight CONNECT immediately
+  proxySawEnd = false;
+  const agent = new HttpConnectHttpsAgent(
+    { proxy: parseProxyUrl(`http://127.0.0.1:${hungPort}`), source: 'test' },
+    { connectTimeoutMs: 3000 }
+  );
+  const tAgent = Date.now();
+  await assert.rejects(
+    () => new Promise((resolve, reject) => {
+      const req = https.request(new URL('https://api.github.com/repos/a/b'), { agent, rejectUnauthorized: true }, resolve);
+      req.once('error', reject);
+      req.end();
+      setTimeout(() => agent.destroy(), 60);
+    }),
+    err => Boolean(err && /取消/.test(err.message))
+  );
+  assert.ok(Date.now() - tAgent < 800, 'agent.destroy() must abort pending CONNECT immediately');
+
+  // 3. createReleaseManager requestTimeoutMs (120ms) caps hung CONNECT even when connectTimeoutMs is 3000ms
+  const manager = createReleaseManager({
+    workspaceDir,
+    request: proxiedReq,
+    requestTimeoutMs: 120,
+  });
+  const tMgr = Date.now();
+  await assert.rejects(() => manager.checkLatestRelease(), /超时/);
+  assert.ok(Date.now() - tMgr < 1000, `Expected requestTimeoutMs to abort hung CONNECT quickly, took ${Date.now() - tMgr}ms`);
+});
+
+test('shouldBypassProxy, Windows/macOS parsers, OS proxy cache, HTTPS proxy IP SNI, and direct tlsOptions edge cases', async t => {
+  // <local> must NOT bypass public IPv6 literals
+  assert.equal(shouldBypassProxy(new URL('https://[2606:50c0:8000::154]/'), ['<local>']), false);
+  assert.equal(shouldBypassProxy(new URL('https://[::1]/'), ['<local>']), true);
+  assert.equal(shouldBypassProxy(new URL('https://intranet/'), ['<local>']), true);
+
+  // CIDR rules (IPv4 short/full and IPv6)
+  assert.equal(shouldBypassProxy(new URL('https://169.254.1.1/'), ['169.254/16']), true);
+  assert.equal(shouldBypassProxy(new URL('https://169.255.1.1/'), ['169.254/16']), false);
+  assert.equal(shouldBypassProxy(new URL('https://127.0.0.1/'), ['127.0.0.0/8']), true);
+  assert.equal(shouldBypassProxy(new URL('https://10.20.30.40/'), ['10.0.0.0/8']), true);
+  assert.equal(shouldBypassProxy(new URL('https://[fe80::1]/'), ['fe80::/10']), true);
+  assert.equal(shouldBypassProxy(new URL('https://[2001:db8::1]/'), ['fe80::/10']), false);
+
+  // Scheme-prefixed rules, IPv6 canonicalization, and malformed [::1]:badport rejection
+  assert.equal(shouldBypassProxy(new URL('https://api.github.com/'), ['https://api.github.com']), true);
+  assert.equal(shouldBypassProxy(new URL('https://api.github.com/'), ['http://api.github.com']), false);
+  assert.equal(shouldBypassProxy(new URL('https://api.github.com/'), ['https://*.github.com']), true);
+  assert.equal(shouldBypassProxy(new URL('https://[::1]/'), ['0:0:0:0:0:0:0:1']), true);
+  assert.equal(shouldBypassProxy(new URL('https://[::1]/'), ['[::1]:badport']), false);
+  assert.equal(shouldBypassProxy(new URL('https://[::1]:443/'), ['[::1]:443']), true);
+
+  // Whitespace NO_PROXY falls back to no_proxy, and matching NO_PROXY short-circuits before OS query
+  let sysReadCount = 0;
+  const bypassRes = resolveProxyForUrl('https://api.github.com/', {
+    env: { HTTPS_PROXY: 'http://127.0.0.1:7890', NO_PROXY: '   ', no_proxy: 'github.com' },
+    readSystemProxy: () => { sysReadCount++; return null; },
+  });
+  assert.equal(bypassRes, null);
+  assert.equal(sysReadCount, 0);
+
+  const noEnvBypass = resolveProxyForUrl('https://api.github.com/', {
+    env: { NO_PROXY: 'github.com' },
+    readSystemProxy: () => { sysReadCount++; return { proxy: parseProxyUrl('127.0.0.1:7890'), bypass: [], source: 'test' }; },
+  });
+  assert.equal(noEnvBypass, null);
+  assert.equal(sysReadCount, 0, 'NO_PROXY hit must short-circuit before readSystemProxy');
+
+  // Windows space-separated map, URL password with '=', ProxyEnable > 0, macOS ExcludeSimpleHostnames
+  assert.equal(parseWindowsProxyServer('http=127.0.0.1:7890 https=127.0.0.1:7891').display, '127.0.0.1:7891');
+  const pwEq = parseWindowsProxyServer('http://user:a=b@127.0.0.1:7890');
+  assert.equal(pwEq.display, '127.0.0.1:7890');
+  assert.equal(pwEq.authHeader, 'Basic ' + Buffer.from('user:a=b').toString('base64'));
+  assert.equal(
+    parseWindowsRegQueryOutput('    ProxyEnable    REG_DWORD    0x2\n    ProxyServer    REG_SZ    127.0.0.1:7890\n').proxy.display,
+    '127.0.0.1:7890'
+  );
+  const macSimple = parseMacScutilProxyOutput('HTTPEnable : 1\nHTTPProxy : 127.0.0.1\nHTTPPort : 7890\nExcludeSimpleHostnames : 1\n');
+  assert.equal(macSimple.bypass.includes('<local>'), true);
+
+  // readOsSystemProxy must NOT cache transient errors, must key by platform, and must guard clock rollback
+  clearSystemProxyCache();
+  let winCalls = 0;
+  const flakyWin = () => {
+    winCalls++;
+    if (winCalls === 1) throw new Error('ETIMEDOUT');
+    return '    ProxyEnable    REG_DWORD    0x1\n    ProxyServer    REG_SZ    127.0.0.1:7890\n';
+  };
+  assert.equal(readOsSystemProxy({ platform: 'win32', execFileSyncImpl: flakyWin, now: 10000 }), null);
+  const recoveredWin = readOsSystemProxy({ platform: 'win32', execFileSyncImpl: flakyWin, now: 11000 });
+  assert.equal(winCalls, 2);
+  assert.equal(recoveredWin.proxy.display, '127.0.0.1:7890');
+
+  let macCalls = 0;
+  const macExec = () => {
+    macCalls++;
+    return 'HTTPEnable : 1\nHTTPProxy : 127.0.0.1\nHTTPPort : 7899\n';
+  };
+  const macRes = readOsSystemProxy({ platform: 'darwin', execFileSyncImpl: macExec, now: 12000 });
+  assert.equal(macCalls, 1);
+  assert.equal(macRes.proxy.display, '127.0.0.1:7899');
+
+  // Backwards clock skew invalidates cache
+  readOsSystemProxy({ platform: 'win32', execFileSyncImpl: flakyWin, now: 5000 });
+  assert.equal(winCalls, 3);
+  clearSystemProxyCache();
+
+  // HTTPS proxy on IP literal must NOT trigger Node DEP0123 warning, and direct path must forward tlsOptions.ca
+  const originCert = generateEphemeralTlsCert(['api.github.com', 'localhost']);
+  const proxyCert = generateEphemeralTlsCert(['localhost']);
+  const origin = https.createServer(originCert, (_req, res) => { res.writeHead(200); res.end('DIRECT_OR_HTTPS_PROXY_OK'); });
+  await new Promise(resolve => origin.listen(0, '127.0.0.1', resolve));
+  const originPort = origin.address().port;
+
+  const httpsProxy = https.createServer(proxyCert);
+  const httpsProxySockets = new Set();
+  httpsProxy.on('connect', (_req, clientSock, head) => {
+    httpsProxySockets.add(clientSock);
+    const up = net.connect(originPort, '127.0.0.1', () => {
+      clientSock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      if (head && head.length) up.write(head);
+      up.pipe(clientSock);
+      clientSock.pipe(up);
+    });
+    httpsProxySockets.add(up);
+    up.on('error', () => clientSock.destroy());
+    clientSock.on('error', () => up.destroy());
+  });
+  await new Promise(resolve => httpsProxy.listen(0, '127.0.0.1', resolve));
+  const httpsProxyPort = httpsProxy.address().port;
+
+  t.after(async () => {
+    for (const s of httpsProxySockets) s.destroy();
+    origin.closeAllConnections();
+    httpsProxy.closeAllConnections();
+    await Promise.all([
+      new Promise(resolve => origin.close(resolve)),
+      new Promise(resolve => httpsProxy.close(resolve)),
+    ]);
+  });
+
+  const warnings = [];
+  const onWarning = w => warnings.push(w);
+  process.on('warning', onWarning);
+  try {
+    const httpsProxyReq = createProxyHttpsRequest({
+      env: { HTTPS_PROXY: `https://127.0.0.1:${httpsProxyPort}` },
+      readSystemProxy: () => null,
+      tlsOptions: { ca: originCert.cert, proxyCa: proxyCert.cert },
+    });
+    const body1 = await new Promise((resolve, reject) => {
+      const req = httpsProxyReq(new URL('https://api.github.com/ok'), {}, res => {
+        const chunks = [];
+        res.on('data', c => chunks.push(c));
+        res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      });
+      req.once('error', reject);
+      req.end();
+    });
+    assert.equal(body1, 'DIRECT_OR_HTTPS_PROXY_OK');
+    assert.equal(warnings.some(w => w.code === 'DEP0123'), false, 'IP proxy host must not trigger DEP0123 SNI warning');
+
+    // Direct (!resolved) path forwards tlsOptions.ca while keeping rejectUnauthorized: true
+    const directReq = createProxyHttpsRequest({
+      env: {},
+      readSystemProxy: () => null,
+      tlsOptions: { ca: originCert.cert },
+    });
+    const body2 = await new Promise((resolve, reject) => {
+      const req = directReq(new URL(`https://127.0.0.1:${originPort}/ok`), {}, res => {
+        const chunks = [];
+        res.on('data', c => chunks.push(c));
+        res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      });
+      req.once('error', reject);
+      req.end();
+    });
+    assert.equal(body2, 'DIRECT_OR_HTTPS_PROXY_OK');
+  } finally {
+    process.removeListener('warning', onWarning);
+  }
 });

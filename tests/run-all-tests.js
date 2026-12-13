@@ -111,9 +111,13 @@ if (unregistered.length > 0) {
   process.exit(1);
 }
 
-// 清洗宿主环境污染的 NODE_TLS_REJECT_UNAUTHORIZED，确保子测试在标准 TLS 校验环境下运行
+// 清洗宿主环境污染的 NODE_TLS_REJECT_UNAUTHORIZED（Windows 下大小写不敏感），确保子测试在标准 TLS 校验环境下运行
 const cleanEnv = { ...process.env };
-delete cleanEnv.NODE_TLS_REJECT_UNAUTHORIZED;
+for (const key of Object.keys(cleanEnv)) {
+  if (key.toLowerCase() === 'node_tls_reject_unauthorized') {
+    delete cleanEnv[key];
+  }
+}
 
 function runSingleSuite(testFile) {
   return new Promise((resolve) => {
@@ -129,25 +133,40 @@ function runSingleSuite(testFile) {
     });
     let stdout = '';
     let stderr = '';
+    let timedOut = false;
+    let settled = false;
+    let killTimer = null;
     const suiteTimeoutMs = process.platform === 'win32' && process.env.CI ? 180000 : 120000;
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
     const timer = setTimeout(() => {
-      child.kill();
+      timedOut = true;
       stderr += `\n[TIMEOUT] 测试执行超过 ${suiteTimeoutMs / 1000} 秒超时中止`;
+      try { child.kill('SIGTERM'); } catch (_) {}
+      killTimer = setTimeout(() => {
+        try { child.kill('SIGKILL'); } catch (_) {}
+      }, 5000);
+      if (typeof killTimer.unref === 'function') killTimer.unref();
     }, suiteTimeoutMs);
-    child.stdout.on('data', (d) => { stdout += d.toString('utf-8'); });
-    child.stderr.on('data', (d) => { stderr += d.toString('utf-8'); });
-    child.on('close', (code) => {
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
-      resolve({
+      if (killTimer) clearTimeout(killTimer);
+      resolve(result);
+    };
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    child.on('close', (code, signal) => {
+      finish({
         testFile,
-        ok: code === 0,
-        code,
+        ok: !timedOut && code === 0,
+        code: timedOut ? -2 : (code !== null ? code : signal),
         output: (stdout + (stderr ? `\n${stderr}` : '')).trim(),
       });
     });
     child.on('error', (err) => {
-      clearTimeout(timer);
-      resolve({ testFile, ok: false, code: -1, output: err.message });
+      finish({ testFile, ok: false, code: -1, output: err.message });
     });
   });
 }

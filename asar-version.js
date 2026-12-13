@@ -49,18 +49,22 @@ function unpackedPackage(asarPath, size) {
 
 function readAsarHeader(fd, archiveSize) {
   if (!Number.isSafeInteger(archiveSize) || archiveSize < 16) return null;
-  const prefix = readExactly(fd, 8, 0);
-  if (prefix.readUInt32LE(0) !== 4) return null;
-  const headerSize = prefix.readUInt32LE(4);
-  if (headerSize < 8 || headerSize > MAX_HEADER_BYTES || headerSize % 4 !== 0 || headerSize > archiveSize - 8) return null;
-  const header = readExactly(fd, headerSize, 8);
-  const payloadSize = header.readUInt32LE(0);
-  const jsonSize = header.readInt32LE(4);
-  if (payloadSize !== headerSize - 4 || jsonSize <= 0 || jsonSize > headerSize - 8 ||
-      8 + Math.ceil(jsonSize / 4) * 4 !== headerSize) return null;
-  const tree = JSON.parse(utf8.decode(header.subarray(8, 8 + jsonSize)));
-  if (!object(tree) || !object(tree.files)) return null;
-  return { headerSize, tree };
+  try {
+    const prefix = readExactly(fd, 8, 0);
+    if (prefix.readUInt32LE(0) !== 4) return null;
+    const headerSize = prefix.readUInt32LE(4);
+    if (headerSize < 8 || headerSize > MAX_HEADER_BYTES || headerSize % 4 !== 0 || headerSize > archiveSize - 8) return null;
+    const header = readExactly(fd, headerSize, 8);
+    const payloadSize = header.readUInt32LE(0);
+    const jsonSize = header.readInt32LE(4);
+    if (payloadSize !== headerSize - 4 || jsonSize <= 0 || jsonSize > headerSize - 8 ||
+        8 + Math.ceil(jsonSize / 4) * 4 !== headerSize) return null;
+    const tree = JSON.parse(utf8.decode(header.subarray(8, 8 + jsonSize)));
+    if (!object(tree) || !object(tree.files)) return null;
+    return { headerSize, tree };
+  } catch (_) {
+    return null;
+  }
 }
 
 function resolveAsarEntry(tree, segments, headerSize, archiveSize) {
@@ -68,6 +72,7 @@ function resolveAsarEntry(tree, segments, headerSize, archiveSize) {
   let node = tree;
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i];
+    if (typeof seg !== 'string' || !seg) return null;
     if (!object(node.files) || !Object.prototype.hasOwnProperty.call(node.files, seg)) return null;
     node = node.files[seg];
     if (!object(node)) return null;
@@ -79,11 +84,13 @@ function resolveAsarEntry(tree, segments, headerSize, archiveSize) {
   if (node.unpacked === true) {
     return { unpacked: true, size: node.size, position: 0 };
   }
+  if (!Number.isSafeInteger(headerSize) || headerSize < 8 ||
+      !Number.isSafeInteger(archiveSize) || archiveSize < 8 + headerSize) return null;
   if (typeof node.offset !== 'string' || !/^\d+$/.test(node.offset)) return null;
   const offset = Number(node.offset);
   const position = 8 + headerSize + offset;
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(position) ||
-      position < 8 + headerSize || node.size > archiveSize - position) return null;
+      position < 8 + headerSize || position > archiveSize || node.size > archiveSize - position) return null;
   return { unpacked: false, size: node.size, position };
 }
 

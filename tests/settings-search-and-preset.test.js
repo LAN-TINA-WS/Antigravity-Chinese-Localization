@@ -211,4 +211,78 @@ chips.translateNode(empty);
 chips.translateNode(empty);
 check('搜索词中的引号和提示片段完整保留', queryNode.nodeValue, '未找到与“前缀”匹配的设置。$&“原文”匹配的设置。可试试英文关键词。');
 
+// P2-1: 无 .remove() 方法（仅 removeChild）或 btn.firstChild 为空时安全降级且不抛异常
+{
+  function legacyChipElement(tag, omitFirstChild = false) {
+    const el = search(tag.toUpperCase(), '').el;
+    el.childNodes = [];
+    el.style = {};
+    el.setAttribute = (key, value) => { el[key] = value; };
+    el.addEventListener = (name, fn) => { el[name] = fn; };
+    el.appendChild = child => {
+      child.parentElement = el;
+      child.parentNode = el;
+      el.childNodes.push(child);
+    };
+    el.removeChild = child => {
+      const idx = el.childNodes.indexOf(child);
+      if (idx >= 0) el.childNodes.splice(idx, 1);
+      child.parentElement = null;
+      child.parentNode = null;
+    };
+    Object.defineProperty(el, 'textContent', {
+      set(value) {
+        if (!omitFirstChild) {
+          el.firstChild = text(value);
+          el.appendChild(el.firstChild);
+        }
+      },
+    });
+    return el;
+  }
+  const legacyPanel = legacyChipElement('div');
+  const legacyEmpty = search().el;
+  const legacyText = text('No settings match “主题”');
+  legacyText.parentElement = legacyEmpty;
+  legacyEmpty.childNodes = [legacyText];
+  legacyPanel.appendChild(legacyEmpty);
+  legacyPanel.querySelector = () => null;
+  let legacyOnChange;
+  const legacyChips = loadTranslatorSandbox({
+    document: {
+      body, documentElement: body, readyState: 'complete', addEventListener() {},
+      createElement: (tag) => legacyChipElement(tag, false), querySelectorAll: () => [],
+    },
+    MutationObserver: class { constructor(fn) { legacyOnChange = fn; } observe() {} },
+  });
+  legacyChips.translateNode(legacyEmpty);
+  check('P2-1: 兼容 DOM 成功挂载改搜按钮', legacyPanel.childNodes.length, 2);
+  legacyPanel.removeChild(legacyEmpty);
+  let legacyThrew = false;
+  try {
+    legacyOnChange([{ type: 'childList', target: legacyPanel, addedNodes: [], removedNodes: [legacyEmpty] }]);
+  } catch (_) {
+    legacyThrew = true;
+  }
+  check('P2-1: 无 .remove() 时 MutationObserver 不抛异常', legacyThrew, false);
+  check('P2-1: 无 .remove() 时回退 removeChild 清理旧按钮', legacyPanel.childNodes.length, 0);
+
+  const noFirstChildPanel = legacyChipElement('div');
+  const noFirstChildEmpty = search().el;
+  const noFirstChildText = text('No settings match “外观”');
+  noFirstChildText.parentElement = noFirstChildEmpty;
+  noFirstChildEmpty.childNodes = [noFirstChildText];
+  noFirstChildPanel.appendChild(noFirstChildEmpty);
+  noFirstChildPanel.querySelector = () => null;
+  const noFirstChildChips = loadTranslatorSandbox({
+    document: {
+      body, documentElement: body, readyState: 'complete', addEventListener() {},
+      createElement: (tag) => legacyChipElement(tag, true), querySelectorAll: () => [],
+    },
+    MutationObserver: class { observe() {} },
+  });
+  noFirstChildChips.translateNode(noFirstChildEmpty);
+  check('P2-1: btn.firstChild 为空时不抛出 WeakMap TypeError 且正常挂载按钮栏', noFirstChildPanel.childNodes.length, 2);
+}
+
 console.log(`RESULT: ${passed}/${total} settings search and preset assertions passed`);

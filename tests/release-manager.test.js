@@ -893,3 +893,78 @@ test('DELETE /api/release-download clears completed state while keeping cache, r
   heldRes.end(bytes);
   await f.waitFor(s => s.status === 'completed');
 });
+
+test('SHA256SUMS.txt handles UTF-8 BOM and single ./ prefix while rejecting subdirectories, and withCachedFile maps missing cache to 404', async t => {
+  const bytes = Buffer.from('checksum edge payload');
+  const hash = sha256(bytes);
+  const cases = [
+    [960, `\uFEFF${hash}  app.asar.ready\n`, true],
+    [961, `${hash}  ./app.asar.ready\n`, true],
+    [962, `SHA256 (./app.asar.ready) = ${hash}\n`, true],
+    [963, `${hash}  sub/app.asar.ready\n`, false],
+    [964, `${hash}  ././app.asar.ready\n`, false],
+  ];
+  const sumsById = new Map(cases.map(([id, text]) => [id, text]));
+  const f = await fixture(t, (req, res) => {
+    const relMatch = /\/releases\/(\d+)$/.exec(req.url);
+    if (relMatch) {
+      const id = Number(relMatch[1]);
+      const rel = makeRelease(id, bytes, { digest: null });
+      rel.assets.push({
+        name: 'SHA256SUMS.txt',
+        size: Buffer.byteLength(sumsById.get(id)),
+        browser_download_url: `https://github.com/${REPO}/releases/download/v${id}/SHA256SUMS.txt`,
+      });
+      return json(res, rel);
+    }
+    const sumsMatch = /\/v(\d+)\/SHA256SUMS\.txt$/.exec(req.url);
+    if (sumsMatch) {
+      res.writeHead(200);
+      return res.end(sumsById.get(Number(sumsMatch[1])));
+    }
+    res.writeHead(200, { 'Content-Length': bytes.length });
+    res.end(bytes);
+  });
+
+  for (const [id, _text, shouldSucceed] of cases) {
+    assert.equal((await f.call('/api/release-download', 'POST', { releaseId: id })).status, 202);
+    const done = await f.waitFor(s => s.status === 'completed' || s.status === 'failed');
+    assert.equal(done.status, shouldSucceed ? 'completed' : 'failed', `case release ${id}`);
+  }
+
+  // withCachedFile on a non-existent cacheId maps ENOENT cleanly to 404 '缓存不存在'
+  const missingId = `release-v9.9.9-999-${'b'.repeat(64)}`;
+  await assert.rejects(
+    () => f.manager.withCachedFile(missingId, async () => 'unreachable'),
+    err => err && err.statusCode === 404 && err.message === '缓存不存在'
+  );
+});
+
+test('http-security enforces expectedPort when port is omitted/empty and requires canonical Origin', () => {
+  const { isValidLoopbackHostHeader, verifySameOriginAndToken } = require('../src/http-security');
+
+  assert.equal(isValidLoopbackHostHeader('127.0.0.1:3388', 3388), true);
+  assert.equal(isValidLoopbackHostHeader('localhost:3388', 3388), true);
+  assert.equal(isValidLoopbackHostHeader('[::1]:3388', 3388), true);
+  assert.equal(isValidLoopbackHostHeader('localhost', 80), true);
+  assert.equal(isValidLoopbackHostHeader('localhost:80', 80), true);
+
+  assert.equal(isValidLoopbackHostHeader('localhost', 3388), false);
+  assert.equal(isValidLoopbackHostHeader('127.0.0.1', 3388), false);
+  assert.equal(isValidLoopbackHostHeader('[::1]', 3388), false);
+  assert.equal(isValidLoopbackHostHeader('localhost:', 3388), false);
+  assert.equal(isValidLoopbackHostHeader('[::1]:', 3388), false);
+  assert.equal(isValidLoopbackHostHeader('localhost:', 80), false);
+
+  assert.throws(
+    () => verifySameOriginAndToken({ headers: { host: 'localhost', origin: 'http://localhost' } }, { expectedPort: 3388 }),
+    err => err && err.statusCode === 403
+  );
+  assert.throws(
+    () => verifySameOriginAndToken({ headers: { host: '127.0.0.1:3388', origin: 'http://user:pass@127.0.0.1:3388/evil?x=1' } }, { expectedPort: 3388 }),
+    err => err && err.statusCode === 403
+  );
+  assert.doesNotThrow(
+    () => verifySameOriginAndToken({ headers: { host: '127.0.0.1:3388', origin: 'http://127.0.0.1:3388' } }, { expectedPort: 3388 })
+  );
+});

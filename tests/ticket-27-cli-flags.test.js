@@ -71,6 +71,230 @@ for (const fakeFlag of ['--restore', '--extract-only', '--pack-only']) {
   check(`运行 ${fakeFlag} 被拒绝（退出码 1，不启动面板）`, rejected, true);
 }
 
+// 运行时行为验证：单横杠、裸 --、漏写 -- 拼写错误、多余未知参数与互斥模式组合均须拒绝
+for (const badArgs of [
+  ['-h'],
+  ['--'],
+  ['auto-restore'],
+  ['--check-status', '-invalid'],
+  ['--launch-signed', '-h'],
+  ['--launch-signed', '/Applications/Antigravity.app', 'extra']
+]) {
+  const r = spawnSync(process.execPath, ['localize.js', ...badArgs], {
+    cwd: root,
+    encoding: 'utf-8',
+    env: { ...process.env, PORT: '39482' },
+    timeout: 10000
+  });
+  const out = (r.stderr || '') + (r.stdout || '');
+  const rejected = r.status === 1 && out.includes('未识别的命令行参数') && !out.includes('汉化服务已在后台运行');
+  check(`非法参数组合 [${badArgs.join(' ')}] 被拒绝（不启动面板）`, rejected, true);
+}
+
+for (const conflictArgs of [['--apply-only', '--now'], ['--check-status', '--auto-restore']]) {
+  const r = spawnSync(process.execPath, ['localize.js', ...conflictArgs], {
+    cwd: root,
+    encoding: 'utf-8',
+    env: { ...process.env, PORT: '39483' },
+    timeout: 10000
+  });
+  const out = (r.stderr || '') + (r.stdout || '');
+  const rejected = r.status === 1 && out.includes('不能同时组合多个运行模式参数') && !out.includes('汉化服务已在后台运行');
+  check(`互斥模式组合 [${conflictArgs.join(' ')}] 被拒绝`, rejected, true);
+}
+
+// ---------------------------------------------------------------------------
+// 2b. 核心引擎、路径安全、版本比较、发版工具与启动器回归校验
+// ---------------------------------------------------------------------------
+const os = require('os');
+const vm = require('vm');
+const http = require('http');
+const localizer = require('../localize');
+const { buildReleaseZip, generateReleaseAssets } = require('../release-assets/generate-release-assets');
+const { parseCliArgs } = require('../release-assets/update-release-body');
+
+// compareVersions 多连字符预发布与数字段排序
+check('compareVersions 多连字符 2.40.0-rc-2 > 2.40.0-rc-1', localizer.compareVersions('2.40.0-rc-2', '2.40.0-rc-1'), 1);
+check('compareVersions 多连字符 2.40.0-hotfix-2 > 2.40.0-hotfix-1', localizer.compareVersions('2.40.0-hotfix-2', '2.40.0-hotfix-1'), 1);
+check('compareVersions 数字预发布段 2.40.0-rc.10 > 2.40.0-rc.2', localizer.compareVersions('2.40.0-rc.10', '2.40.0-rc.2'), 1);
+check('compareVersions 数字预发布段 2.40.0-beta.2 < 2.40.0-beta.10', localizer.compareVersions('2.40.0-beta.2', '2.40.0-beta.10'), -1);
+
+// getAppDir 混合斜杠 UNC 拦截
+for (const mixedUnc of ['\\/127.0.0.1/c$', '/\\127.0.0.1/c$']) {
+  let blocked = false;
+  try { localizer.getAppDir('', false, mixedUnc); } catch (e) { blocked = e.statusCode === 400; }
+  check(`getAppDir 拦截混合斜杠 UNC 路径 (${mixedUnc})`, blocked, true);
+}
+
+// dist/utils.js 旧版钩子二次升级不会重复声明 const getPluginDomI18nSource
+{
+  const tmpUpgrade = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-t27-utils-'));
+  try {
+    fs.cpSync(path.join(root, 'extracted'), tmpUpgrade, { recursive: true });
+    const utilsPath = path.join(tmpUpgrade, 'dist', 'utils.js');
+    const simulatedOld = fs.readFileSync(utilsPath, 'utf-8').replace(
+      '// Antigravity 2.0 Plugin Subframe DOM Localization Hook (Swarm & plugin:// sidecars)',
+      '// Antigravity 2.0 Plugin Subframe DOM Localization Hook (legacy)'
+    );
+    fs.writeFileSync(utilsPath, simulatedOld, 'utf-8');
+    localizer.applyTranslations(tmpUpgrade);
+    const afterFirst = fs.readFileSync(utilsPath, 'utf-8');
+    let syntaxOk = true;
+    try { new vm.Script(afterFirst, { filename: 'utils.js' }); } catch (_) { syntaxOk = false; }
+    check('applyTranslations 升级旧版 dist/utils.js 钩子后语法有效不重复声明', syntaxOk, true);
+    localizer.applyTranslations(tmpUpgrade);
+    const afterSecond = fs.readFileSync(utilsPath, 'utf-8');
+    check('applyTranslations 升级 dist/utils.js 后二次运行完全幂等', afterSecond === afterFirst, true);
+  } finally {
+    fs.rmSync(tmpUpgrade, { recursive: true, force: true });
+  }
+}
+
+// /api/launch 遇到目录或无效可执行文件返回 404 且不崩溃主进程
+{
+  const tmpLaunch = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-t27-launch-'));
+  try {
+    const exeName = process.platform === 'win32' ? 'Antigravity.exe' : 'antigravity';
+    fs.mkdirSync(path.join(tmpLaunch, exeName));
+    fs.mkdirSync(path.join(tmpLaunch, 'resources'));
+    fs.writeFileSync(path.join(tmpLaunch, 'resources', 'app.asar'), 'stub');
+    const launchHelper = `
+      const http = require('http');
+      const loc = require('./localize');
+      loc.server.listen(0, '127.0.0.1', () => {
+        const port = loc.server.address().port;
+        const body = JSON.stringify({ useDefault: false, customPath: ${JSON.stringify(tmpLaunch)} });
+        const req = http.request({
+          hostname: '127.0.0.1', port, path: '/api/launch', method: 'POST',
+          headers: {
+            Host: '127.0.0.1:' + port,
+            Origin: 'http://127.0.0.1:' + port,
+            'Content-Type': 'application/json',
+            'Content-Length': Buffer.byteLength(body),
+            'x-localizer-token': loc.CSRF_TOKEN,
+          }
+        }, (res) => {
+          let out = '';
+          res.on('data', c => out += c);
+          res.on('end', () => {
+            console.log(JSON.stringify({ status: res.statusCode, ok: JSON.parse(out).success }));
+            loc.server.close(() => process.exit(0));
+          });
+        });
+        req.end(body);
+      });
+    `;
+    const rLaunch = spawnSync(process.execPath, ['-e', launchHelper], { cwd: root, encoding: 'utf-8', timeout: 10000 });
+    const parsedLaunch = rLaunch.status === 0 ? JSON.parse(rLaunch.stdout.trim().split(/\r?\n/).pop()) : null;
+    check('/api/launch 拒绝非普通文件可执行路径返回 404 且服务不崩溃', Boolean(parsedLaunch && parsedLaunch.status === 404 && parsedLaunch.ok === false), true);
+  } finally {
+    fs.rmSync(tmpLaunch, { recursive: true, force: true });
+  }
+}
+
+// update-release-body.js --title 校验拒绝空串/空白与连字符前缀
+for (const badTitleArgs of [
+  ['--tag', 'v2.40.0', '--title', '--make-latest'],
+  ['--tag', 'v2.40.0', '--title', '   '],
+  ['--tag', 'v2.40.0', '--title=-leading-dash']
+]) {
+  let threw = false;
+  try { parseCliArgs(badTitleArgs); } catch (_) { threw = true; }
+  check(`update-release-body 拒绝非法 --title 参数 [${badTitleArgs.join(' ')}]`, threw, true);
+}
+
+// generate-release-assets.js: UTF-8 skipped 编码与旧版 app.asar.ready 版本校验
+{
+  const tmpZip = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-t27-zip-'));
+  try {
+    fs.writeFileSync(path.join(tmpZip, 'a.txt'), 'ok');
+    const rZip = spawnSync(process.execPath, ['-e', `
+      const { buildReleaseZip } = require('./release-assets/generate-release-assets');
+      const res = buildReleaseZip({
+        rootDir: ${JSON.stringify(tmpZip)},
+        zipDest: ${JSON.stringify(path.join(tmpZip, 'out.zip'))},
+        items: ['a.txt', '缺失中文文件.md'],
+        optionalItems: ['缺失中文文件.md'],
+      });
+      console.log(JSON.stringify(res));
+    `], { cwd: root, encoding: 'utf-8', env: { ...process.env, PYTHONUTF8: '0', PYTHONIOENCODING: '' }, timeout: 20000 });
+    const zipJson = rZip.status === 0 ? JSON.parse(rZip.stdout.trim().split(/\r?\n/).pop()) : null;
+    check('buildReleaseZip 在 PYTHONUTF8=0 下正确保留中文 skipped 文件名', Boolean(zipJson && zipJson.skipped && zipJson.skipped[0] === '缺失中文文件.md'), true);
+
+    const staleDir = path.join(tmpZip, 'stale-root');
+    fs.mkdirSync(staleDir);
+    fs.writeFileSync(path.join(staleDir, 'localize.js'), "const CURRENT_VERSION = '2.40.0';\nconst RELEASE_VERSION = '2.40.0';\n");
+    fs.writeFileSync(path.join(staleDir, 'app.asar.ready'), Buffer.from('not-an-asar'));
+    let versionMismatchThrew = false;
+    try {
+      generateReleaseAssets({ rootDir: staleDir, releaseDir: path.join(staleDir, 'out') });
+    } catch (e) {
+      versionMismatchThrew = /不一致/.test(e.message);
+    }
+    check('generateReleaseAssets 拦截损坏或版本不匹配的 app.asar.ready', versionMismatchThrew, true);
+  } finally {
+    fs.rmSync(tmpZip, { recursive: true, force: true });
+  }
+}
+
+// 运行汉化.sh 与 Windows .bat 回归检查
+{
+  const shSrc = fs.readFileSync(path.join(root, '运行汉化.sh'), 'utf-8');
+  check('运行汉化.sh 使用 cd --、兼容 macOS Homebrew PATH 并校验 SERVER_PORT',
+    shSrc.includes('cd -- "$(dirname -- "$0")"') && shSrc.includes('/opt/homebrew/bin:/usr/local/bin') && shSrc.includes('65535'),
+    true
+  );
+
+  if (process.platform === 'win32') {
+    const tmpBat = fs.mkdtempSync(path.join(os.tmpdir(), 'agy^t27-'));
+    try {
+      fs.copyFileSync(path.join(root, '打开汉化控制中心.bat'), path.join(tmpBat, '打开汉化控制中心.bat'));
+      fs.copyFileSync(path.join(root, '一键更新汉化.bat'), path.join(tmpBat, '一键更新汉化.bat'));
+      fs.copyFileSync(path.join(root, 'app.asar.ready'), path.join(tmpBat, 'app.asar.ready'));
+      fs.writeFileSync(path.join(tmpBat, 'localize.js'), 'console.log("stub");');
+      const resDir = path.join(tmpBat, 'resources');
+      fs.mkdirSync(resDir);
+      fs.copyFileSync(path.join(root, 'app.asar.ready'), path.join(resDir, 'app.asar'));
+
+      // 含 ^ 目录离线桥接 + 直接按回车退出不再 exit 255 崩溃
+      const rBridge = spawnSync('cmd.exe', ['/d', '/s', '/c', `""${path.join(tmpBat, '打开汉化控制中心.bat')}""`], {
+        encoding: 'utf-8',
+        windowsVerbatimArguments: true,
+        input: '\r\n',
+        env: {
+          ...process.env,
+          PATH: 'C:\\Windows\\System32;C:\\Windows;C:\\Windows\\System32\\WindowsPowerShell\\v1.0',
+          ANTIGRAVITY_NO_BROWSER: '1',
+          ANTIGRAVITY_NO_START: '1',
+          ANTIGRAVITY_SKIP_TASKKILL: '1',
+          ANTIGRAVITY_TARGET_DIR: resDir,
+        },
+        timeout: 20000,
+      });
+      check('打开汉化控制中心.bat 含 ^ 目录离线桥接且按回车退出返回 0 无语法崩溃', rBridge.status === 0 && !String(rBridge.stderr || '').trim(), true);
+
+      // PORT 含非法字符与注入载荷时安全回落 3388
+      const rPort = spawnSync('cmd.exe', ['/d', '/s', '/c', `""${path.join(tmpBat, '打开汉化控制中心.bat')}""`], {
+        encoding: 'utf-8',
+        windowsVerbatimArguments: true,
+        env: {
+          ...process.env,
+          PORT: '4567&echo INJECTED_PWN',
+          ANTIGRAVITY_NO_BROWSER: '1',
+          ANTIGRAVITY_BATCH_NOPAUSE: '1',
+        },
+        timeout: 20000,
+      });
+      check('打开汉化控制中心.bat 拦截非法/注入 PORT 回落 3388 且不执行注入命令',
+        rPort.status === 0 && rPort.stdout.includes('http://127.0.0.1:3388') && !rPort.stdout.includes('INJECTED_PWN'),
+        true
+      );
+    } finally {
+      fs.rmSync(tmpBat, { recursive: true, force: true });
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // 3. 文档一致性：README 不得再出现不存在的参数
 // ---------------------------------------------------------------------------

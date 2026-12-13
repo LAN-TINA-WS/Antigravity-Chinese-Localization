@@ -1342,6 +1342,7 @@ function createWindow(url, storageManager, options) {
             }
         }
     };
+    // Antigravity 2.0 Plugin Subframe DOM Localization Hook End
     const handleRenderProcessGone = (_event, details) => {
         console.warn(`[HubWindow] Render process gone (reason=${details.reason}, exitCode=${details.exitCode})`);
     };

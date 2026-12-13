@@ -180,7 +180,9 @@ if defined ANTIGRAVITY_BATCH_NOPAUSE (
 )
 set "OFFLINE_CHOICE="
 set /p "OFFLINE_CHOICE=输入 R 并回车可安全还原官方英文原版，直接按回车退出 [Enter/R]: "
-if defined OFFLINE_CHOICE if /I "%OFFLINE_CHOICE:"=%"=="R" goto LEGACY_RESTORE_FLOW
+if not defined OFFLINE_CHOICE goto LEGACY_ALREADY_EXIT
+if /I "%OFFLINE_CHOICE:"=%"=="R" goto LEGACY_RESTORE_FLOW
+:LEGACY_ALREADY_EXIT
 set "EXIT_CODE=0"
 goto CLEANUP
 
@@ -672,8 +674,11 @@ if ($action -eq 'install') {
 
     if ($needRefreshBak) {
       if ($bakExists -and (-not $bakLocalized) -and (-not [string]::IsNullOrEmpty($bakNorm))) {
-        $archiveBak = Join-Path $targetDir "app.asar.bak.$bakVer.$(Get-Date -Format 'HHmmss')"
-        try { [System.IO.File]::Copy($bakFile, $archiveBak, $true) } catch {}
+        $safeVer = ($bakVer -replace '[^A-Za-z0-9._-]', '_' -replace '\.{2,}', '_').Trim('._')
+        if ($safeVer.Length -gt 48) { $safeVer = $safeVer.Substring(0, 48) }
+        if ([string]::IsNullOrEmpty($safeVer)) { $safeVer = 'old' }
+        $archiveBak = Join-Path $targetDir "app.asar.bak.$safeVer.$(Get-Date -Format 'HHmmss')"
+        try { [System.IO.File]::Copy($bakFile, $archiveBak, $false) } catch {}
       }
       [System.IO.File]::Copy($asarFile, $bakTemp, $true)
       if ((Get-FileSha256Hex $asarFile) -ne (Get-FileSha256Hex $bakTemp)) {

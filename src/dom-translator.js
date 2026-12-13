@@ -127,14 +127,52 @@
     ['thursdays', '周四'], ['fridays', '周五'], ['saturdays', '周六']
   ]);
 
+  const SCHEDULE_SURFACE_MAP = {
+    'this computer': '本机',
+    remote: '远程',
+    cloud: '云端',
+    'personal agents': '个人智能体',
+    'team agents': '团队智能体'
+  };
+
+  const EFFORT_SUFFIX_MAP = {
+    Low: '低',
+    Medium: '中',
+    High: '高',
+    Extra: '超高',
+    Max: '最高'
+  };
+
+  function formatModelEffortLabel(label) {
+    const m = /^([^\r\n·]{2,80}) · (Low|Medium|High|Extra|Max)$/.exec(label);
+    return m ? m[1] + ' · ' + EFFORT_SUFFIX_MAP[m[2]] : label;
+  }
+
   function formatScheduleDays(value) {
     const days = value.toLowerCase();
     if (days === 'daily') return '每天';
     if (days === 'weekdays') return '周一至周五';
     if (days === 'weekends') return '周末';
-    const labels = days.split(/, | and |–/).map(day => SCHEDULE_DAYS.get(day));
-    if (labels.some(day => !day)) return null;
-    return days.includes('–') ? labels.join('至') : '每' + labels.join('、');
+    const parts = days.split(/, | and /);
+    const hasRange = parts.some(part => part.includes('–'));
+    const formatted = [];
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (part.includes('–')) {
+        const rangeParts = part.split('–');
+        if (rangeParts.length !== 2) return null;
+        const start = SCHEDULE_DAYS.get(rangeParts[0]);
+        const end = SCHEDULE_DAYS.get(rangeParts[1]);
+        if (!start || !end) return null;
+        formatted.push(start + '至' + end);
+      } else {
+        const label = SCHEDULE_DAYS.get(part);
+        if (!label) return null;
+        formatted.push(label);
+      }
+    }
+    if (!formatted.length) return null;
+    return hasRange ? formatted.join('、') : '每' + formatted.join('、');
   }
 
   function formatScheduleTime(value) {
@@ -150,10 +188,24 @@
 
   function formatAutomationSchedule(value) {
     if (value.length > 360) return null;
-    const zone = value.match(/ (?:[A-Z]{2,5}(?:[+-]\d{1,2}(?::\d{2})?)?|[A-Za-z_]+\/[A-Za-z_]+)$/);
-    const suffix = zone && zone[0] !== ' AM' && zone[0] !== ' PM' ? zone[0] : '';
-    const source = value.slice(0, value.length - suffix.length);
-    const range = /^Every hour, (.{4,8}) to (.{4,8})(?:, on (.+))?$/.exec(source);
+    let body = value;
+    let tailSuffix = '';
+    const dotTail = /\s+·\s+([^\r\n·]{1,60})$/.exec(body);
+    if (dotTail) {
+      const rawTail = dotTail[1].trim();
+      const mappedTail = SCHEDULE_SURFACE_MAP[rawTail.toLowerCase()];
+      const isZoneTail = /^(?:[A-Z]{2,5}(?:[+-]\d{1,2}(?::\d{2})?)?|[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)+)$/.test(rawTail);
+      if (mappedTail || isZoneTail) {
+        tailSuffix = ' · ' + (mappedTail || rawTail);
+        body = body.slice(0, dotTail.index);
+      }
+    }
+    const zone = body.match(/ (?:[A-Z]{2,5}(?:[+-]\d{1,2}(?::\d{2})?)?|[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)+)$/);
+    const zoneSuffix = zone && zone[0] !== ' AM' && zone[0] !== ' PM' ? zone[0] : '';
+    const suffix = zoneSuffix + tailSuffix;
+    const source = body.slice(0, body.length - zoneSuffix.length);
+
+    const range = /^Every hour, (.{4,8}) to (.{4,8})(?:, on (.+))?$/i.exec(source);
     if (range) {
       const start = formatScheduleTime(range[1]);
       const end = formatScheduleTime(range[2]);
@@ -162,23 +214,35 @@
       return days + ' ' + start + ' 至 ' + end + '，每小时一次' + suffix;
     }
 
-    const hourly = /^Every hour(?: at :([0-5]\d))? on (.+)$/.exec(source);
+    const hourly = /^Every hour(?: at :([0-5]\d))?(?: on (.+))?$/i.exec(source);
     if (hourly) {
-      const days = formatScheduleDays(hourly[2]);
-      if (!days) return null;
-      return days + '，' + formatHourlySchedule(hourly[1]) + suffix;
+      if (hourly[2]) {
+        const days = formatScheduleDays(hourly[2]);
+        if (!days) return null;
+        return days + '，' + formatHourlySchedule(hourly[1]) + suffix;
+      }
+      if (hourly[1] || suffix) {
+        return (hourly[1] ? formatHourlySchedule(hourly[1]) : '每小时') + suffix;
+      }
+      return '每小时';
     }
-    const interval = /^Every (\d+) (hours?|minutes?) on (.+)$/.exec(source);
+    const interval = /^Every (\d+) (hours?|minutes?)(?: on (.+))?$/i.exec(source);
     if (interval) {
-      const days = formatScheduleDays(interval[3]);
-      if (!days) return null;
-      const unit = interval[2].startsWith('hour') ? '小时' : '分钟';
-      return days + '，每 ' + interval[1] + ' ' + unit + '一次' + suffix;
+      const unit = interval[2].toLowerCase().startsWith('hour') ? '小时' : '分钟';
+      if (interval[3]) {
+        const days = formatScheduleDays(interval[3]);
+        if (!days) return null;
+        return days + '，每 ' + interval[1] + ' ' + unit + '一次' + suffix;
+      }
+      if (suffix) {
+        return '每 ' + interval[1] + ' ' + unit + '一次' + suffix;
+      }
+      return null;
     }
 
     const at = /^(.{3,60}) at (.+)$/.exec(source);
     if (!at) return null;
-    const monthly = /^Monthly on the ([1-9]|[12]\d|3[01])(?:st|nd|rd|th)$/.exec(at[1]);
+    const monthly = /^Monthly on the ([1-9]|[12]\d|3[01])(?:st|nd|rd|th)$/i.exec(at[1]);
     const days = monthly ? '每月 ' + monthly[1] + ' 日' : formatScheduleDays(at[1]);
     if (!days) return null;
     const times = at[2].split(/, | and /).map(formatScheduleTime);
@@ -351,7 +415,15 @@
     const chips = settingsSearchChips.get(parent);
     if (!chips) return;
     settingsSearchChips.delete(parent);
-    chips.bar.remove();
+    const bar = chips.bar;
+    if (!bar) return;
+    if (typeof bar.remove === 'function') {
+      bar.remove();
+    } else if (bar.parentNode && typeof bar.parentNode.removeChild === 'function') {
+      bar.parentNode.removeChild(bar);
+    } else if (bar.parentElement && typeof bar.parentElement.removeChild === 'function') {
+      bar.parentElement.removeChild(bar);
+    }
   }
 
   function syncSettingsSearchQuickChips(emptyEl, query) {
@@ -378,7 +450,7 @@
         btn.type = 'button';
         btn.textContent = kw;
         // 保留实际发送给英文搜索的关键词，防止观察器又把 theme 等按钮译成中文。
-        translatedNodes.set(btn.firstChild, kw);
+        if (btn.firstChild) translatedNodes.set(btn.firstChild, kw);
         btn.style.cssText = 'padding:2px 8px;border-radius:999px;border:1px solid currentColor;background:transparent;color:inherit;cursor:pointer;font-size:11px;opacity:0.85;';
         btn.addEventListener('click', (e) => {
           e.preventDefault();
@@ -1043,6 +1115,18 @@
             const fixed = trimmed.replace(
               /^([^\r\n]*\S)\s*·\s*(Clone locally|Open in Remote|Cloning locally…|Cloning locally\.\.\.|克隆到本地|在远程打开|正在克隆到本地…|正在克隆到本地\.\.\.)$/,
               (_m, repoLabel, act) => repoLabel + ' · ' + (cloneActMap[act] || act)
+            );
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+    }],
+    [["purchase","send","sign","delete","share","sensitive"], (trimmed, text) => {
+      if (/^(Purchase|Send|Sign in|Delete|Share|Sensitive action)\s*·\s*(click|type|press|scroll|key|submit)$/i.test(trimmed)) {
+            const actMap = { purchase: '购买', send: '发送', 'sign in': '登录', delete: '删除', share: '共享', 'sensitive action': '敏感操作' };
+            const opMap = { click: '点击', type: '输入', press: '按键', scroll: '滚动', key: '按键', submit: '提交' };
+            const fixed = trimmed.replace(
+              /^(Purchase|Send|Sign in|Delete|Share|Sensitive action)\s*·\s*(click|type|press|scroll|key|submit)$/i,
+              (_m, a, o) => (actMap[a.toLowerCase()] || a) + ' · ' + (opMap[o.toLowerCase()] || o)
             );
             cacheSet(trimmed, fixed);
             return replaceTrimmed(text, trimmed, fixed);
@@ -2201,6 +2285,39 @@
             }
           }
     }],
+    [["gemini"], (trimmed, text) => {
+      if (trimmed === 'Gemini limits' || trimmed === 'Gemini limit') {
+        const fixed = 'Gemini 限额';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      const mWin = /^Gemini ([0-9a-z,+\s-]{1,80}) limits?$/i.exec(trimmed);
+      if (mWin) {
+        const rawParts = mWin[1].trim().split(/(?:,\s*|\s+and\s+|\s*\+\s*)/i).filter(Boolean);
+        const unitMap = { s: '秒', second: '秒', m: '分钟', minute: '分钟', h: '小时', hour: '小时', d: '天', day: '天' };
+        let allValid = rawParts.length > 0;
+        const cnParts = [];
+        for (let wi = 0; wi < rawParts.length; wi++) {
+          const low = rawParts[wi].trim().toLowerCase();
+          if (low === 'daily') cnParts.push('每日');
+          else if (low === 'weekly') cnParts.push('每周');
+          else {
+            const um = low.match(/^(\d+)(?:-(second|minute|hour|day)|(s|m|h|d))$/);
+            if (!um) { allValid = false; break; }
+            cnParts.push(um[1] + ' ' + unitMap[um[2] || um[3]]);
+          }
+        }
+        if (allValid) {
+          let joined = cnParts[0];
+          for (let wi = 1; wi < cnParts.length; wi++) {
+            joined += (/^\d/.test(cnParts[wi]) ? '与 ' : '与') + cnParts[wi];
+          }
+          const fixed = 'Gemini ' + joined + '限额';
+          cacheSet(trimmed, fixed);
+          return replaceTrimmed(text, trimmed, fixed);
+        }
+      }
+    }],
     [null, (trimmed, text) => {
       if (!/^(?:You\s+have|Your)\b/i.test(trimmed) && /^(.*?\S)\s+(Weekly|Five[- ]Hour|5[- ]Hour|\d+[- ]?Hour|\d+h|Hourly|Daily|Monthly)\s+Limit(\s+Remaining)?$/i.test(trimmed)) {
             const fixed = trimmed.replace(/^(.*?\S)\s+(Weekly|Five[- ]Hour|5[- ]Hour|(\d+)[- ]?Hour|(\d+)h|Hourly|Daily|Monthly)\s+Limit(\s+Remaining)?$/i, (_m, prefix, period, h1, h2, rem) => {
@@ -2237,14 +2354,6 @@
     [["within"], (trimmed, text) => {
       if (/^Within each group, models share/.test(trimmed)) {
             const fixed = '在每个分组中，模型共享每周限额和 5 小时限额。配额按 token 成本比例消耗。因此，较短的任务或使用更具性价比的模型时，限额可持续更长时间。5 小时限额用于平滑总需求，以便在所有用户间公平分配全球容量，而每周限额则与您的个人等级直接挂钩。';
-            cacheSet(trimmed, fixed);
-            return replaceTrimmed(text, trimmed, fixed);
-          }
-    }],
-    [["__digit__"], (trimmed, text) => {
-      let _rx;
-      if ((_rx = /^(\d+)h\s+limit$/i.exec(trimmed))) {
-            const fixed = applyAnchoredMatch(_rx, '$1 小时限额');
             cacheSet(trimmed, fixed);
             return replaceTrimmed(text, trimmed, fixed);
           }
@@ -4193,8 +4302,9 @@
     }],
     [["every"], (trimmed, text) => {
       let _rx;
-      if ((_rx = /^Every hour(?: at :([0-5]\d))?(?:\s*·\s*(.+))?$/.exec(trimmed))) {
-            const fixed = (_rx[1] ? formatHourlySchedule(_rx[1]) : '每小时') + (_rx[2] ? ' · ' + _rx[2] : '');
+      if ((_rx = /^Every hour(?: at :([0-5]\d))?(?:\s*·\s*(.+))?$/i.exec(trimmed))) {
+            const tail = _rx[2] ? (SCHEDULE_SURFACE_MAP[_rx[2].trim().toLowerCase()] || _rx[2]) : '';
+            const fixed = (_rx[1] ? formatHourlySchedule(_rx[1]) : '每小时') + (tail ? ' · ' + tail : '');
             cacheSet(trimmed, fixed);
             return replaceTrimmed(text, trimmed, fixed);
           }
@@ -4293,14 +4403,6 @@
       let _rx;
       if ((_rx = /^Error restarting ([^:\r\n]{1,60}):\s*(.+)$/.exec(trimmed))) {
             const fixed = ((_m, name, detail) => '重启 ' + name + ' 出错：' + detail).apply(null, _rx);
-            cacheSet(trimmed, fixed);
-            return replaceTrimmed(text, trimmed, fixed);
-          }
-    }],
-    [["added"], (trimmed, text) => {
-      let _rx;
-      if ((_rx = /^Added MCP server "(.+)", but it failed to start:\s*(.+)$/.exec(trimmed))) {
-            const fixed = ((_m, name, detail) => '已添加 MCP 服务器“' + name + '”，但启动失败：' + detail).apply(null, _rx);
             cacheSet(trimmed, fixed);
             return replaceTrimmed(text, trimmed, fixed);
           }
@@ -5591,18 +5693,6 @@
             return replaceTrimmed(text, trimmed, fixed);
           }
     }],
-    [["purchase","send","sign","delete","share","sensitive"], (trimmed, text) => {
-      if (/^(Purchase|Send|Sign in|Delete|Share|Sensitive action)\s*·\s*(click|type|press|scroll|key|submit)$/i.test(trimmed)) {
-            const actMap = { purchase: '购买', send: '发送', 'sign in': '登录', delete: '删除', share: '共享', 'sensitive action': '敏感操作' };
-            const opMap = { click: '点击', type: '输入', press: '按键', scroll: '滚动', key: '按键', submit: '提交' };
-            const fixed = trimmed.replace(
-              /^(Purchase|Send|Sign in|Delete|Share|Sensitive action)\s*·\s*(click|type|press|scroll|key|submit)$/i,
-              (_m, a, o) => (actMap[a.toLowerCase()] || a) + ' · ' + (opMap[o.toLowerCase()] || o)
-            );
-            cacheSet(trimmed, fixed);
-            return replaceTrimmed(text, trimmed, fixed);
-          }
-    }],
     [null, (trimmed, text) => {
       if (trimmed.includes('save this change') && /^([^\r\n]*\S)\s+couldn['’]t save this change\. Try again\.?$/.test(trimmed)) {
             const fixed = trimmed.replace(
@@ -5893,13 +5983,6 @@
             return replaceTrimmed(text, trimmed, fixed);
           }
     }],
-    [null, (trimmed, text) => {
-      if (trimmed.endsWith('This computer') && /^([^\r\n]*\S)\s*·\s*This computer$/.test(trimmed)) {
-            const fixed = trimmed.replace(/^([^\r\n]*\S)\s*·\s*This computer$/, (_m, left) => left + ' · 本机');
-            cacheSet(trimmed, fixed);
-            return replaceTrimmed(text, trimmed, fixed);
-          }
-    }],
     [["show"], (trimmed, text) => {
       let _rx;
       if ((_rx = /^Show (\d+) more \((\d+) remaining\)$/.exec(trimmed))) {
@@ -6082,30 +6165,6 @@
             const fixed = ((_m, site) => padCjk('无法删除', site, '的 Cookie，请重试。')).apply(null, _rx);
             cacheSet(trimmed, fixed);
             return replaceTrimmed(text, trimmed, fixed);
-          }
-    }],
-    [["gemini"], (trimmed, text) => {
-      const mWin = /^Gemini ([0-9a-z,\s-]{1,80}) limits?$/i.exec(trimmed);
-          if (mWin) {
-            const rawParts = mWin[1].trim().split(/(?:,\s*|\s+and\s+)/i).filter(Boolean);
-            const unitMap = { second: '秒', minute: '分钟', hour: '小时', day: '天' };
-            let allValid = rawParts.length > 0;
-            const cnParts = [];
-            for (let wi = 0; wi < rawParts.length; wi++) {
-              const low = rawParts[wi].trim().toLowerCase();
-              if (low === 'daily') cnParts.push('每日');
-              else if (low === 'weekly') cnParts.push('每周');
-              else {
-                const um = low.match(/^(\d+)-(second|minute|hour|day)$/);
-                if (!um) { allValid = false; break; }
-                cnParts.push(um[1] + ' ' + unitMap[um[2]]);
-              }
-            }
-            if (allValid) {
-              const fixed = 'Gemini ' + cnParts.join('与') + '限额';
-              cacheSet(trimmed, fixed);
-              return replaceTrimmed(text, trimmed, fixed);
-            }
           }
     }],
     [null, (trimmed, text) => {
@@ -6354,13 +6413,6 @@
     [["an"], (trimmed, text) => {
       if (/^An automation with the ID [“"]([^\r\n”"]{1,100})[”"] already exists$/.test(trimmed)) {
         const fixed = trimmed.replace(/^An automation with the ID [“"]([^\r\n”"]{1,100})[”"] already exists$/, (_m, id) => 'ID 为“' + id + '”的自动化已存在');
-        cacheSet(trimmed, fixed);
-        return replaceTrimmed(text, trimmed, fixed);
-      }
-    }],
-    [["no"], (trimmed, text) => {
-      if (/^No automations match [“"]([^\r\n”"]{1,120})[”"]$/.test(trimmed)) {
-        const fixed = trimmed.replace(/^No automations match [“"]([^\r\n”"]{1,120})[”"]$/, (_m, q) => '未找到与“' + q + '”匹配的自动化');
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
@@ -6619,13 +6671,6 @@
     [["hide"], (trimmed, text) => {
       if (/^Hide non-admin \((\d+)\)$/.test(trimmed)) {
         const fixed = trimmed.replace(/^Hide non-admin \((\d+)\)$/, (_m, n) => '隐藏非管理员（' + n + '）');
-        cacheSet(trimmed, fixed);
-        return replaceTrimmed(text, trimmed, fixed);
-      }
-    }],
-    [["__digit__"], (trimmed, text) => {
-      if (/^(\d+) needing your input$/.test(trimmed)) {
-        const fixed = trimmed.replace(/^(\d+) needing your input$/, (_m, n) => n + ' 项待您输入');
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
@@ -7163,7 +7208,7 @@
     [["model"], (trimmed, text) => {
       let _rx;
       if ((_rx = /^Model:\s*([^\r\n]{1,120})$/.exec(trimmed))) {
-        const fixed = '模型：' + _rx[1];
+        const fixed = '模型：' + formatModelEffortLabel(_rx[1]);
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
@@ -7209,7 +7254,7 @@
       let _rx;
       if ((_rx = /^Change ([^\r\n]{1,80}?) model, currently ([^\r\n]{1,120}?)(?:\.\s+([^\r\n]{1,160}))?$/.exec(trimmed))) {
         const quotaTail = _rx[3] ? '。' + translateString(_rx[3]) : '';
-        const fixed = '更改 ' + _rx[1] + ' 模型，当前为 ' + _rx[2] + quotaTail;
+        const fixed = '更改 ' + _rx[1] + ' 模型，当前为 ' + formatModelEffortLabel(_rx[2]) + quotaTail;
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
@@ -7274,23 +7319,6 @@
       }
       if ((_rx = /^(\d+) project invitations?$/.exec(trimmed))) {
         const fixed = _rx[1] + ' 条项目邀请';
-        cacheSet(trimmed, fixed);
-        return replaceTrimmed(text, trimmed, fixed);
-      }
-    }],
-    [["gemini"], (trimmed, text) => {
-      let _rx;
-      if ((_rx = /^Gemini (\d+(?:-hour|-day|h|d)(?:\s*(?:and|\+)\s*\d+(?:-hour|-day|h|d))?) (?:limit|limits)$/.exec(trimmed))) {
-        const winCn = _rx[1]
-          .replace(/(\d+)(?:-hour|h)\b/g, '$1 小时')
-          .replace(/(\d+)(?:-day|d)\b/g, '$1 天')
-          .replace(/\s*(?:and|\+)\s*/g, '与 ');
-        const fixed = 'Gemini ' + winCn + '限额';
-        cacheSet(trimmed, fixed);
-        return replaceTrimmed(text, trimmed, fixed);
-      }
-      if (trimmed === 'Gemini limits' || trimmed === 'Gemini limit') {
-        const fixed = 'Gemini 限额';
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
@@ -7476,14 +7504,6 @@
         return replaceTrimmed(text, trimmed, fixed);
       }
     }],
-    [["every"], (trimmed, text) => {
-      let _rx;
-      if ((_rx = /^Every hour, ([^\r\n,]{1,40}) to ([^\r\n,]{1,40}), on ([^\r\n]{1,80})$/.exec(trimmed))) {
-        const fixed = '每小时一次，' + _rx[1] + ' 至 ' + _rx[2] + '，' + _rx[3];
-        cacheSet(trimmed, fixed);
-        return replaceTrimmed(text, trimmed, fixed);
-      }
-    }],
     [["connected", "added"], (trimmed, text) => {
       let _rx;
       if ((_rx = /^(Connected|Added) "([^\r\n]{1,120})"\. Please continue\.$/.exec(trimmed))) {
@@ -7550,13 +7570,17 @@
     }],
     [null, (trimmed, text) => {
       let _rx;
-      if (trimmed.includes(' · ') && (_rx = /^([^\r\n·]{2,80}) · (Low|Medium|High|Extra|Max)$/.exec(trimmed))) {
-        const eMap = { Low: '低', Medium: '中', High: '高', Extra: '超高', Max: '最高' };
-        const fixed = _rx[1] + ' · ' + eMap[_rx[2]];
+      if (trimmed.includes(' · ') && (_rx = /^([^\r\n·]{2,80}) · (Low|Medium|High|Extra|Max)$/.exec(trimmed)) && !/[\u4e00-\u9fff]/.test(_rx[1])) {
+        const fixed = _rx[1] + ' · ' + EFFORT_SUFFIX_MAP[_rx[2]];
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
-      if (trimmed.endsWith(' (Disabled)') && (_rx = /^([^\r\n]{1,120}) \(Disabled\)$/.exec(trimmed))) {
+      if (trimmed.endsWith('This computer') && (_rx = /^([^\r\n]*\S)\s*·\s*This computer$/.exec(trimmed)) && !/[\u4e00-\u9fff]/.test(_rx[1])) {
+        const fixed = _rx[1] + ' · 本机';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if (trimmed.endsWith(' (Disabled)') && (_rx = /^([^\r\n]{1,120}) \(Disabled\)$/.exec(trimmed)) && !/[\u4e00-\u9fff]/.test(_rx[1])) {
         const fixed = _rx[1] + '（已禁用）';
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
@@ -7684,13 +7708,13 @@
 
     // 6. coreWords 短词组合回退（严格 <= 3 词且 100% 英文单词命中守卫，彻底消灭半中半英夹生词）
     if (!core || /[\u4e00-\u9fa5]/.test(core) || /[-_\\/.]/.test(core)) {
-      if (trimmed.length <= 200) cacheSet(trimmed, trimmed);
+      cacheMiss(trimmed);
       return text;
     }
 
     const words = core.split(/\s+/).filter(Boolean);
     if (words.length === 0 || words.length > 3) {
-      if (trimmed.length <= 200) cacheSet(trimmed, trimmed);
+      cacheMiss(trimmed);
       return text;
     }
 
@@ -7708,7 +7732,7 @@
           ? dictionary[tok]
           : lowerDictionary.get(tok.toLowerCase());
         if (exactTok === undefined) {
-          cacheSet(trimmed, trimmed);
+          cacheMiss(trimmed);
           return text;
         }
         if (exactTok !== tok) replacedAny = true;
@@ -7718,7 +7742,7 @@
       const lw = tok.toLowerCase();
       // 独立纯小写 "log" 避免在未识别正文容器中误译为“日志”，多词组合（如 Error Log）仍正常生效
       if (words.length === 1 && tok === 'log') {
-        cacheSet(trimmed, trimmed);
+        cacheMiss(trimmed);
         return text;
       }
       let wordCn;
@@ -7731,7 +7755,7 @@
       }
       if (wordCn === undefined) {
         // 存在任何一个未知英文单词，立即放弃分词拼凑并返回干净原文
-        cacheSet(trimmed, trimmed);
+        cacheMiss(trimmed);
         return text;
       }
       if (wordCn !== tok) replacedAny = true;
@@ -7739,12 +7763,12 @@
     }
 
     if (!replacedAny) {
-      cacheSet(trimmed, trimmed);
+      cacheMiss(trimmed);
       return text;
     }
 
     let finalTranslated = translatedTokens.join(' ')
-      .replace(/([\u4e00-\u9fa5])\s+([\u4e00-\u9fa5])/g, '$1$2')
+      .replace(/([\u4e00-\u9fa5])\s+(?=[\u4e00-\u9fa5])/g, '$1')
       .replace(/^Ran\s*命令$/i, '已运行命令')
       .replace(/^Running\s*命令$/i, '正在运行命令')
       .replace(/^Run\s*命令$/i, '运行命令')
@@ -8922,9 +8946,9 @@
       return true;
     }
 
-    // 2) 更新确认弹窗中正在进行的对话标题列表 <ul><li>{g.title}</li></ul>
+    // 2) 更新确认弹窗中正在进行的对话标题列表 <ul><li>{g.title}</li></ul>（含 dH Modal 多层容器，实际深度 7 层）
     if (tag === 'LI' && cur.parentElement && (cur.parentElement.tagName || '').toUpperCase() === 'UL') {
-      if (hasAncestorTestIdWithin(cur, t => t === 'update-confirm-modal', 6)) {
+      if (hasAncestorTestIdWithin(cur, t => t === 'update-confirm-modal', 10)) {
         return true;
       }
     }
@@ -8942,7 +8966,10 @@
     if (tag === 'DIV' && cur.parentElement && cur.parentElement.getAttribute && cur.parentElement.getAttribute('data-testid') === 'queued-message-drag-overlay') {
       return !hasAttr(cur, 'data-no-drag') && tid !== 'queued-decorators';
     }
-    if (tag === 'DIV' && cur.classList && cur.classList.contains('line-clamp-2')) {
+    if (
+      tag === 'DIV' &&
+      ((cur.classList && cur.classList.contains('line-clamp-2')) || (cur.getAttribute && cur.getAttribute('data-quotable') === 'true'))
+    ) {
       if (hasAncestorAttrWithin(cur, 'data-queued-msg-id', 4) || hasAncestorTestIdWithin(cur, t => t === 'queued-message-drag-overlay', 3)) {
         return true;
       }
@@ -9517,14 +9544,16 @@
         const pre = (children[0].nodeValue || '').trim();
         const mid = (children[1].nodeValue || '').trim();
         const post = (children[2].nodeValue || '').trim();
-        if (mid && (post === '.' || post === '。' || post === '' || post === '的站点数据。')) {
-          if (/^Site data cleared for$/i.test(pre) || pre === '已清除') {
+        if (mid) {
+          const isEnPost = post === '.' || post === '。' || post === '' || post === '的站点数据。';
+          const isZhPost = post === '的站点数据。';
+          if ((/^Site data cleared for$/i.test(pre) && isEnPost) || (pre === '已清除' && isZhPost)) {
             setTextNodeValueIfChanged(children[0], '已清除 ');
             translatedNodes.set(children[1], children[1].nodeValue);
             setTextNodeValueIfChanged(children[2], ' 的站点数据。');
             return true;
           }
-          if (/^Could not clear site data for$/i.test(pre) || pre === '无法清除') {
+          if ((/^Could not clear site data for$/i.test(pre) && isEnPost) || (pre === '无法清除' && isZhPost)) {
             setTextNodeValueIfChanged(children[0], '无法清除 ');
             translatedNodes.set(children[1], children[1].nodeValue);
             setTextNodeValueIfChanged(children[2], ' 的站点数据。');
@@ -10594,6 +10623,44 @@
     translateElementAttr(el, 'aria-label');
   }
 
+  function translateUserStepCarvedOutSubtrees(rootEl) {
+    if (!rootEl || rootEl.nodeType !== Node.ELEMENT_NODE) return;
+    if (isProtectedFromComposerLabel(rootEl.parentElement)) return;
+    const walk = (el, depth) => {
+      if (!el || el.nodeType !== Node.ELEMENT_NODE || depth > 12) return;
+      const tid = el.getAttribute ? el.getAttribute('data-testid') : null;
+      if (tid === 'user-message-content') return;
+      if (tid === 'queued-decorators' || tid === 'user-message-actions') {
+        translateNode(el);
+        return;
+      }
+      if (el !== rootEl && isProtectedElementSelf(el) && isTerminalProtectedSelf(el)) {
+        return;
+      }
+      const children = el.childNodes;
+      for (let i = 0; children && i < children.length; i++) {
+        walk(children[i], depth + 1);
+      }
+    };
+    walk(rootEl, 0);
+  }
+
+  function translateProjectHeaderOfflineBadges(rootEl) {
+    if (!rootEl || rootEl.nodeType !== Node.ELEMENT_NODE) return;
+    const walk = (el, depth) => {
+      if (!el || el.nodeType !== Node.ELEMENT_NODE || depth > 8) return;
+      if (el.getAttribute && el.getAttribute('data-testid') === 'project-header-offline') {
+        translateNode(el);
+        return;
+      }
+      const children = el.childNodes;
+      for (let i = 0; children && i < children.length; i++) {
+        walk(children[i], depth + 1);
+      }
+    };
+    walk(rootEl, 0);
+  }
+
   function translateNode(node) {
     if (!node) return;
 
@@ -10619,6 +10686,11 @@
           translateComposerLabel(node);
         }
         translateProtectedMediaInSubtree(node);
+        if (node.classList && (node.classList.contains('group/user-input-step') || node.classList.contains('user-message'))) {
+          translateUserStepCarvedOutSubtrees(node);
+        } else if (isUserProjectHeader(node)) {
+          translateProjectHeaderOfflineBadges(node);
+        }
       }
       return;
     }

@@ -4,6 +4,19 @@ const { execFileSync } = require('child_process');
 
 const DEFAULT_TIMEOUT_MS = 5000;
 
+function isUnsupportedOptionError(error) {
+  if (!error) return false;
+  if (error.status === 2) return true;
+  // BusyBox pgrep/pkill lacks -i and exits with status 1 via bb_show_usage() while writing usage/option errors to stderr.
+  if (error.status === 1) {
+    const stderrText = error.stderr ? String(error.stderr) : '';
+    if (stderrText.trim().length > 0) return true;
+    const msg = typeof error.message === 'string' ? error.message : '';
+    if (/invalid option|unrecognized option|illegal option|usage:/i.test(msg)) return true;
+  }
+  return false;
+}
+
 function isAppRunningStrict({ platform = process.platform, run = execFileSync } = {}) {
   if (platform === 'win32') {
     const output = run('tasklist.exe', ['/FO', 'CSV', '/NH'], {
@@ -21,16 +34,17 @@ function isAppRunningStrict({ platform = process.platform, run = execFileSync } 
   }
   try {
     run('pgrep', ['-xi', 'antigravity|language_server'], {
-      stdio: 'ignore',
+      stdio: ['ignore', 'ignore', 'pipe'],
       timeout: DEFAULT_TIMEOUT_MS
     });
     return true;
   } catch (error) {
-    // pgrep uses exit 1 for no matches; execution and permission failures
-    // must propagate so the installer cannot mistake them for an idle app.
-    if (error && error.status === 1) return false;
+    // Execution and permission failures must propagate so the installer cannot mistake them for an idle app.
     if (error && (error.code === 'ENOENT' || error.code === 'ETIMEDOUT')) throw error;
-    if (!error || error.status !== 2) throw error;
+    if (!isUnsupportedOptionError(error)) {
+      if (error && error.status === 1) return false;
+      throw error;
+    }
   }
 
   // Fallback for BusyBox / older Linux pgrep variants lacking -i support (mirrors stopAntigravityProcesses [M-01]).
@@ -71,17 +85,20 @@ function stopAntigravityProcesses({ platform = process.platform, run = execFileS
 
   try {
     run('pkill', ['-xi', 'antigravity|language_server'], {
-      stdio: 'ignore',
+      stdio: ['ignore', 'ignore', 'pipe'],
       timeout: DEFAULT_TIMEOUT_MS
     });
     return;
   } catch (error) {
-    // pkill exit status 1 means no matching processes were running.
-    if (error && error.status === 1) return;
     if (error && (error.code === 'ENOENT' || error.code === 'ETIMEDOUT')) throw error;
+    if (!isUnsupportedOptionError(error)) {
+      // pkill exit status 1 with clean stderr means no matching processes were running.
+      if (error && error.status === 1) return;
+      throw error;
+    }
   }
 
-  // Fallback for Linux pkill variants without -i (case-insensitive) support [M-01].
+  // Fallback for Linux / BusyBox pkill variants without -i (case-insensitive) support [M-01].
   let fallbackError = null;
   for (const name of ['antigravity', 'Antigravity', 'language_server']) {
     try {

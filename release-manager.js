@@ -420,7 +420,7 @@ function createReleaseManager({
         if (useToken && mode === 'api' && url.hostname === 'api.github.com' && apiToken) {
           headers.Authorization = `Bearer ${apiToken}`;
         }
-        const requestOptions = { headers };
+        const requestOptions = { headers, timeout: requestTimeoutMs };
         if (url.protocol === 'https:') {
           requestOptions.rejectUnauthorized = true;
         }
@@ -813,11 +813,15 @@ function createReleaseManager({
     const sums = (release.assets || []).find(item => item.name === 'SHA256SUMS.txt');
     if (!sums) throw fail('发布包缺少 SHA256 校验信息，已停止下载');
     const { buffer } = await readBuffer(assetUrl(sums), MAX_SUMS_BYTES);
-    for (const line of buffer.toString('utf8').split(/\r?\n/)) {
-      const gnu = /^([a-f0-9]{64})\s+\*?(.+?)\s*$/i.exec(line);
-      const bsd = /^SHA256\s*\(([^)]+)\)\s*=\s*([a-f0-9]{64})\s*$/i.exec(line);
-      if (gnu && gnu[2] === asset.name) return gnu[1].toLowerCase();
-      if (bsd && bsd[1] === asset.name) return bsd[2].toLowerCase();
+    const sumsText = buffer.toString('utf8').replace(/^\uFEFF/, '');
+    const normalizeSumName = name => name.trim().replace(/^\.\//, '');
+    for (const rawLine of sumsText.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const gnu = /^([a-f0-9]{64})\s+\*?(.+)$/i.exec(line);
+      const bsd = /^SHA256\s*\(([^)]+)\)\s*=\s*([a-f0-9]{64})$/i.exec(line);
+      if (gnu && normalizeSumName(gnu[2]) === asset.name) return gnu[1].toLowerCase();
+      if (bsd && normalizeSumName(bsd[1]) === asset.name) return bsd[2].toLowerCase();
     }
     throw fail('SHA256SUMS.txt 未包含所选资产的有效校验值');
   }
@@ -1010,7 +1014,10 @@ function createReleaseManager({
     if (download.status === 'downloading' || writeBusy) throw fail('已有下载、安装或缓存操作正在进行', 409);
     writeBusy = true;
     try {
-      const { meta, filePath, fileStat } = await metadataFor(cacheId);
+      let cached;
+      try { cached = await metadataFor(cacheId); }
+      catch (error) { if (error.code === 'ENOENT') throw fail('缓存不存在', 404); throw error; }
+      const { meta, filePath, fileStat } = cached;
       if (await fileHash(filePath) !== meta.sha256) throw fail('缓存 SHA256 校验失败，请重新下载后再安装', 400);
       return await operation({ cacheId, releaseId: meta.releaseId, tag: meta.tag, filename: FILE_NAME,
         path: filePath, size: fileStat.size, sha256: meta.sha256 });

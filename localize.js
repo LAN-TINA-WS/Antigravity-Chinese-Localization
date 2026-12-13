@@ -33,7 +33,9 @@ const RELEASE_VERSION = '2.40.0'; // 补丁发版追踪号；CURRENT_VERSION 保
 function compareVersions(v1, v2) {
   const parse = (v) => {
     const clean = String(v || '').trim().replace(/^[vV]/, '');
-    const [core, prerelease = ''] = clean.split('-', 2);
+    const dashIdx = clean.indexOf('-');
+    const core = dashIdx === -1 ? clean : clean.slice(0, dashIdx);
+    const prerelease = dashIdx === -1 ? '' : clean.slice(dashIdx + 1);
     const nums = core.split('.').map((n) => parseInt(n, 10) || 0);
     return { nums, prerelease };
   };
@@ -49,7 +51,25 @@ function compareVersions(v1, v2) {
   if (!p1.prerelease && p2.prerelease) return 1;
   if (p1.prerelease && !p2.prerelease) return -1;
   if (p1.prerelease && p2.prerelease && p1.prerelease !== p2.prerelease) {
-    return p1.prerelease > p2.prerelease ? 1 : -1;
+    const parts1 = p1.prerelease.split(/[.-]/);
+    const parts2 = p2.prerelease.split(/[.-]/);
+    const preLen = Math.max(parts1.length, parts2.length);
+    for (let i = 0; i < preLen; i++) {
+      if (parts1[i] === undefined) return -1;
+      if (parts2[i] === undefined) return 1;
+      if (parts1[i] === parts2[i]) continue;
+      const isNum1 = /^\d+$/.test(parts1[i]);
+      const isNum2 = /^\d+$/.test(parts2[i]);
+      if (isNum1 && isNum2) {
+        const n1 = Number(parts1[i]);
+        const n2 = Number(parts2[i]);
+        if (n1 !== n2) return n1 > n2 ? 1 : -1;
+      } else if (isNum1 !== isNum2) {
+        return isNum1 ? -1 : 1;
+      } else {
+        return parts1[i] > parts2[i] ? 1 : -1;
+      }
+    }
   }
   return 0;
 }
@@ -400,10 +420,13 @@ function getAppDir(username = '', useDefault, customPath) {
     if (trimmed.includes('\0')) {
       throw httpError('安装路径包含非法空字节', 400);
     }
-    if (/^\\\\/.test(trimmed) || /^\/\//.test(trimmed)) {
+    if (/^[\\/]{2}/.test(trimmed)) {
       throw httpError('不允许使用远程网络共享路径 (UNC)', 400);
     }
     dir = path.resolve(trimmed);
+    if (/^[\\/]{2}/.test(dir)) {
+      throw httpError('不允许使用远程网络共享路径 (UNC)', 400);
+    }
   } else {
     const isWin = process.platform === 'win32';
     const isMac = process.platform === 'darwin';
@@ -423,7 +446,10 @@ function getAppDir(username = '', useDefault, customPath) {
         dir = userProfileCandidate;
       }
     } else if (isMac) {
-      dir = '/Applications/Antigravity.app/Contents';
+      const homeBase = isDefaultUser ? os.homedir() : path.join('/Users', user);
+      const userAppContents = path.join(homeBase, 'Applications', 'Antigravity.app', 'Contents');
+      const systemAppContents = '/Applications/Antigravity.app/Contents';
+      dir = fs.existsSync(userAppContents) ? userAppContents : systemAppContents;
     } else {
       const homeCandidate = isDefaultUser ? path.join(os.homedir(), 'Antigravity', 'Antigravity-x64') : '';
       const explicitCandidate = `/home/${user}/Antigravity/Antigravity-x64`;
@@ -2377,26 +2403,20 @@ function describeSshConfigProblem(file, { what, why, fix }) {
     }
   }
 
-  // 26. Patch dist/utils.js (为 Swarm 等 plugin:// 跨域侧栏子框架复用 preload DOM 汉化引擎)
+  // 26. Patch dist/utils.js (为 Swarm 等 plugin:// 跨域侧栏子框架复用 preload DOM 汉化引擎，支持标记区间幂等更新)
   const utilsPath = path.join(targetExtractDir, 'dist', 'utils.js');
   if (fs.existsSync(utilsPath)) {
-    const pluginHookInjected = replaceInFile(
-      utilsPath,
-      `    const handleDidFailLoad = (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    const PLUGIN_HOOK_START = '    // Antigravity 2.0 Plugin Subframe DOM Localization Hook (Swarm & plugin:// sidecars)';
+    const PLUGIN_HOOK_LEGACY_PREFIX = '    // Antigravity 2.0 Plugin Subframe DOM Localization Hook';
+    const PLUGIN_HOOK_END = '    // Antigravity 2.0 Plugin Subframe DOM Localization Hook End';
+    const pluginHookAnchor = `    const handleDidFailLoad = (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
         // Ignore subframes and benign aborted navigations (ERR_ABORTED = -3).
         if (!isMainFrame || errorCode === -3) {
             return;
         }
         console.warn(\`[HubWindow] Main-frame load failed (\${errorCode} \${errorDescription}): \${(0, authBootstrap_1.redactUrlTokens)(validatedURL)}\`);
-    };`,
-      `    const handleDidFailLoad = (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
-        // Ignore subframes and benign aborted navigations (ERR_ABORTED = -3).
-        if (!isMainFrame || errorCode === -3) {
-            return;
-        }
-        console.warn(\`[HubWindow] Main-frame load failed (\${errorCode} \${errorDescription}): \${(0, authBootstrap_1.redactUrlTokens)(validatedURL)}\`);
-    };
-    // Antigravity 2.0 Plugin Subframe DOM Localization Hook (Swarm & plugin:// sidecars)
+    };`;
+    const pluginHookBlock = `${PLUGIN_HOOK_START}
     const getPluginDomI18nSource = () => {
         if (typeof globalThis.__agyCachedPluginDomI18nSource === 'string') {
             return globalThis.__agyCachedPluginDomI18nSource;
@@ -2452,21 +2472,59 @@ function describeSshConfigProblem(file, { what, why, fix }) {
                 injectPluginFrameLocalization(f);
             }
         }
-    };`
-    );
+    };
+${PLUGIN_HOOK_END}`;
+
+    let utilsBefore = batchPatcher.read(utilsPath);
+    const utilsEol = utilsBefore.includes('\r\n') ? '\r\n' : '\n';
+    const normBlock = pluginHookBlock.replace(/\n/g, utilsEol);
+    const normStart = PLUGIN_HOOK_START.replace(/\n/g, utilsEol);
+    const normEnd = PLUGIN_HOOK_END.replace(/\n/g, utilsEol);
+    let pluginHookInjected = false;
+
+    const existingStartIdx = utilsBefore.indexOf(PLUGIN_HOOK_LEGACY_PREFIX);
+    if (existingStartIdx !== -1) {
+      const existingEndIdx = utilsBefore.indexOf(normEnd, existingStartIdx);
+      let existingSegment = null;
+      if (existingEndIdx !== -1) {
+        existingSegment = utilsBefore.slice(existingStartIdx, existingEndIdx + normEnd.length);
+      } else {
+        const nextAnchorIdx = utilsBefore.indexOf('    const handleRenderProcessGone =', existingStartIdx);
+        if (nextAnchorIdx !== -1) {
+          existingSegment = utilsBefore.slice(existingStartIdx, nextAnchorIdx).replace(/(?:\r?\n)+$/, '');
+        }
+      }
+      if (existingSegment !== null) {
+        pluginHookInjected = replaceInFile(utilsPath, existingSegment, normBlock);
+      } else {
+        pluginHookInjected = utilsBefore.includes(normStart);
+      }
+    } else {
+      pluginHookInjected = replaceInFile(
+        utilsPath,
+        pluginHookAnchor,
+        `${pluginHookAnchor}\n${pluginHookBlock}`
+      );
+    }
+
     if (pluginHookInjected) {
-      replaceInFile(
-        utilsPath,
-        `        hubContents.off?.('did-fail-load', handleDidFailLoad);`,
-        `        hubContents.off?.('did-fail-load', handleDidFailLoad);
+      const utilsNow = batchPatcher.read(utilsPath);
+      if (!utilsNow.includes("hubContents.off?.('did-frame-finish-load', handlePluginSubframeLoad);")) {
+        replaceInFile(
+          utilsPath,
+          `        hubContents.off?.('did-fail-load', handleDidFailLoad);`,
+          `        hubContents.off?.('did-fail-load', handleDidFailLoad);
         hubContents.off?.('did-frame-finish-load', handlePluginSubframeLoad);`
-      );
-      replaceInFile(
-        utilsPath,
-        `    hubContents.on('did-fail-load', handleDidFailLoad);`,
-        `    hubContents.on('did-fail-load', handleDidFailLoad);
+        );
+      }
+      if (!utilsNow.includes("hubContents.on('did-frame-finish-load', handlePluginSubframeLoad);")) {
+        replaceInFile(
+          utilsPath,
+          `    hubContents.on('did-fail-load', handleDidFailLoad);`,
+          `    hubContents.on('did-fail-load', handleDidFailLoad);
     hubContents.on('did-frame-finish-load', handlePluginSubframeLoad);`
-      );
+        );
+      }
     }
   }
 
@@ -2544,9 +2602,23 @@ async function runLocalizationWorkflow(appDir) {
     const stageAsar = path.join(resourcesDir, `app.asar.stage-${process.pid}-${Date.now()}`);
 
     try {
+      let extractSourcePath = asarPath;
+      if (isLocalizedAsar(asarPath)) {
+        const cleanBackup = findValidOfficialBackup({
+          resourcesDir,
+          targetVersion: clientVer,
+          isLocalizedAsar,
+        });
+        if (cleanBackup.match && cleanBackup.match.path) {
+          assertNotSymlinkOrJunction(cleanBackup.match.path, '官方原版备份');
+          extractSourcePath = cleanBackup.match.path;
+          log(`检测到当前 app.asar 已含旧版汉化，将从同版本官方原版备份 (${path.basename(extractSourcePath)}) 干净解包重建...`);
+        }
+      }
+
       log('正在解包 app.asar...');
       try {
-        runAsarCli(['extract', asarPath, tempExtractDir]);
+        runAsarCli(['extract', extractSourcePath, tempExtractDir]);
         log('解包成功。');
       } catch (e) {
         throw new Error('解压 app.asar 失败: ' + e.message);
@@ -2904,6 +2976,26 @@ const server = http.createServer(async (req, res) => {
       const appDir = getAppDir(params.username, params.useDefault, params.customPath);
       assertNotSymlinkOrJunction(appDir, '启动目录');
 
+      const spawnDetachedChecked = (command, args) => new Promise((resolve, reject) => {
+        let settled = false;
+        const child = spawn(command, args, { detached: true, stdio: 'ignore' });
+        child.on('error', (err) => {
+          if (!settled) {
+            settled = true;
+            reject(err);
+          } else {
+            log(`启动 Antigravity 进程异常: ${err.message}`);
+          }
+        });
+        child.once('spawn', () => {
+          child.unref();
+          if (!settled) {
+            settled = true;
+            resolve();
+          }
+        });
+      });
+
       if (process.platform === 'darwin') {
         const match = appDir.match(/^(.*\.app)(?:\/|$)/);
         if (!match) {
@@ -2913,24 +3005,38 @@ const server = http.createServer(async (req, res) => {
         const appBundlePath = match[1];
         assertNotSymlinkOrJunction(appBundlePath, '应用包');
         const asarCheck = path.join(getResourcesDir(appDir), 'app.asar');
-        if (!fs.existsSync(asarCheck)) {
+        let bundleStat = null;
+        try { bundleStat = fs.statSync(appBundlePath); } catch (_) {}
+        if (!bundleStat || !bundleStat.isDirectory() || !fs.existsSync(asarCheck)) {
           sendJson(res, 404, { success: false, error: '未在目标应用包内找到 Antigravity 资源文件: ' + asarCheck, logs });
           return;
         }
         log(`正在尝试启动 Antigravity 2.0 (macOS: open -a ${appBundlePath})...`);
-        spawn('open', ['-a', appBundlePath], { detached: true, stdio: 'ignore' }).unref();
-        log('Antigravity 2.0 启动指令已发送。');
-        sendJson(res, 200, { success: true, logs });
+        try {
+          await spawnDetachedChecked('open', ['-a', appBundlePath]);
+          log('Antigravity 2.0 启动指令已发送。');
+          sendJson(res, 200, { success: true, logs });
+        } catch (err) {
+          log(`启动 Antigravity 失败: ${err.message}`);
+          sendJson(res, 500, { success: false, error: '启动 Antigravity 失败: ' + err.message, logs });
+        }
       } else {
         const exeName = process.platform === 'win32' ? 'Antigravity.exe' : 'antigravity';
         const appPath = path.join(appDir, exeName);
         assertNotSymlinkOrJunction(appPath, '可执行文件');
         const asarCheck = path.join(getResourcesDir(appDir), 'app.asar');
         log(`正在尝试启动 Antigravity 2.0 (路径: ${appPath})...`);
-        if (fs.existsSync(appPath) && fs.existsSync(asarCheck)) {
-          spawn(appPath, [], { detached: true, stdio: 'ignore' }).unref();
-          log('Antigravity 2.0 启动指令已发送。');
-          sendJson(res, 200, { success: true, logs });
+        let exeStat = null;
+        try { exeStat = fs.statSync(appPath); } catch (_) {}
+        if (exeStat && exeStat.isFile() && fs.existsSync(asarCheck)) {
+          try {
+            await spawnDetachedChecked(appPath, []);
+            log('Antigravity 2.0 启动指令已发送。');
+            sendJson(res, 200, { success: true, logs });
+          } catch (err) {
+            log(`启动 Antigravity 失败: ${err.message}`);
+            sendJson(res, 500, { success: false, error: '启动 Antigravity 失败: ' + err.message, logs });
+          }
         } else {
           sendJson(res, 404, { success: false, error: '未找到有效的 Antigravity 可执行程序: ' + appPath, logs });
         }
@@ -3101,13 +3207,24 @@ function probeExistingLocalizerService(port) {
 const KNOWN_CLI_FLAGS = ['--apply-only', '--auto-restore', '--check-status', '--now', '--launch-signed'];
 
 if (require.main === module) {
-  const unknownCliFlags = process.argv
-    .slice(2)
-    .filter((arg) => arg.startsWith('--') && arg.length > 2 && !KNOWN_CLI_FLAGS.includes(arg));
+  const cliArgs = process.argv.slice(2);
+  const isLaunchSignedInvocation = cliArgs[0] === '--launch-signed';
+  const unknownCliFlags = cliArgs.filter((arg, idx) => {
+    if (isLaunchSignedInvocation && idx === 1 && !arg.startsWith('-')) {
+      return false;
+    }
+    return !KNOWN_CLI_FLAGS.includes(arg);
+  });
   if (unknownCliFlags.length > 0) {
     console.error(`[参数错误] 未识别的命令行参数: ${unknownCliFlags.join(', ')}`);
     console.error(`可用参数: ${KNOWN_CLI_FLAGS.join(' | ')}`);
     console.error('如需启动 Web 管理面板，请不带任何参数运行: node localize.js');
+    process.exit(1);
+  }
+  const matchedKnownFlags = cliArgs.filter((arg) => KNOWN_CLI_FLAGS.includes(arg));
+  if (matchedKnownFlags.length > 1) {
+    console.error(`[参数错误] 不能同时组合多个运行模式参数: ${matchedKnownFlags.join(', ')}`);
+    console.error(`可用参数: ${KNOWN_CLI_FLAGS.join(' | ')}`);
     process.exit(1);
   }
   if (process.argv.includes('--launch-signed')) {

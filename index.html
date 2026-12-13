@@ -1205,6 +1205,7 @@ function openSettings(scroll = true) {
 /* Logs */
 let clearedLogCount = 0, lastServerLogCount = 0, pollInterval = null, isServiceConnected = true, lastLogsHash = '';
 let lastLogSeq = null, lastLogGen = null, isLogConsolePlaceholder = true, currentPollMs = 2500;
+let logFetchRevision = 0, logFetchInFlight = null, logFetchNextPromise = null;
 function appendLog(text) {
   const line = document.createElement('div');
   line.className = 'console-line';
@@ -1234,6 +1235,7 @@ function fallbackCopyText(text) {
   document.body.removeChild(ta);
 }
 function clearLogs() {
+  logFetchRevision++;
   clearedLogCount = lastServerLogCount;
   lastLogsHash = '[]';
   isLogConsolePlaceholder = true;
@@ -1259,7 +1261,8 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-async function fetchLogs() {
+async function runFetchLogsOnce() {
+  const rev = ++logFetchRevision;
   try {
     const qs = lastLogSeq !== null
       ? `?since=${encodeURIComponent(lastLogSeq)}&gen=${encodeURIComponent(lastLogGen ?? '')}`
@@ -1268,6 +1271,20 @@ async function fetchLogs() {
     if (!res.ok) throw new Error();
     const data = await res.json();
     const serverLogs = Array.isArray(data.logs) ? data.logs : [];
+
+    if (rev !== logFetchRevision) {
+      if (typeof data.nextSeq === 'number') {
+        if (lastLogSeq === null || (data.generation === lastLogGen && data.nextSeq > lastLogSeq)) {
+          lastLogSeq = data.nextSeq;
+          lastLogGen = data.generation;
+        }
+      } else {
+        lastServerLogCount = serverLogs.length;
+        clearedLogCount = serverLogs.length;
+      }
+      if (!isServiceConnected) { isServiceConnected = true; syncAfterReconnect(); }
+      return;
+    }
 
     if (typeof data.nextSeq === 'number') {
       const needsReset = Boolean(data.reset) || lastLogSeq === null || data.generation !== lastLogGen;
@@ -1315,9 +1332,27 @@ async function fetchLogs() {
     }
     if (!isServiceConnected) { isServiceConnected = true; syncAfterReconnect(); }
   } catch (_) {
+    if (rev !== logFetchRevision) return;
     isServiceConnected = false;
     showDisconnectedStatus();
   }
+}
+
+function fetchLogs() {
+  if (logFetchInFlight) {
+    if (!logFetchNextPromise) {
+      logFetchNextPromise = logFetchInFlight.then(() => {
+        logFetchNextPromise = null;
+        return fetchLogs();
+      });
+    }
+    return logFetchNextPromise;
+  }
+  const p = runFetchLogsOnce().finally(() => {
+    if (logFetchInFlight === p) logFetchInFlight = null;
+  });
+  logFetchInFlight = p;
+  return p;
 }
 
 /* Hero Rendering & State Machine */
@@ -1372,28 +1407,28 @@ function setDisabledUnlessLoading(id, disabled) {
 
 function syncActionButtonStates() {
   const offline = !isServiceConnected;
-  const missingPath = isMissingCustomPath;
+  const invalidTarget = isMissingCustomPath || Boolean(statusConfigError);
   const busy = releaseInstallBusy || autoRestoreBusy;
   const data = lastStatusData;
   const installed = Boolean(data && data.isInstalled);
   const running = Boolean(data && data.isRunning);
   const hasBackup = Boolean(data && data.hasBackup);
 
-  setDisabledUnlessLoading('btn-launch', offline || missingPath || busy || !installed);
+  setDisabledUnlessLoading('btn-launch', offline || invalidTarget || busy || !installed);
   const btnStop = $('#btn-rail-stop');
   if (btnStop) {
-    btnStop.hidden = offline || missingPath || !installed || !running;
-    btnStop.disabled = offline || missingPath || busy || !installed || !running;
+    btnStop.hidden = offline || invalidTarget || !installed || !running;
+    btnStop.disabled = offline || invalidTarget || busy || killActionBusy || !installed || !running;
   }
-  setDisabledUnlessLoading('btn-localize', offline || missingPath || busy || !installed);
-  setDisabledUnlessLoading('btn-restore', offline || missingPath || busy || !installed || !hasBackup);
-  setDisabledUnlessLoading('quick-restore', offline || missingPath || busy || !installed || !hasBackup);
-  setDisabledUnlessLoading('btn-kill', offline || busy);
-  setDisabledUnlessLoading('btn-cache', offline || busy);
-  setDisabledUnlessLoading('quick-cache', offline || busy);
-  setDisabledUnlessLoading('btn-detect', offline || busy);
-  setDisabledUnlessLoading('quick-detect', offline || busy);
-  setDisabledUnlessLoading('btn-auto-restore', offline || missingPath || busy);
+  setDisabledUnlessLoading('btn-localize', offline || invalidTarget || busy || !installed);
+  setDisabledUnlessLoading('btn-restore', offline || invalidTarget || busy || restoreActionBusy || !installed || !hasBackup);
+  setDisabledUnlessLoading('quick-restore', offline || invalidTarget || busy || restoreActionBusy || !installed || !hasBackup);
+  setDisabledUnlessLoading('btn-kill', offline || busy || killActionBusy);
+  setDisabledUnlessLoading('btn-cache', offline || busy || cleanCacheBusy);
+  setDisabledUnlessLoading('quick-cache', offline || busy || cleanCacheBusy);
+  setDisabledUnlessLoading('btn-detect', offline || busy || manualDetectBusy);
+  setDisabledUnlessLoading('quick-detect', offline || busy || manualDetectBusy);
+  setDisabledUnlessLoading('btn-auto-restore', offline || invalidTarget || busy);
   setDisabledUnlessLoading('btn-path-default', busy);
   setDisabledUnlessLoading('btn-path-custom', busy);
   const tgtOwner = $('#tgt-win-owner');
@@ -1418,15 +1453,37 @@ function syncAfterReconnect({ skipStatus = false } = {}) {
 }
 
 async function retryConnection() {
+  const params = getParams();
+  if (!params.useDefault && !params.customPath) {
+    try {
+      const probe = await fetch(`${API_BASE}/api/logs`, { headers: buildApiHeaders({}, 'GET') });
+      if (!probe.ok) throw new Error();
+    } catch (_) {
+      showDisconnectedStatus();
+      showToast('仍无法连接控制中心，请先运行「打开汉化控制中心.bat」', 'error');
+      return;
+    }
+    isServiceConnected = true;
+    showMissingCustomPathStatus();
+    syncAfterReconnect({ skipStatus: true });
+    fetchLogs();
+    showToast('本地服务已连接，请填写自定义安装目录', 'warning');
+    return;
+  }
   const ok = await updateStatus();
+  if (ok === 'superseded') return;
   if (ok === true) {
     syncAfterReconnect({ skipStatus: true });
     fetchLogs();
     showToast('已重新连接本地控制中心', 'success');
   } else if (ok === 'missing_path') {
-    isServiceConnected = true;
+    syncAfterReconnect({ skipStatus: true });
     fetchLogs();
     showToast('本地服务已连接，请填写自定义安装目录', 'warning');
+  } else if (ok === 'invalid_config') {
+    syncAfterReconnect({ skipStatus: true });
+    fetchLogs();
+    showToast(`本地服务已连接，但配置无效：${statusConfigError}`, 'warning');
   } else {
     showToast('仍无法连接控制中心，请先运行「打开汉化控制中心.bat」', 'error');
   }
@@ -1435,6 +1492,7 @@ async function retryConnection() {
 function showDisconnectedStatus() {
   isServiceConnected = false;
   isMissingCustomPath = false;
+  statusConfigError = '';
   lastStatusData = null;
   $('#top-dot').className = 'live-dot err';
   $('#top-status').textContent = '控制中心未连接';
@@ -1486,7 +1544,12 @@ function showDisconnectedStatus() {
 
 function showMissingCustomPathStatus() {
   isMissingCustomPath = true;
+  statusConfigError = '';
   lastStatusData = null;
+  if (isServiceConnected) {
+    $('#top-dot').className = 'live-dot';
+    $('#top-status').textContent = '本地服务在线';
+  }
   setHealthChip('status-installed', 'red', '等待输入自定义路径');
   setHealthChip('status-backup', 'amber', '等待配置');
   setHealthChip('status-running', 'amber', '等待配置');
@@ -1499,6 +1562,33 @@ function showMissingCustomPathStatus() {
   $('#btn-launch-txt').textContent = '启动客户端';
   $('#btn-launch').title = '请先填写自定义安装目录';
   $('#int-client').textContent = '未配置';
+  $('#int-loc').textContent = '未知';
+  $('#int-loc').className = '';
+  $('#int-bak').textContent = '未知';
+  $('#int-bak').className = '';
+  $('#update-banner').hidden = true;
+  renderHeroAndStatus();
+  syncActionButtonStates();
+}
+
+function showInvalidConfigStatus(errMsg) {
+  isMissingCustomPath = false;
+  statusConfigError = String(errMsg || '路径或账户配置无效');
+  lastStatusData = null;
+  $('#top-dot').className = 'live-dot';
+  $('#top-status').textContent = '本地服务在线';
+  setHealthChip('status-installed', 'red', '配置无效');
+  setHealthChip('status-backup', 'amber', '等待修正');
+  setHealthChip('status-running', 'amber', '等待修正');
+  $('#tools-path-display').textContent = statusConfigError;
+  $('#b-target').textContent = '配置无效';
+  $('#b-target-sub').textContent = statusConfigError;
+  $('#rail-dot').className = 'live-dot warn';
+  $('#rail-state').textContent = '路径或账户无效';
+  $('#rail-ver').textContent = '请修正配置';
+  $('#btn-launch-txt').textContent = '启动客户端';
+  $('#btn-launch').title = statusConfigError;
+  $('#int-client').textContent = '配置无效';
   $('#int-loc').textContent = '未知';
   $('#int-loc').className = '';
   $('#int-bak').textContent = '未知';
@@ -1532,6 +1622,38 @@ function renderHeroAndStatus() {
     btnDef.textContent = '恢复默认路径';
     btnDef.onclick = () => {
       chkDefaultPath.checked = true;
+      togglePathInput();
+      updateStatus();
+    };
+    actions.append(btnCfg, btnDef);
+    syncActionButtonStates();
+    return;
+  }
+
+  if (statusConfigError && !releaseInstallBusy && !releaseDownloadStarting && releaseDownload.status !== 'downloading') {
+    $('#hero').dataset.tone = 'warn';
+    setEmblem('warn');
+    $('#hero-dot').className = 'live-dot warn';
+    $('#hero-pill-txt').textContent = '路径或账户配置无效';
+    $('#hero-title').textContent = '请修正安装路径或账户名';
+    $('#hero-desc').textContent = statusConfigError;
+    const actions = $('#hero-actions');
+    actions.replaceChildren();
+    const btnCfg = document.createElement('button');
+    btnCfg.className = 'btn filled sl';
+    btnCfg.type = 'button';
+    btnCfg.textContent = '前往修正配置';
+    btnCfg.onclick = () => {
+      openSettings(true);
+      try { (chkDefaultPath.checked ? inputUsername : inputCustomPath).focus(); } catch (_) {}
+    };
+    const btnDef = document.createElement('button');
+    btnDef.className = 'btn outlined sl';
+    btnDef.type = 'button';
+    btnDef.textContent = '恢复默认配置';
+    btnDef.onclick = () => {
+      chkDefaultPath.checked = true;
+      inputUsername.value = '';
       togglePathInput();
       updateStatus();
     };
@@ -1750,7 +1872,7 @@ async function updateStatus() {
   const revision = ++statusRevision;
   const params = getParams();
   if (!params.useDefault && !params.customPath) {
-    isServiceConnected = true;
+    if (!isServiceConnected) return false;
     showMissingCustomPathStatus();
     return 'missing_path';
   }
@@ -1758,11 +1880,25 @@ async function updateStatus() {
   try {
     const queryStr = `?username=${encodeURIComponent(params.username)}&useDefault=${params.useDefault}&customPath=${encodeURIComponent(params.customPath)}`;
     const res = await fetch(`${API_BASE}/api/status${queryStr}`, { headers: buildApiHeaders({}, 'GET') });
-    if (!res.ok) throw new Error();
+    if (!res.ok) {
+      if (res.status >= 400 && res.status < 500) {
+        let errMsg = `路径或账户配置无效（HTTP ${res.status}）`;
+        try {
+          const errData = await res.json();
+          if (errData && errData.error) errMsg = String(errData.error);
+        } catch (_) {}
+        if (revision !== statusRevision) return 'superseded';
+        isServiceConnected = true;
+        showInvalidConfigStatus(errMsg);
+        return 'invalid_config';
+      }
+      throw new Error(`HTTP ${res.status}`);
+    }
     const data = await res.json();
-    if (revision !== statusRevision) return;
+    if (revision !== statusRevision) return 'superseded';
     isServiceConnected = true;
     isMissingCustomPath = false;
+    statusConfigError = '';
     initialStatusResolved = true;
     lastStatusData = data;
 
@@ -1825,7 +1961,7 @@ async function updateStatus() {
     renderReleasesList();
     return true;
   } catch (_) {
-    if (revision !== statusRevision) return false;
+    if (revision !== statusRevision) return 'superseded';
     showDisconnectedStatus();
     return false;
   }
@@ -1888,10 +2024,12 @@ async function localize() {
 }
 
 async function restore() {
+  if (restoreActionBusy) return;
   const confirmed = await showConfirm('还原英文原版确认', '确定要从本地官方安全备份还原为纯英文原版吗？此操作将移除当前汉化修改。');
-  if (!confirmed) return;
+  if (!confirmed || restoreActionBusy) return;
+  restoreActionBusy = true;
   setButtonLoading('btn-restore', true, '还原中...');
-  $('#quick-restore').disabled = true;
+  syncActionButtonStates();
   setFastPolling(true);
   try {
     const res = await fetch(`${API_BASE}/api/restore`, { method: 'POST', headers: buildApiHeaders({}, 'POST'), body: JSON.stringify(getParams()) });
@@ -1911,7 +2049,9 @@ async function restore() {
   } catch (_) { showToast('服务无响应。', 'error'); }
   finally {
     setFastPolling(false);
+    restoreActionBusy = false;
     setButtonLoading('btn-restore', false);
+    syncActionButtonStates();
     await updateStatus();
   }
 }
@@ -1920,6 +2060,7 @@ async function triggerAutoRestore() {
   if (autoRestoreBusy || releaseInstallBusy) return;
   autoRestoreBusy = true;
   renderHeroAndStatus();
+  updateReleaseControls();
   const btn = $('#btn-auto-restore');
   if (btn) { btn.disabled = true; btn.textContent = '恢复中...'; }
   try {
@@ -1954,6 +2095,7 @@ async function triggerAutoRestore() {
     setFastPolling(false);
     autoRestoreBusy = false;
     if (btn) btn.textContent = '一键恢复';
+    updateReleaseControls();
     await updateStatus();
   }
 }
@@ -1971,11 +2113,12 @@ async function launch() {
 }
 
 async function killProcesses() {
+  if (killActionBusy) return;
   const confirmed = await showConfirm('解除后台进程占用', '将强制终止正在运行的 Antigravity 2.0 以及伴生语言服务 (language_server) 进程，彻底释放文件锁。是否继续？');
-  if (!confirmed) return;
+  if (!confirmed || killActionBusy) return;
+  killActionBusy = true;
   setButtonLoading('btn-kill', true, '正在释放占用...');
-  const btnStop = $('#btn-rail-stop');
-  if (btnStop) btnStop.disabled = true;
+  syncActionButtonStates();
   try {
     const res = await fetch(`${API_BASE}/api/kill`, { method: 'POST', headers: buildApiHeaders({}, 'POST'), body: '{}' });
     const data = await res.json();
@@ -1983,14 +2126,21 @@ async function killProcesses() {
     if (data.success) showToast('已成功解除后台占用，文件锁已释放！', 'success');
     else showToast('解除占用失败: ' + data.error, 'error');
   } catch (_) { showToast('服务无响应。', 'error'); }
-  finally { setButtonLoading('btn-kill', false); await updateStatus(); }
+  finally {
+    killActionBusy = false;
+    setButtonLoading('btn-kill', false);
+    syncActionButtonStates();
+    await updateStatus();
+  }
 }
 
 async function cleanCacheAction() {
+  if (cleanCacheBusy) return;
   const confirmed = await showConfirm('安全清理应用缓存', '将安全清理 Antigravity 的临时渲染、GPU 与编译缓存（Cache/Code Cache/GPUCache/DawnCache）。不会删除您的项目配置、模型配置与账号登录凭据。是否继续？');
-  if (!confirmed) return;
+  if (!confirmed || cleanCacheBusy) return;
+  cleanCacheBusy = true;
   setButtonLoading('btn-cache', true, '正在清理缓存...');
-  $('#quick-cache').disabled = true;
+  syncActionButtonStates();
   try {
     const res = await fetch(`${API_BASE}/api/clean-cache`, { method: 'POST', headers: buildApiHeaders({}, 'POST'), body: JSON.stringify(getParams()) });
     const data = await res.json();
@@ -1998,19 +2148,32 @@ async function cleanCacheAction() {
     if (data.success) showToast(`临时缓存清理完成！共清理 ${data.cleanedCount} 处临时缓存目录。`, 'success');
     else showToast('清理缓存失败: ' + data.error, 'error');
   } catch (_) { showToast('服务无响应。', 'error'); }
-  finally { setButtonLoading('btn-cache', false); syncActionButtonStates(); }
+  finally {
+    cleanCacheBusy = false;
+    setButtonLoading('btn-cache', false);
+    syncActionButtonStates();
+  }
 }
 
 async function manualDetectPath() {
+  if (manualDetectBusy) return;
+  clearTimeout(statusDebounceTimer);
   saveSettings();
   appendLog('[系统] 正在检测配置的安装路径，请稍候...');
+  manualDetectBusy = true;
   setButtonLoading('btn-detect', true, '正在检测...');
-  $('#quick-detect').disabled = true;
+  syncActionButtonStates();
   try {
     const ok = await updateStatus();
+    if (ok === 'superseded') return;
     if (ok === 'missing_path') {
       appendLog('[系统] 请先填写自定义安装目录后再检测。');
       showToast('请先填写自定义安装目录', 'warning');
+      return;
+    }
+    if (ok === 'invalid_config') {
+      appendLog(`[系统] 配置无效：${statusConfigError}`);
+      showToast(`配置无效：${statusConfigError}`, 'warning');
       return;
     }
     if (!ok) throw new Error('service_offline');
@@ -2019,7 +2182,11 @@ async function manualDetectPath() {
   } catch (_) {
     appendLog('[系统] 检测失败，服务未响应。');
     showToast('检测失败，服务未响应', 'error');
-  } finally { setButtonLoading('btn-detect', false); syncActionButtonStates(); }
+  } finally {
+    manualDetectBusy = false;
+    setButtonLoading('btn-detect', false);
+    syncActionButtonStates();
+  }
 }
 
 /* ===== Release Manager Integration ===== */
@@ -2042,7 +2209,12 @@ let releaseCacheRefreshPending = false;
 let releaseCacheError = '';
 let releaseInstallBusy = false;
 let autoRestoreBusy = false;
+let restoreActionBusy = false;
+let killActionBusy = false;
+let cleanCacheBusy = false;
+let manualDetectBusy = false;
 let isMissingCustomPath = false;
+let statusConfigError = '';
 let initialStatusResolved = false;
 let pendingReleaseInstall = null;
 let lastReleaseInstallation = null;
@@ -2279,7 +2451,7 @@ function formatReleaseBytes(value) {
   return `${amount.toFixed(1)} ${units[unit]}`;
 }
 function releaseWriteBusy() {
-  return releaseInstallBusy || releaseDownloadStarting || releaseDownload.status === 'downloading' || Boolean(pendingReleaseInstall) || deletingReleaseCaches.size > 0;
+  return releaseInstallBusy || autoRestoreBusy || releaseDownloadStarting || releaseDownload.status === 'downloading' || Boolean(pendingReleaseInstall) || deletingReleaseCaches.size > 0;
 }
 async function releaseRequest(endpoint, options = {}, requireSuccess = true) {
   const controller = new AbortController();
@@ -2366,18 +2538,21 @@ function updateSummaryCard() {
   }
 
   if (releaseListError) {
-    const isRateLimit = /限流|403|429/.test(releaseListError);
-    $('#b-ver').textContent = isRateLimit ? 'API 限流' : '获取失败';
-    $('#b-ver-sub').textContent = '点击前往版本页查看详情或重试';
+    const isProxyError = /^(?:通过)?代理\s/.test(releaseListError);
+    const isRateLimit = !isProxyError && (/限流/.test(releaseListError) || /\b(?:403|429)\b/.test(releaseListError));
+    $('#b-ver').textContent = isProxyError ? '代理异常' : (isRateLimit ? 'API 限流' : '获取失败');
+    $('#b-ver-sub').textContent = isProxyError ? '请检查代理配置或前往版本页重试' : '点击前往版本页查看详情或重试';
     tagPill.className = 'pill err';
-    tagPill.textContent = isRateLimit ? '访问受限' : '加载失败';
+    tagPill.textContent = isProxyError ? '代理异常' : (isRateLimit ? '访问受限' : '加载失败');
     list.replaceChildren();
     const li = document.createElement('li');
     li.textContent = releaseListError;
     list.appendChild(li);
-    $('#summary-meta').textContent = isRateLimit
-      ? '可切换代理节点、配置 GITHUB_TOKEN 或前往版本页刷新重试'
-      : '请检查网络连接后前往「版本与补丁」重试';
+    $('#summary-meta').textContent = isProxyError
+      ? '请检查系统代理或 HTTPS_PROXY 配置、代理软件状态与节点后重试'
+      : (isRateLimit
+        ? '可切换代理节点、配置 GITHUB_TOKEN 或前往版本页刷新重试'
+        : '请检查网络连接后前往「版本与补丁」重试');
     link.hidden = true;
     link.removeAttribute('href');
     return;
@@ -2714,6 +2889,7 @@ function dismissInstallFlow() {
   $('#install-flow').hidden = true;
   $('#flow-err').hidden = true;
   $('#flow-details').hidden = true;
+  $('#btn-progress-refresh').hidden = true;
   $('#ring-prog').style.strokeDashoffset = '252';
   clearInstallFlowDetails();
   if (hadDownloadState) {
@@ -2779,6 +2955,7 @@ async function loadReleases(reset = true) {
     } else {
       srcBanner.hidden = true;
     }
+    releaseListLoading = false;
     updateSummaryCard();
     renderHeroAndStatus();
   } catch (error) {
@@ -2786,6 +2963,7 @@ async function loadReleases(reset = true) {
     errBanner.textContent = releaseListError;
     errBanner.hidden = false;
     srcBanner.hidden = true;
+    releaseListLoading = false;
     updateSummaryCard();
     renderHeroAndStatus();
   } finally {
@@ -2843,16 +3021,25 @@ function reconcilePassiveInstallFlow() {
 function renderReleaseDownload(state, { passive = false } = {}) {
   releaseDownload = state || { status: 'idle' };
   const status = releaseDownload.status;
+  if (releaseInstallBusy) {
+    if (status === 'idle' && !releaseDownloadStarting) {
+      pendingReleaseInstall = null;
+    }
+    updateReleaseControls();
+    return;
+  }
   const flow = $('#install-flow');
   const errEl = $('#flow-err');
   const details = $('#flow-details');
 
-  if (status === 'idle' && !releaseInstallBusy) {
+  if (status === 'idle') {
+    if (!releaseDownloadStarting) pendingReleaseInstall = null;
     installFlowMode = 'idle';
     flow.hidden = true;
     $('#ring-prog').style.strokeDashoffset = 252;
     errEl.hidden = true;
     details.hidden = true;
+    $('#btn-progress-refresh').hidden = true;
     renderHeroAndStatus();
     updateReleaseControls();
     return;
@@ -2864,14 +3051,13 @@ function renderReleaseDownload(state, { passive = false } = {}) {
     $('#ring-prog').style.strokeDashoffset = '252';
     errEl.hidden = true;
     details.hidden = true;
+    $('#btn-progress-refresh').hidden = true;
     renderHeroAndStatus();
     updateReleaseControls();
     return;
   }
 
-  if (!releaseInstallBusy) {
-    installFlowMode = 'download';
-  }
+  installFlowMode = 'download';
   flow.hidden = false;
   const received = formatReleaseBytes(releaseDownload.receivedBytes || 0);
   const total = Number(releaseDownload.totalBytes);
@@ -2892,10 +3078,7 @@ function renderReleaseDownload(state, { passive = false } = {}) {
   } else if (status === 'completed') {
     const installedMatch = isHashInstalled(releaseDownload.sha256);
     const compatible = !lastStatusData || !lastStatusData.isInstalled || !tag || isTagCompatibleWithClient(tag, lastStatusData.installedPackageVersion);
-    if (releaseInstallBusy) {
-      setHeroSteps(2, 3);
-      $('#flow-title').textContent = `正在备份原版并替换 app.asar (${installingReleaseTag || tag})`;
-    } else if (installedMatch) {
+    if (installedMatch) {
       setHeroSteps(3, 0);
       $('#flow-title').textContent = `${tag} 已缓存 · 与当前已安装版本一致`;
     } else {
@@ -2961,10 +3144,14 @@ async function readReleaseDownload({ passive = false } = {}) {
     maybeInstallPendingRelease();
   } catch (error) {
     if (requestRevision !== releaseDownloadRevision) return;
+    if (passive && releaseDownload.status === 'idle' && $('#install-flow').hidden) {
+      return;
+    }
     $('#install-flow').hidden = false;
     $('#flow-err').textContent = `无法读取下载状态：${error.message}`;
     $('#flow-err').hidden = false;
     $('#btn-progress-refresh').hidden = false;
+    updateReleaseControls();
   } finally {
     releaseDownloadPolling = false;
     scheduleReleaseDownloadPoll(1500);
@@ -2988,6 +3175,7 @@ async function startReleaseAction(item, installAfterDownload = false) {
   $('#ring-prog').style.strokeDashoffset = '180';
   $('#flow-err').hidden = true;
   $('#flow-details').hidden = true;
+  $('#btn-progress-refresh').hidden = true;
   clearInstallFlowDetails();
   renderHeroAndStatus();
   updateReleaseControls();
@@ -2995,6 +3183,7 @@ async function startReleaseAction(item, installAfterDownload = false) {
     const data = await releaseRequest('/api/release-download', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ releaseId: item.id })
     });
+    if (data && data.download && data.download.status === 'idle') pendingReleaseInstall = null;
     renderReleaseDownload(data.download);
     if (releaseDownload.status === 'completed') {
       showToast(`${item.tag} 已下载并保存在缓存中。`, 'success');
@@ -3066,6 +3255,7 @@ async function installReleaseCache(file) {
   $('#flow-stat').textContent = '准备中';
   $('#flow-err').hidden = true;
   $('#flow-details').hidden = true;
+  $('#btn-progress-refresh').hidden = true;
   clearInstallFlowDetails();
   let confirmed = false;
   try {

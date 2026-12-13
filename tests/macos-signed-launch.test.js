@@ -34,6 +34,18 @@ cp.spawn = (file, args, options) => {
   };
   child.calls = [];
   child.reply = msg => child.stdio[4].write(JSON.stringify(msg) + '\0');
+  if (scenario === 'write-error') {
+    child.stdio[3].write = () => { throw new Error('ERR_STREAM_DESTROYED'); };
+    return child;
+  }
+  if (scenario === 'null-frame') {
+    child.stdio[3].once('data', () => {
+      setImmediate(() => {
+        if (!child.stdio[4].destroyed) child.stdio[4].write('null\0');
+      });
+    });
+    return child;
+  }
   child.stdio[3].on('data', data => {
     const call = JSON.parse(String(data).slice(0, -1));
     child.calls.push(call);
@@ -148,6 +160,36 @@ async function main() {
   assert.equal(child, null);
   await assert.rejects(launchMacLocalization(app, { isRunning: () => true }), /正常退出/);
   assert.equal(child, null);
+
+  // Null JSON-RPC frame closes the pipe cleanly without throwing an uncaught TypeError
+  scenario = 'null-frame';
+  const keepAlive2 = setTimeout(() => {}, 1500);
+  try {
+    await assert.rejects(launchMacLocalization(app, { startupTimeout: 500 }), /本地调试连接已关闭/);
+  } finally {
+    clearTimeout(keepAlive2);
+  }
+  assert.equal(child.killed, true);
+
+  // Sync throw on input.write rejects cleanly and does not leak an active timer
+  scenario = 'write-error';
+  const keepAlive3 = setTimeout(() => {}, 1500);
+  try {
+    const timersBefore = process.getActiveResourcesInfo().filter(x => x === 'Timeout').length;
+    await assert.rejects(launchMacLocalization(app, { startupTimeout: 500 }), /ERR_STREAM_DESTROYED/);
+    const timersAfter = process.getActiveResourcesInfo().filter(x => x === 'Timeout').length;
+    assert.equal(timersAfter, timersBefore);
+  } finally {
+    clearTimeout(keepAlive3);
+  }
+  assert.equal(child.killed, true);
+
+  // Initial Target.setDiscoverTargets respects startupTimeout instead of hardcoded 6000ms
+  const macSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'macos-launch.js'), 'utf8');
+  assert(
+    macSrc.includes("send('Target.setDiscoverTargets', { discover: true }, undefined, startupTimeout)"),
+    'Target.setDiscoverTargets must pass startupTimeout'
+  );
   console.log('macOS signed launch scenarios passed.');
 }
 

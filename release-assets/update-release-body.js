@@ -65,7 +65,7 @@ function parseCliArgs(argv) {
     }
     if (arg === '--title' || arg.startsWith('--title=')) {
       const val = arg === '--title' ? args[++i] : arg.slice('--title='.length);
-      if (!val) {
+      if (!val || !val.trim() || val.trim().startsWith('-')) {
         throw new Error('参数 --title 缺少有效的标题内容。');
       }
       options.title = val.trim();

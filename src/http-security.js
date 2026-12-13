@@ -26,6 +26,7 @@ function isValidLoopbackHostHeader(hostHeader, expectedPort) {
   const trimmed = hostHeader.trim();
   if (!trimmed || trimmed.length > 255) return false;
   if (/[\x00-\x20\x7f/?#@\\]/.test(trimmed)) return false;
+  if (/:$/.test(trimmed)) return false;
 
   let parsed;
   try {
@@ -44,13 +45,15 @@ function isValidLoopbackHostHeader(hostHeader, expectedPort) {
   if (expectedPort !== undefined && expectedPort !== null && expectedPort !== '') {
     const exp = Number(expectedPort);
     if (!Number.isInteger(exp) || exp < 1 || exp > 65535) return false;
+    let effectivePort;
     if (parsed.port !== '') {
-      if (Number(parsed.port) !== exp) return false;
+      effectivePort = Number(parsed.port);
     } else {
-      // 处理 http 默认端口 80 被 URL 归一化为空串的场景（如 Host: localhost:80 而 expectedPort 为 3388）
+      // 处理 http 默认端口 80 被 URL 归一化为空串以及省略端口（默认 80）的场景
       const explicitPortMatch = !trimmed.endsWith(']') && /:(\d+)$/.exec(trimmed);
-      if (explicitPortMatch && Number(explicitPortMatch[1]) !== exp) return false;
+      effectivePort = explicitPortMatch ? Number(explicitPortMatch[1]) : 80;
     }
+    if (effectivePort !== exp) return false;
   }
 
   return true;
@@ -72,8 +75,11 @@ function verifySameOriginAndToken(req, { securityToken, requireToken = false, ex
     try {
       const scheme = req && req.socket && req.socket.encrypted ? 'https' : 'http';
       const own = new URL(`${scheme}://${hostHeader.trim()}`);
-      const supplied = new URL(String(headers.origin));
-      sameOrigin = LOOPBACK_HOSTS.has(own.hostname.toLowerCase()) && supplied.origin === own.origin;
+      const originRaw = String(headers.origin).trim();
+      const supplied = new URL(originRaw);
+      sameOrigin = LOOPBACK_HOSTS.has(own.hostname.toLowerCase()) &&
+        supplied.origin === own.origin &&
+        supplied.origin === originRaw;
     } catch (_) {
       sameOrigin = false;
     }

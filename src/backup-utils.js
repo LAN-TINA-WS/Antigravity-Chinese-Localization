@@ -31,7 +31,7 @@ function normalizeVersion(ver) {
 function baseClientVersion(ver) {
   const clean = normalizeVersion(ver);
   if (!clean) return '';
-  const core = clean.split('-', 2)[0];
+  const core = clean.split(/[-+]/, 2)[0];
   const m = /^(\d+)\.(\d+)\.(\d+)(?:\.\d+)*$/.exec(core);
   if (!m) return '';
   return `${Number(m[1])}.${Number(m[2])}.${Number(m[3])}`;
@@ -45,43 +45,83 @@ async function hashFile(filePath) {
   return hash.digest('hex');
 }
 
+function statsMatchWithIno(a, b) {
+  return a.size === b.size &&
+    a.mtimeMs === b.mtimeMs &&
+    a.ctimeMs === b.ctimeMs &&
+    a.ino === b.ino;
+}
+
+async function hashFileHandle(handle) {
+  const hash = crypto.createHash('sha256');
+  const buf = Buffer.allocUnsafe(64 * 1024);
+  let pos = 0;
+  while (true) {
+    const { bytesRead } = await handle.read(buf, 0, buf.length, pos);
+    if (bytesRead === 0) break;
+    hash.update(bytesRead === buf.length ? buf : buf.subarray(0, bytesRead));
+    pos += bytesRead;
+  }
+  return hash.digest('hex');
+}
+
 async function getAsarSha256Cached(filePath) {
   if (typeof filePath !== 'string' || !filePath) return null;
   const resolved = path.resolve(filePath);
   try {
-    const stat = await fsp.lstat(resolved);
-    if (!stat.isFile() || stat.isSymbolicLink()) {
-      sha256Cache.delete(resolved);
-      return null;
-    }
-    const cached = sha256Cache.get(resolved);
-    if (cached &&
-        cached.size === stat.size &&
-        cached.mtimeMs === stat.mtimeMs &&
-        cached.ctimeMs === stat.ctimeMs) {
-      sha256Cache.delete(resolved);
-      sha256Cache.set(resolved, cached);
-      return cached.sha256;
-    }
-    const sha256 = await hashFile(resolved);
-    const postStat = await fsp.lstat(resolved);
-    if (postStat.isFile() && !postStat.isSymbolicLink() &&
-        postStat.size === stat.size &&
-        postStat.mtimeMs === stat.mtimeMs &&
-        postStat.ctimeMs === stat.ctimeMs) {
-      if (sha256Cache.has(resolved)) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const preStat = await fsp.lstat(resolved);
+      if (!preStat.isFile() || preStat.isSymbolicLink()) {
         sha256Cache.delete(resolved);
-      } else if (sha256Cache.size >= LOCALIZED_CACHE_MAX) {
-        sha256Cache.delete(sha256Cache.keys().next().value);
+        return null;
       }
-      sha256Cache.set(resolved, {
-        size: postStat.size,
-        mtimeMs: postStat.mtimeMs,
-        ctimeMs: postStat.ctimeMs,
-        sha256
-      });
+      const cached = sha256Cache.get(resolved);
+      if (cached && statsMatchWithIno(cached, preStat)) {
+        sha256Cache.delete(resolved);
+        sha256Cache.set(resolved, cached);
+        return cached.sha256;
+      }
+
+      let handle;
+      let fdStat;
+      let sha256;
+      try {
+        handle = await fsp.open(resolved, 'r');
+        fdStat = await handle.stat();
+        if (!fdStat.isFile() || !statsMatchWithIno(fdStat, preStat)) {
+          sha256Cache.delete(resolved);
+          continue;
+        }
+        sha256 = await hashFileHandle(handle);
+      } finally {
+        if (handle) {
+          try { await handle.close(); } catch (_) {}
+        }
+      }
+
+      const postStat = await fsp.lstat(resolved);
+      if (!postStat.isFile() || postStat.isSymbolicLink()) {
+        sha256Cache.delete(resolved);
+        return null;
+      }
+      if (statsMatchWithIno(postStat, preStat) && statsMatchWithIno(postStat, fdStat)) {
+        if (sha256Cache.has(resolved)) {
+          sha256Cache.delete(resolved);
+        } else if (sha256Cache.size >= LOCALIZED_CACHE_MAX) {
+          sha256Cache.delete(sha256Cache.keys().next().value);
+        }
+        sha256Cache.set(resolved, {
+          size: postStat.size,
+          mtimeMs: postStat.mtimeMs,
+          ctimeMs: postStat.ctimeMs,
+          ino: postStat.ino,
+          sha256
+        });
+        return sha256;
+      }
+      sha256Cache.delete(resolved);
     }
-    return sha256;
+    return null;
   } catch (_) {
     sha256Cache.delete(resolved);
     return null;
@@ -121,29 +161,72 @@ function scanFdRangeForMarkers(fd, startOffset, byteLength) {
   return false;
 }
 
-function detectLocalizedFromFd(fd, archiveSize) {
-  if (archiveSize <= 0) return false;
+function scanUnpackedEntryForMarkers(asarPath, segments) {
+  if (typeof asarPath !== 'string' || !asarPath) return { checked: false, matched: false };
+  const unpackedRoot = `${asarPath}.unpacked`;
+  let fd;
+  try {
+    const rootStat = fs.lstatSync(unpackedRoot);
+    if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return { checked: false, matched: false };
+    let curr = unpackedRoot;
+    for (let i = 0; i < segments.length; i++) {
+      curr = path.join(curr, segments[i]);
+      const st = fs.lstatSync(curr);
+      if (st.isSymbolicLink()) return { checked: false, matched: false };
+      if (i < segments.length - 1) {
+        if (!st.isDirectory()) return { checked: false, matched: false };
+      } else if (!st.isFile()) {
+        return { checked: false, matched: false };
+      }
+    }
+    fd = fs.openSync(curr, 'r');
+    const fdStat = fs.fstatSync(fd);
+    if (!fdStat.isFile()) return { checked: false, matched: false };
+    return { checked: true, matched: scanFdRangeForMarkers(fd, 0, fdStat.size) };
+  } catch (_) {
+    return { checked: false, matched: false };
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch (_) {}
+    }
+  }
+}
+
+function detectLocalizedFromFd(fd, archiveSize, asarPath) {
+  if (archiveSize <= 0) return { localized: false, usedUnpacked: false };
+  let usedUnpacked = false;
   try {
     const parsedHeader = readAsarHeader(fd, archiveSize);
     if (parsedHeader) {
       let checkedCoreDist = false;
+      let missedUnpackedCore = false;
       for (const segments of TARGET_LOCALIZED_ENTRIES) {
         const entry = resolveAsarEntry(parsedHeader.tree, segments, parsedHeader.headerSize, archiveSize);
-        if (!entry || entry.unpacked) continue;
+        if (!entry) continue;
+        if (entry.unpacked) {
+          usedUnpacked = true;
+          const unpackedScan = scanUnpackedEntryForMarkers(asarPath, segments);
+          if (unpackedScan.matched) return { localized: true, usedUnpacked: true };
+          if (segments[0] === 'dist') {
+            if (unpackedScan.checked) checkedCoreDist = true;
+            else missedUnpackedCore = true;
+          }
+          continue;
+        }
         if (segments[0] === 'dist') checkedCoreDist = true;
         if (scanFdRangeForMarkers(fd, entry.position, entry.size)) {
-          return true;
+          return { localized: true, usedUnpacked };
         }
       }
       // 若归档具备完整 dist/* 入口结构且均无注入标记，则无需全包扫描即可判定为官方原版
-      if (checkedCoreDist) {
-        return false;
+      if (checkedCoreDist && !missedUnpackedCore) {
+        return { localized: false, usedUnpacked };
       }
     }
   } catch (_) {
     // 非标准或损坏归档回退至流式分块扫描
   }
-  return scanFdRangeForMarkers(fd, 0, archiveSize);
+  return { localized: scanFdRangeForMarkers(fd, 0, archiveSize), usedUnpacked };
 }
 
 // 统一特征指纹检测：优先按 ASAR Header 局部读取目标入口，未命中或非标准归档回退至 256 KiB 流式分块扫描（带 LRU 缓存）
@@ -166,19 +249,23 @@ function isLocalizedAsar(filePath) {
     }
     fd = fs.openSync(resolved, 'r');
     const fdStat = fs.fstatSync(fd);
-    const localized = detectLocalizedFromFd(fd, fdStat.size);
-    if (localizedAsarCache.has(resolved)) {
+    const { localized, usedUnpacked } = detectLocalizedFromFd(fd, fdStat.size, resolved);
+    if (usedUnpacked) {
       localizedAsarCache.delete(resolved);
-    } else if (localizedAsarCache.size >= LOCALIZED_CACHE_MAX) {
-      localizedAsarCache.delete(localizedAsarCache.keys().next().value);
+    } else {
+      if (localizedAsarCache.has(resolved)) {
+        localizedAsarCache.delete(resolved);
+      } else if (localizedAsarCache.size >= LOCALIZED_CACHE_MAX) {
+        localizedAsarCache.delete(localizedAsarCache.keys().next().value);
+      }
+      localizedAsarCache.set(resolved, {
+        size: fdStat.size,
+        mtimeMs: fdStat.mtimeMs,
+        ctimeMs: fdStat.ctimeMs,
+        ino: fdStat.ino,
+        localized
+      });
     }
-    localizedAsarCache.set(resolved, {
-      size: fdStat.size,
-      mtimeMs: fdStat.mtimeMs,
-      ctimeMs: fdStat.ctimeMs,
-      ino: fdStat.ino,
-      localized
-    });
     return localized;
   } catch (_) {
     localizedAsarCache.delete(resolved);
@@ -210,23 +297,62 @@ function kindRank(kind) {
   return 2;
 }
 
+function parseSemverComparable(norm) {
+  const withoutBuild = String(norm || '').split('+', 1)[0];
+  const hyphenIdx = withoutBuild.indexOf('-');
+  const coreStr = hyphenIdx === -1 ? withoutBuild : withoutBuild.slice(0, hyphenIdx);
+  const preStr = hyphenIdx === -1 ? '' : withoutBuild.slice(hyphenIdx + 1);
+  const core = coreStr.split('.').map(s => (/^\d+$/.test(s) ? Number(s) : s));
+  const pre = preStr ? preStr.split('.').map(s => (/^\d+$/.test(s) ? Number(s) : s)) : [];
+  return { core, pre };
+}
+
+function compareLexAscii(a, b) {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
 function compareNormalizedVersionsDesc(normA, normB) {
   if (normA && !normB) return -1;
   if (!normA && normB) return 1;
   if (!normA && !normB) return 0;
-  const partsA = normA.split(/[.-]/).map(s => (/^\d+$/.test(s) ? Number(s) : s));
-  const partsB = normB.split(/[.-]/).map(s => (/^\d+$/.test(s) ? Number(s) : s));
-  const len = Math.max(partsA.length, partsB.length);
-  for (let i = 0; i < len; i++) {
-    const a = partsA[i] !== undefined ? partsA[i] : 0;
-    const b = partsB[i] !== undefined ? partsB[i] : 0;
+  const va = parseSemverComparable(normA);
+  const vb = parseSemverComparable(normB);
+
+  const coreLen = Math.max(va.core.length, vb.core.length);
+  for (let i = 0; i < coreLen; i++) {
+    const a = va.core[i] !== undefined ? va.core[i] : 0;
+    const b = vb.core[i] !== undefined ? vb.core[i] : 0;
     if (typeof a === 'number' && typeof b === 'number') {
       if (a !== b) return b - a;
     } else {
-      const cmp = String(b).localeCompare(String(a));
+      const cmp = compareLexAscii(String(b), String(a));
       if (cmp !== 0) return cmp;
     }
   }
+
+  const aHasPre = va.pre.length > 0;
+  const bHasPre = vb.pre.length > 0;
+  if (!aHasPre && bHasPre) return -1;
+  if (aHasPre && !bHasPre) return 1;
+  if (!aHasPre && !bHasPre) return 0;
+
+  const preLen = Math.min(va.pre.length, vb.pre.length);
+  for (let i = 0; i < preLen; i++) {
+    const a = va.pre[i];
+    const b = vb.pre[i];
+    if (typeof a === 'number' && typeof b === 'number') {
+      if (a !== b) return b - a;
+    } else if (typeof a === 'number') {
+      return 1;
+    } else if (typeof b === 'number') {
+      return -1;
+    } else {
+      const cmp = compareLexAscii(String(b), String(a));
+      if (cmp !== 0) return cmp;
+    }
+  }
+  if (va.pre.length !== vb.pre.length) return vb.pre.length - va.pre.length;
   return 0;
 }
 

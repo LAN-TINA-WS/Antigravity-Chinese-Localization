@@ -307,7 +307,10 @@ for (let i = 0; i < launcherBatBuf.length; i++) {
 check('打开汉化控制中心.bat 保持严格 CRLF 行尾 (0 裸 LF) 防 CP936 偏移截断', bareLfCount, 0);
 check(
   '打开汉化控制中心.bat 包含未解压拦截与无 Node.js 自动桥接离线模式 (Issue #60)',
-  launcherBatStr.includes('goto BRIDGE_OFFLINE') && launcherBatStr.includes('call "%~dp0一键更新汉化.bat"') && launcherBatStr.includes('goto NO_SCRIPT'),
+  launcherBatStr.includes('goto BRIDGE_OFFLINE') &&
+    launcherBatStr.includes('cd /d "%~dp0"') &&
+    (launcherBatStr.includes('call "一键更新汉化.bat"') || launcherBatStr.includes('call "%~dp0一键更新汉化.bat"')) &&
+    launcherBatStr.includes('goto NO_SCRIPT'),
   true
 );
 

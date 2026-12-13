@@ -9,15 +9,15 @@ Deep Localization & High-Performance Chinese Patch for Google Antigravity
 [![GitHub stars](https://img.shields.io/github/stars/antigravity-cn-community/Antigravity-Chinese-Localization?style=flat&color=gold)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/stargazers)
 [![GitHub Discussions](https://img.shields.io/github/discussions/antigravity-cn-community/Antigravity-Chinese-Localization?style=flat&color=purple)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-blue)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)
-[![Package Size](https://img.shields.io/badge/ASAR%20Size-~9.29%20MiB%20(Official%20Slim)-success)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)
+[![Package Size](https://img.shields.io/badge/ASAR%20Size-~9.30%20MiB%20(Official%20Slim)-success)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)
 [![Node Runtime](https://img.shields.io/badge/Node.js-%3E%3D%2018.18.0-informational)](https://nodejs.org/)
 [![license](https://img.shields.io/github/license/antigravity-cn-community/Antigravity-Chinese-Localization)](LICENSE)
 
 A high-performance, non-destructive deep Chinese localization patch for **Google Antigravity v2.40.0+**, co-maintained by **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)**:
 
-- **Full-Stack Coverage**: `6,403` zero-duplicate UI entries + `770` first-token-bucketed dynamic rules + native main-process patches covering the Mode-Based Model Selector, Workspace/Local Chrome Live Browser & Computer Subagent Watch Live, Project Invitations, Org Policies & Cross-Device Plugin Sync, 24-Hour Automation Schedules, Queued Message Drag & Rewind Steps, ABFS Workspaces, Conversation Forking, Settings Search Chinese quick-chips, and PixelBots.
+- **Full-Stack Coverage**: `6,403` zero-duplicate UI entries + `763` first-token-bucketed dynamic rules + native main-process patches covering the Mode-Based Model Selector, Workspace/Local Chrome Live Browser & Computer Subagent Watch Live, Project Invitations, Org Policies & Cross-Device Plugin Sync, 24-Hour Automation Schedules, Queued Message Drag & Rewind Steps, ABFS Workspaces, Conversation Forking, Settings Search Chinese quick-chips, and PixelBots.
 - **Absolute Physical Immunity**: Mutates leaf `TextNode` values only (`1.68M QPS` baseline throughput, `4.24x` long-prose speedup) — zero intrusion into code editors, 10 file/directory picker surfaces, user inputs, AI Markdown chat bodies, HTML artifact comments, project invite/agent names, rewind summaries, active update-modal titles, model names, or thinking chains.
-- **Slim Spec & Version Guard**: Aligned with official slim packaging (`9.28 MiB` on `v2.40.0` release / `9.29 MiB` on `master`, with `--unpack icon.ico`), backed by env & Windows/macOS system proxy HTTP `CONNECT` tunneling, streaming partial ASAR detection, decoupled patch/script update checks, version-match guards, dual-track backups, and `89/89` 3-OS CI regression suites.
+- **Slim Spec & Version Guard**: Aligned with official slim packaging (`9.28 MiB` on `v2.40.0` release / `9.30 MiB` on `master`, with `--unpack icon.ico`), backed by env & Windows/macOS system proxy HTTP `CONNECT` tunneling, streaming partial ASAR detection, decoupled patch/script update checks, version-match guards, dual-track backups, and `89/89` 3-OS CI regression suites.
 
 > [Download Latest Release](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/latest) · [Quick Installation](#quick-installation) · [Core Features](#core-features) · [Discussions](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions) · [Issues & Feedback](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues)
 
@@ -104,10 +104,10 @@ node localize.js --now # Or deploy directly via headless CLI
 
 | Area | Metrics & Scope | Highlights |
 | :--- | :--- | :--- |
-| **Full UI & Workflow** | `6,403` entries + `770` rules | Covers Mode-Based Model Selector, Workspace/Local Chrome Live Browser, Project Invitations, Org Policies & Plugin Sync, 24-Hour Automation Schedules, Queued Drag & Rewind Steps, Conversation Forking, Redesigned Pinned Sidebar & `Settings Search`, Personal Gemini API Keys, Consolidated `Request Review`, 5-hour limits, Computer Use View, PixelBots, and `Swarm` sidebars. |
+| **Full UI & Workflow** | `6,403` entries + `763` rules | Covers Mode-Based Model Selector, Workspace/Local Chrome Live Browser, Project Invitations, Org Policies & Plugin Sync, 24-Hour Automation Schedules, Queued Drag & Rewind Steps, Conversation Forking, Redesigned Pinned Sidebar & `Settings Search`, Personal Gemini API Keys, Consolidated `Request Review`, 5-hour limits, Computer Use View, PixelBots, and `Swarm` sidebars. |
 | **Physical Sandbox Guard** | Leaf `TextNode` React Safety | Shields Monaco Editor, 10 file/directory picker surfaces, Diff views, `INPUT`/`TEXTAREA`, user prompts, AI Markdown bodies (`[data-markdown-root]`), HTML artifact comments, custom model names, update-modal conversation titles, project invite/agent names, rewind summaries & queued messages; preserves native English for model names and thinking chains. |
 | **High-Throughput Engine** | `1.68M QPS` · `4.24x` Prose Speedup | Modularized `src/dictionary.js` & `src/dom-translator.js` with `O(1)` Map lookups, `DYNAMIC_PREFIX_BUCKETS` first-token indexing, `WeakMap` text/attribute memoization & `longMissCache`, ASCII bypass, DOM ancestor pruning, `queueMicrotask` batching, and `118`-word `coreWords` anti-Chinglish guards. |
-| **Loopback & Slim Spec** | `~9.29 MiB` official parity | Strictly binds dashboard to `127.0.0.1` with per-process CSRF auth, env/system proxy HTTP `CONNECT` end-to-end TLS tunneling, Material 3 2-state theme, decoupled patch/script update checks, and incremental log polling; streaming partial ASAR detection + batched file I/O patching; `--unpack icon.ico` & `--unpack-dir` match official distribution size. |
+| **Loopback & Slim Spec** | `~9.30 MiB` official parity | Strictly binds dashboard to `127.0.0.1` with per-process CSRF auth, env/system proxy HTTP `CONNECT` end-to-end TLS tunneling, Material 3 2-state theme, decoupled patch/script update checks, and incremental log polling; streaming partial ASAR detection + batched file I/O patching; `--unpack icon.ico` & `--unpack-dir` match official distribution size. |
 | **TDD Automated Gate** | `89/89` Suites + 3-OS CI | Regressions across long-conversation zero-reflow, AI Markdown, file/dir & `v2.40.0` user-content isolation, combined sentences & accessibility, proxy tunnels & main-process sandboxes, AST syntax, pure corpus export, and zero-Node offline Windows batch bridge. |
 
 ---
@@ -141,7 +141,7 @@ This project is not a simple string replacement script, but an industrial-grade 
 ```text
 [ Modular Build Layer: src/ ]
   • src/dictionary.js (6,403 zero-duplicate entries + 118 coreWords)
-  • src/dom-translator.js (770 first-token-bucketed rules + live translator)
+  • src/dom-translator.js (763 first-token-bucketed rules + live translator)
   • src/build-injection.js & localize.js (batched file I/O patching & validation)
   • src/http-security.js & src/backup-utils.js (127.0.0.1 auth & streaming ASAR checks)
         │
@@ -178,8 +178,8 @@ Detailed architectural designs, benchmarks (1.68M qps), and engineering practice
 
 | Document | Language | Core Technical Highlights |
 | :--- | :--- | :--- |
-| [architecture.md](docs/architecture.md) | 中文 | 基础算力层重构 ($O(1)$ Map 哈希、770 规则首词分桶与 `WeakMap` / `longMissCache` 多级缓存)、DOM 调度层优化 (联合流式正则与祖先剪枝)、菜单兄弟节点防毒化与 React 切片拼合、流式局部 ASAR 检测、批处理注入 I/O、零依赖系统代理 HTTP `CONNECT` 隧道、10 类文件目录名与 AI 正文隔离及控制中心增量轮询 |
-| [architecture.en.md](docs/architecture.en.md) | English | Deep engineering breakdown: $O(1)$ precompiled Map lookups, 770-rule first-token bucketing, `WeakMap` & `longMissCache` multi-tier caching, DOM ancestor pruning, sibling-stack anti-poisoning, streaming ASAR detection, batched injection I/O, zero-dependency system proxy HTTP `CONNECT` tunneling, 10-surface file/dir & AI body immunity, and incremental log polling |
+| [architecture.md](docs/architecture.md) | 中文 | 基础算力层重构 ($O(1)$ Map 哈希、763 规则首词分桶与 `WeakMap` / `longMissCache` 多级缓存)、DOM 调度层优化 (联合流式正则与祖先剪枝)、菜单兄弟节点防毒化与 React 切片拼合、流式局部 ASAR 检测、批处理注入 I/O、零依赖系统代理 HTTP `CONNECT` 隧道、10 类文件目录名与 AI 正文隔离及控制中心增量轮询 |
+| [architecture.en.md](docs/architecture.en.md) | English | Deep engineering breakdown: $O(1)$ precompiled Map lookups, 763-rule first-token bucketing, `WeakMap` & `longMissCache` multi-tier caching, DOM ancestor pruning, sibling-stack anti-poisoning, streaming ASAR detection, batched injection I/O, zero-dependency system proxy HTTP `CONNECT` tunneling, 10-surface file/dir & AI body immunity, and incremental log polling |
 
 ---
 
@@ -187,7 +187,7 @@ Detailed architectural designs, benchmarks (1.68M qps), and engineering practice
 
 Only recent major releases are summarized below; for `v2.34.0` and all earlier releases with full engineering notes, see [CHANGELOG.en.md](CHANGELOG.en.md) (Chinese: [CHANGELOG.md](CHANGELOG.md)):
 
-- **[Unreleased (master)](CHANGELOG.en.md#unreleased-master)** (2026-12-13): Fixed Issue #160 (added zero-dependency `src/proxy-https.js` supporting `HTTPS_PROXY`/`HTTP_PROXY` and Windows/macOS system proxies via end-to-end TLS HTTP `CONNECT` tunnels), merged PR #159 (`@Muzhen2000`, fixing macOS `v2.40.0` `--launch-signed` local `http://127.0.0.1` timeout) and PR #158 (`@renayorha`, adding 45 `v2.40.0` entries, fixing 3 Settings Search quick-chip bugs, and upgrading 24-hour automation schedules; `6,403` entries, `9.29 MiB`, 89/89 ALL GREEN).
+- **[Unreleased (master)](CHANGELOG.en.md#unreleased-master)** (2026-12-13): Fixed Issue #160 (zero-dependency `src/proxy-https.js` env & Windows/macOS system proxy HTTP `CONNECT` TLS tunneling), merged PR #159 (`@Muzhen2000`) and PR #158 (`@renayorha`), and completed a full 4-domain bug hunt fixing **47 verified bugs** (batch Enter crash, `/api/launch` uncaught error, mixed-slash UNC bypass, `utils.js` re-patch, `Host/Origin` port enforcement, backup TOCTOU/SemVer, proxy mid-CONNECT abort, DOM carve-outs/shields/idempotency, and Control Center UI deadlocks/races; `6,403` entries, `763` rules, `9.30 MiB`, 89/89 ALL GREEN).
 - **[v2.40.0](CHANGELOG.en.md#v2400-2026-12-12)** (2026-12-12): Full official `v2.40.0` adaptation integrating PR #139 (`@Justin-Mai`), PR #153 (`@liominsb`), and curated PR #156 (`@renayorha`) — adapted main-process `customWindowControls.js` / `BODY_BUTTON_LABELS` / `SERVER_TOO_OLD` refactors, localized Mode-Based Model Selector, Workspace/Local Chrome Live Browser, Project Invitations, Plugin Sync, Rewind/Queue plus 10 new user-content shields, fixed `artifact-review-popup` trailing plural `s`, combined with streaming ASAR detection, `769`-rule first-token bucketing (`4.24x` prose speedup), and decoupled Control Center patch/script update checks (`6,358` entries, `9.28 MiB`, 88/88 ALL GREEN).
 - **[v2.39.0](CHANGELOG.en.md#v2390-2026-12-08)** (2026-12-08): Full official `v2.39.0` adaptation integrating PR #136/#137/#143/#144 (`@liominsb`), fixing 3 main-process tray anchors & `--unpack icon.ico`, retiring legacy sidebar drag hijack, fixing `N% used` / 5-hour rolling limit / menu combined-sentence regressions, adding 10-surface file/dir protection & v2.39.0 user-content shields, Settings Search generic breadcrumbs + Chinese quick-chips, Material 3 Control Center, and complete v2.39.0 UI coverage (`6,226` entries, `8.84 MiB`, 87/87 ALL GREEN).
 - **[v2.38.0.1](CHANGELOG.en.md#v23801-2026-12-06)** (2026-12-06): Integrated PR #127–#135 (`@12cjn` / `@yanhualengleng` / `@angel12538` / `@renayorha`), scoped context-usage `Free → 剩余` & `Orchestrator Model → 编排器模型`, localized onboarding, Marketplace, MCP empty search & conversation accessibility, and added `npm run build:ready` (`5,895` entries, `8.56 MiB`, 84/84 ALL GREEN).

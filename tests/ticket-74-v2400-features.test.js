@@ -508,6 +508,145 @@ for (const [en, zh] of dynamicCases) {
   check('sidebar-agent-row-* 放行 shared-icon 与 provisioning-status', [rowSharedIcon.getAttribute('aria-label'), rowProv.textContent], ['共享团队智能体', '正在配置环境']);
 }
 
+// ---------------------------------------------------------------------------
+// 7. DOM 引擎深度审计回归守卫（P1-1~P1-7 & P2-2/P2-4/P2-5）
+// ---------------------------------------------------------------------------
+{
+  // P1-1: translateNode 穿透受保护父容器中的显式放行子树（queued-decorators / user-message-actions / project-header-offline）
+  const cancelBtn = mockEl('button', [mockText('Cancel')], { 'aria-label': 'Cancel sending message: Fix bug' });
+  const queuedDec = mockEl('div', [cancelBtn], { 'data-testid': 'queued-decorators' });
+  const copyBtn = mockEl('button', [mockText('Copy')], { 'aria-label': 'Copy' });
+  const nestedTextbox = mockEl('div', [mockText('Settings')], { role: 'textbox' });
+  const msgActions = mockEl('div', [copyBtn, nestedTextbox], { 'data-testid': 'user-message-actions' });
+  const msgContent = mockEl('div', [mockText('Settings')], { 'data-testid': 'user-message-content' });
+  const userStep = mockEl(
+    'div',
+    [queuedDec, msgActions, msgContent],
+    { 'data-testid': 'user-input-step' },
+    ['flex', 'flex-col', 'w-full', 'group/user-input-step']
+  );
+  translateNode(userStep);
+  check('P1-1: group/user-input-step 下 queued-decorators 按钮 aria-label 正常汉化', cancelBtn.getAttribute('aria-label'), '取消发送消息：Fix bug');
+  check('P1-1: group/user-input-step 下 user-message-actions 按钮文本与 aria-label 正常汉化', [copyBtn.textContent, copyBtn.getAttribute('aria-label')], ['复制', '复制']);
+  check('P1-1: user-message-actions 内嵌 role=textbox 仍严格跳过', nestedTextbox.textContent, 'Settings');
+  check('P1-1: group/user-input-step 下 user-message-content 正文严格保护', msgContent.textContent, 'Settings');
+
+  const projName = mockEl('span', [mockText('Settings')], { 'data-testid': 'project-header-name' });
+  const offlineBadge = mockEl('span', [mockText(' · Offline')], { 'data-testid': 'project-header-offline' });
+  const projHeader = mockEl(
+    'button',
+    [mockEl('span', [projName, offlineBadge], { 'data-testid': 'project-header-label' })],
+    { 'data-testid': 'project-header', 'data-project-card': 'true', 'data-project-label': 'Settings' }
+  );
+  translateNode(projHeader);
+  check('P1-1: 用户项目卡片标题 Settings 保护且 project-header-offline 后缀正常汉化', [projName.textContent, offlineBadge.textContent], ['Settings', ' · 离线']);
+
+  // P1-2: update-confirm-modal 真实 7 层 dH Modal 嵌套深度保护
+  const deepModalLi = mockEl('li', [mockText('Settings')]);
+  const deepModal = mockEl('div', [
+    mockEl('div', [
+      mockEl('div', [
+        mockEl('div', [
+          mockEl('div', [
+            mockEl('div', [
+              mockEl('ul', [deepModalLi]),
+            ]),
+          ]),
+        ]),
+      ]),
+    ]),
+  ], { 'data-testid': 'update-confirm-modal' });
+  translateNode(deepModal);
+  check('P1-2: update-confirm-modal 真实 7 层嵌套下活跃对话标题 Settings 受保护', deepModalLi.textContent, 'Settings');
+
+  // P1-3: 排队消息列表渲染（xvd listClassName 无 line-clamp-2、无 data-queued-text-clip，仅带 data-quotable="true"）
+  const queuedListLi = mockEl('li', [mockText('Settings')]);
+  const queuedListRow = mockEl('div', [
+    mockEl('div', [
+      mockEl('div', [mockEl('ul', [queuedListLi])], { dir: 'auto', 'data-quotable': 'true' }, ['whitespace-pre-wrap', 'overflow-hidden']),
+    ]),
+  ], { 'data-queued-msg-id': 'q-list-1' });
+  translateNode(queuedListRow);
+  check('P1-3: data-queued-msg-id 下 xvd listClassName(data-quotable=true) 用户列表内容受保护', queuedListLi.textContent, 'Settings');
+
+  // P1-4 / P1-5 / P1-7 / P2-2 / P2-4: 自动化调度、通配规则遮蔽、幂等、Step-6 CJK 空白、统一规则
+  const auditRuleCases = [
+    ['every hour, 9 AM to 5 PM, on weekdays', '周一至周五 09:00 至 17:00，每小时一次'],
+    ['every hour at :15 on weekdays', '周一至周五，每小时 15 分执行一次'],
+    ['every 2 hours on weekdays', '周一至周五，每 2 小时一次'],
+    ['monthly on the 1st at 9:00 AM', '每月 1 日 09:00'],
+    ['Every hour GMT+8', '每小时 GMT+8'],
+    ['Every hour at :30 GMT+8', '每小时 30 分执行一次 GMT+8'],
+    ['Every 2 hours GMT+8', '每 2 小时一次 GMT+8'],
+    ['Every 15 minutes GMT+8', '每 15 分钟一次 GMT+8'],
+    ['Daily at 9:00 AM GMT+8 · This computer', '每天 09:00 GMT+8 · 本机'],
+    ['Every hour, 9 AM to 5 PM, on weekdays GMT+8 · This computer', '周一至周五 09:00 至 17:00，每小时一次 GMT+8 · 本机'],
+    ['Every 2 hours on weekdays GMT+8 · This computer', '周一至周五，每 2 小时一次 GMT+8 · 本机'],
+    ['Monthly on the 1st at 9:00 AM GMT+8 · This computer', '每月 1 日 09:00 GMT+8 · 本机'],
+    ['Every hour · This computer', '每小时 · 本机'],
+    ['Every hour at :15 · This computer', '每小时 15 分执行一次 · 本机'],
+    ['Every hour, 9 AM to 5 PM, on Mon–Fri America/Port-au-Prince', '周一至周五 09:00 至 17:00，每小时一次 America/Port-au-Prince'],
+    ['Every hour, 9 AM to 5 PM, on Mon–Fri America/Argentina/Buenos_Aires', '周一至周五 09:00 至 17:00，每小时一次 America/Argentina/Buenos_Aires'],
+    ['Mon–Wed, Fri at 9 AM', '周一至周三、周五 09:00'],
+    ['Every hour, 99 AM to 6 PM, on weekdays', 'Every hour, 99 AM to 6 PM, on weekdays'],
+    ['Purchase · press', '购买 · 按键'],
+    ['Delete · press', '删除 · 按键'],
+    ['Gemini 7-day and 5-hour limit', 'Gemini 7 天与 5 小时限额'],
+    ['Gemini 5h and 2h limit', 'Gemini 5 小时与 2 小时限额'],
+    ['Gemini 2-hour and 7-day limits', 'Gemini 2 小时与 7 天限额'],
+    ['Model: Gemini 3.1 Pro · High', '模型：Gemini 3.1 Pro · 高'],
+    ['Change Plan model, currently Gemini 3.1 Pro · High', '更改 Plan 模型，当前为 Gemini 3.1 Pro · 高'],
+    ['Reorder: Fix bug (Disabled)', '调整顺序：Fix bug (Disabled)'],
+    ['Cancel sending message: Foo · This computer', '取消发送消息：Foo · This computer'],
+    ['Gemini 3.1 Pro · This computer', 'Gemini 3.1 Pro · 本机'],
+    ['Select High Model', '选择高模型'],
+    ['Show Low Usage', '显示低用量'],
+    ['Default Medium Model', '默认中模型'],
+    ['No automations match “Settings”', '未找到与“Settings”匹配的自动化任务。'],
+    ['No automations match “Settings”.', '未找到与“Settings”匹配的自动化任务。'],
+  ];
+  for (const [en, zh] of auditRuleCases) {
+    const out1 = translateString(en);
+    check(`审计回归: ${en}`, out1, zh);
+    check(`审计回归幂等: ${en}`, translateString(out1), zh);
+  }
+
+  // P1-6: cacheMiss / longMissCache 对 201..512 与 513..4096 字符未命中英文文本实际生效
+  const vm = require('vm');
+  const { getInjectionCode } = require('./helpers/translator-loader');
+  const rawCode = getInjectionCode();
+  const tailIdx = rawCode.lastIndexOf('})();');
+  const cacheBox = {
+    globalThis: {}, console,
+    setTimeout: () => 0, clearTimeout: () => {},
+    queueMicrotask: (fn) => fn(), requestAnimationFrame: (fn) => fn(),
+    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_FRAGMENT_NODE: 11 },
+    Element: { prototype: {} }, HTMLElement: function HTMLElement() {}, ShadowRoot: function ShadowRoot() {},
+    MutationObserver: class { observe() {} disconnect() {} },
+    document: { body: null, documentElement: null, readyState: 'loading', addEventListener() {}, querySelectorAll: () => [] },
+    window: { addEventListener() {}, getComputedStyle: () => ({ position: 'static', display: 'block', visibility: 'visible' }) },
+    history: { pushState() {}, replaceState() {} },
+  };
+  cacheBox.globalThis = cacheBox;
+  vm.createContext(cacheBox);
+  vm.runInContext(
+    rawCode.slice(0, tailIdx) + '\nglobalThis.__cacheProbe = { translateString, stringCache, longMissCache };\n' + rawCode.slice(tailIdx),
+    cacheBox
+  );
+  const { translateString: probeTranslate, stringCache: probeStringCache, longMissCache: probeLongMissCache } = cacheBox.__cacheProbe;
+  const medMiss = 'Unmatched medium English sentence for inline cache validation. '.repeat(5).trim();
+  const longMiss = 'Unmatched long English paragraph for longMissCache validation across repeated scans. '.repeat(8).trim();
+  probeTranslate(medMiss);
+  probeTranslate(longMiss);
+  check('P1-6: 201..512 字符未命中文本写入 stringCache', probeStringCache.has(medMiss), true);
+  check('P1-6: 513..4096 字符未命中文本写入 longMissCache', probeLongMissCache.size, 1);
+
+  // P2-5: 3-TextNode Site-data 分支不误改无关中文三段节点
+  const unrelatedZh = mockEl('p', [mockText('已清除 '), mockText('缓存'), mockText('。')]);
+  translateNode(unrelatedZh);
+  check('P2-5: 无关中文三段节点不被 Site-data 分支改写为站点数据', unrelatedZh.textContent, '已清除 缓存。');
+}
+
 console.log(`\n=== Ticket-74 测试结果: ${passed}/${total} 断言通过 ===`);
 if (passed !== total) {
   process.exit(1);

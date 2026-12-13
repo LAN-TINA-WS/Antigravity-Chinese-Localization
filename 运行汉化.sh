@@ -1,7 +1,11 @@
 #!/bin/bash
 # Antigravity 2.0 Chinese Localizer Service Startup Script for Linux/macOS
 
-cd "$(dirname -- "$0")" || exit 1
+cd -- "$(dirname -- "$0")" || exit 1
+
+if [ "$(uname)" = "Darwin" ]; then
+  export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+fi
 
 echo "======================================================="
 echo "  Antigravity 2.0 Chinese Localizer Service"
@@ -36,6 +40,18 @@ if [ ! -f "localize.js" ]; then
 fi
 
 SERVER_PORT="${PORT:-3388}"
+case "$SERVER_PORT" in
+  ''|*[!0-9]*)
+    SERVER_PORT="3388"
+    ;;
+  *)
+    if [ "${#SERVER_PORT}" -gt 5 ] || [ "$((10#$SERVER_PORT))" -lt 1 ] || [ "$((10#$SERVER_PORT))" -gt 65535 ]; then
+      SERVER_PORT="3388"
+    else
+      SERVER_PORT="$((10#$SERVER_PORT))"
+    fi
+    ;;
+esac
 SHOULD_OPEN_BROWSER=1
 for arg in "$@"; do
   case "$arg" in

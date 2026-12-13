@@ -22,14 +22,14 @@ if errorlevel 1 goto NO_NODE
 node -e "const [M,m]=process.versions.node.split('.').map(Number);process.exit((M>18||(M===18&&m>=18))?0:1)" >nul 2>&1
 if errorlevel 1 goto OLD_NODE
 
-set "DASHBOARD_PORT=%PORT%"
-if not defined DASHBOARD_PORT set "DASHBOARD_PORT=3388"
+set "DASHBOARD_PORT=3388"
+for /f "usebackq delims=" %%P in (`node -e "const r=(process.env.PORT||'').trim();const n=/^\d+$/.test(r)?Number(r):3388;console.log((Number.isInteger(n)&&n>=1&&n<=65535)?n:3388)" 2^>nul`) do set "DASHBOARD_PORT=%%P"
 
 echo 正在启动汉化管理服务与客户端更新检查...
 echo 将在默认浏览器中打开控制台：http://127.0.0.1:%DASHBOARD_PORT%
 echo.
 
-if not defined ANTIGRAVITY_NO_BROWSER start "" /b cmd /c "ping -n 2 127.0.0.1 >nul & start http://127.0.0.1:%DASHBOARD_PORT%"
+if not defined ANTIGRAVITY_NO_BROWSER start "" /b cmd /d /s /c "ping -n 2 127.0.0.1 >nul & start "" "http://127.0.0.1:%DASHBOARD_PORT%""
 
 node "%~dp0localize.js"
 set "EXIT_CODE=%errorlevel%"
@@ -66,7 +66,7 @@ echo  未安装 Node.js 时不会启动浏览器控制中心 (127.0.0.1:3388)，
 echo  即将自动切换至【离线安全模式】（支持一键安装与还原英文原版）...
 echo =======================================================
 echo.
-call "%~dp0一键更新汉化.bat"
+call "一键更新汉化.bat"
 set "EXIT_CODE=%errorlevel%"
 goto CLEANUP
 

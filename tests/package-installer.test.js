@@ -470,3 +470,45 @@ test('transient .stage and .part files are never reused as permanent backups', a
   assert.notEqual(res.body.installed.backupPath, partFile);
   assert.deepEqual(await fs.readFile(res.body.installed.backupPath), f.original);
 });
+
+test('backup copy failure or mid-backup hash mismatch cleans up stage without leaking corrupt backup files', async t => {
+  const f1 = await fixture(t);
+  const origCopyFile = fs.copyFile;
+  fs.copyFile = async (source, destination, flags) => {
+    if (destination.includes('.app.asar.backup-')) {
+      await fs.writeFile(destination, Buffer.from('truncated partial backup'));
+      const err = new Error('Mock disk full');
+      err.code = 'ENOSPC';
+      throw err;
+    }
+    return origCopyFile(source, destination, flags);
+  };
+  try {
+    const res = await f1.call();
+    assert.equal(res.status, 500);
+    assert.deepEqual(await f1.backups(), []);
+    assert.deepEqual(await f1.stages(), []);
+    assert.deepEqual(await fs.readFile(f1.asarPath), f1.original);
+  } finally {
+    fs.copyFile = origCopyFile;
+  }
+
+  const f2 = await fixture(t);
+  fs.copyFile = async (source, destination, flags) => {
+    if (destination.includes('.app.asar.backup-')) {
+      await fs.writeFile(destination, Buffer.from('mutated mid-copy bytes'));
+      return;
+    }
+    return origCopyFile(source, destination, flags);
+  };
+  try {
+    const res = await f2.call();
+    assert.equal(res.status, 409);
+    assert.match(res.body.error, /备份期间原文件发生变化/);
+    assert.deepEqual(await f2.backups(), []);
+    assert.deepEqual(await f2.stages(), []);
+    assert.deepEqual(await fs.readFile(f2.asarPath), f2.original);
+  } finally {
+    fs.copyFile = origCopyFile;
+  }
+});

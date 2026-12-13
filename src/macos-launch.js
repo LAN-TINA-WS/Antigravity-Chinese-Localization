@@ -55,6 +55,7 @@ function connectPipe(input, output) {
       buffer = buffer.slice(boundary + 1);
       let reply;
       try { reply = JSON.parse(message); } catch (_) { close(); return; }
+      if (!reply || typeof reply !== 'object') { close(); return; }
       if (reply.id !== undefined) {
         pending.get(reply.id)?.(reply.error && new Error(reply.error.message), reply.result);
       } else if (reply.method) {
@@ -63,7 +64,7 @@ function connectPipe(input, output) {
     }
     if (buffer.length > 8 * 1024 * 1024) close();
   });
-  const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+  const send = (method, params = {}, sessionId, timeoutMs = 6000) => new Promise((resolve, reject) => {
     if (failure) return reject(failure);
     const request = ++id;
     const finish = (error, result) => {
@@ -72,9 +73,13 @@ function connectPipe(input, output) {
       if (error) reject(error);
       else resolve(result);
     };
-    const timer = setTimeout(() => finish(new Error('连接 Antigravity 超时。')), 6000);
+    const timer = setTimeout(() => finish(new Error('连接 Antigravity 超时。')), timeoutMs);
     pending.set(request, finish);
-    input.write(JSON.stringify({ id: request, method, params, sessionId }) + '\0');
+    try {
+      input.write(JSON.stringify({ id: request, method, params, sessionId }) + '\0');
+    } catch (err) {
+      finish(err);
+    }
   });
   return { send, events, close };
 }
@@ -268,7 +273,7 @@ async function launchMacLocalization(app, { args = [], isRunning, onReady = cons
       error: startupError || new Error('没有找到可汉化的 Antigravity 窗口。' + LAUNCH_GUIDANCE),
     }), startupTimeout);
   });
-  const discover = send('Target.setDiscoverTargets', { discover: true }).then(
+  const discover = send('Target.setDiscoverTargets', { discover: true }, undefined, startupTimeout).then(
     () => exit, error => ({ error })
   );
   try {

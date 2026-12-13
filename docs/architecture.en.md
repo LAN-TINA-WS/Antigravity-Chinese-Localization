@@ -21,7 +21,7 @@ This document is dedicated to developers and contributors interested in the inne
         ┌───────────┴───────────┐
         ▼                       ▼
   [ Compute: Buckets & Caches ]  [ Scheduling: Microtasks & Pruning ]
-  • Map O(1) + 770-rule buckets  • Unified word-boundary regex (CORE_WORDS_UNION_REGEX)
+  • Map O(1) + 763-rule buckets  • Unified word-boundary regex (CORE_WORDS_UNION_REGEX)
   • ASCII bypass + LRU/longMiss  • Ancestor Pruning (eliminates O(N^2) deep recursions)
   • WeakMap text & attr caching  • queueMicrotask high-fidelity frame scheduling
         │                       │
@@ -63,10 +63,10 @@ In dynamic AI workstation workflows, a single UI render may involve thousands of
   - `longMissCache`: hashes `513–4,096` char unmatched paragraphs with FNV-1a-32 into a bounded `256`-entry `Set`, keeping long conversation text from re-running the full dynamic rule pipeline.
 
 ### 4. First-Token Dynamic Rule Bucketing & Order-Preserving Merge (`DYNAMIC_PREFIX_BUCKETS`, PR #139)
-- **Linear Scan Bottleneck**: As upstream coverage grew to **`770` dynamic rules**, testing every unmatched English sentence linearly caused hundreds of wasted regex evaluations and double `.test()` + `.replace()` overhead on hits.
-- **First-Token Buckets + Two-Pointer Priority Merge**: At startup, `DYNAMIC_RULES` (`770` entries) are indexed into:
-  - `DYNAMIC_PREFIX_BUCKETS`: **`686` rules** keyed by leading token / prefix feature;
-  - `DYNAMIC_WILDCARD_RULES`: **`84` fallback rules** without a fixed prefix;
+- **Linear Scan Bottleneck**: As upstream coverage grew to **`763` dynamic rules**, testing every unmatched English sentence linearly caused hundreds of wasted regex evaluations and double `.test()` + `.replace()` overhead on hits.
+- **First-Token Buckets + Two-Pointer Priority Merge**: At startup, `DYNAMIC_RULES` (`763` entries) are indexed into:
+  - `DYNAMIC_PREFIX_BUCKETS`: **`680` rules** keyed by leading token / prefix feature;
+  - `DYNAMIC_WILDCARD_RULES`: **`83` fallback rules** without a fixed prefix;
   - At runtime, a two-pointer merge walks the matched prefix bucket and wildcard list strictly by declaration `order` while computing replacements in a single match pass — preserving exact sequential semantics (`0` diffs across 12,102 verification samples) while sharply shrinking candidate rules.
 
 ### 5. Stress-Test Benchmarks

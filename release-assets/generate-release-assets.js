@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
+const { readAsarPackageVersion } = require('../asar-version');
 
 const ITEMS_TO_ZIP = [
   'app.asar.ready',
@@ -63,7 +64,7 @@ def add_file(zf, full_path, arcname):
     arc_norm = arcname.replace("\\\\", "/").lstrip("/")
     st = os.stat(full_path)
     mtime = max(int(st.st_mtime), 315561600)
-    dt = time.localtime(mtime)[:6]
+    dt = time.gmtime(mtime)[:6]
 
     with open(full_path, "rb") as f:
         data = f.read()
@@ -133,7 +134,7 @@ with zipfile.ZipFile(zip_dest, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                     add_file(zf, fp, rel)
                     count += 1
 
-print(json.dumps({"packedFiles": count, "skipped": skipped}, ensure_ascii=False))
+print(json.dumps({"packedFiles": count, "skipped": skipped}, ensure_ascii=True))
 `;
 
 function normalizeVersion(ver) {
@@ -280,6 +281,7 @@ function buildReleaseZip({ rootDir, zipDest, items = ITEMS_TO_ZIP, optionalItems
   const stdout = execFileSync(pythonCmd, ['-c', PYTHON_ZIP_BUILDER, payload], {
     cwd: rootDir,
     encoding: 'utf-8',
+    env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' },
     timeout: 120000
   });
   const lastLine = stdout.trim().split(/\r?\n/).pop() || '{}';
@@ -338,6 +340,10 @@ function generateReleaseAssets({
   if (!fs.existsSync(readySrc)) {
     console.error('错误: 未找到根目录下的 app.asar.ready，请先编译生成就绪包！');
     process.exit(1);
+  }
+  const readyAsarVer = normalizeVersion(readAsarPackageVersion(readySrc));
+  if (!readyAsarVer || readyAsarVer !== normalizeVersion(baseClientVer)) {
+    throw new Error(`app.asar.ready 内置版本 (${readyAsarVer || '无法读取'}) 与目标客户端基线版本 (${baseClientVer}) 不一致，请先重新生成 app.asar.ready！`);
   }
 
   fs.mkdirSync(releaseDir, { recursive: true });
