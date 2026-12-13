@@ -4,6 +4,22 @@ This document tracks all version releases, core architecture adaptations, and fe
 
 ---
 
+<a id="unreleased-master"></a>
+## Unreleased (master) — Control Center System/Env Proxy Tunneling, macOS v2.40.0 Signed Launch Fix & Settings Search/Schedule Refinements (Fixes #160, PR #159 `@Muzhen2000`, PR #158 `@renayorha`)
+
+### 1. Zero-Dependency System & Environment Proxy Support for Updates (Fixes Issue #160)
+- **Automatic Proxy Discovery**: Added `src/proxy-https.js` and wired it into `release-manager.js`, resolving `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` (honoring `NO_PROXY` and gracefully skipping unsupported `socks5://` values to fall through to HTTP/OS proxies) with automatic fallback to **Windows System Proxy** (`HKCU\...\Internet Settings` `ProxyEnable` / `ProxyServer` / `ProxyOverride`, 15s cache, single and per-protocol maps) and **macOS System Proxy** (`scutil --proxy`) — fixing slow direct GitHub downloads when Clash or similar tools run in System Proxy mode.
+- **HTTP `CONNECT` Tunnel with End-to-End TLS Enforcement**: Establishes tunnels via native `http.request({ method: 'CONNECT' })` followed by `tls.connect({ rejectUnauthorized: true })` directly against the GitHub host (preserving `[C-09]` TLS verification even if `NODE_TLS_REJECT_UNAUTHORIZED=0`, strictly isolating `Proxy-Authorization` from GitHub `Authorization`), with clear Chinese error diagnostics and full offline tunnel integration tests in `tests/proxy-https.test.js`.
+
+### 2. macOS `v2.40.0` `--launch-signed` Local HTTP Origin Fix (PR #159 `@Muzhen2000`)
+- **Adapted Upstream `WINDOW_ORIGIN` Change**: Official Antigravity `v2.40.0` switched `WINDOW_ORIGIN` in `dist/constants.js` from `https://127.0.0.1` to `http://127.0.0.1`; updated `hubOrigin()` in `src/macos-launch.js` to accept both `https:` and `http:` while still strictly enforcing `127.0.0.1` with a port, resolving the 30-second timeout on macOS `--launch-signed` with added tests.
+
+### 3. `v2.40.0` Copy, Settings Search Quick-Chips & Automation Schedule Refinements (PR #158 `@renayorha`)
+- **Settings Search Quick-Chip Fixes**: Locked quick-chip button text nodes so `MutationObserver` no longer re-translates English keywords like `theme` back to Chinese; scoped input lookup to the active panel container; auto-cleans stale chips when empty state is removed via Clear/`Esc`; preserves quotes and `$&` inside queries; added 18 Chinese-to-English settings search keywords.
+- **24-Hour Automation Schedule Formatting & Copy Additions**: Added `formatAutomationSchedule` covering multi-day, multi-time, hourly `:MM`, interval, and monthly schedules while preserving timezones and rejecting invalid formats; added `No connectors match “...”` plus 45 net-new `v2.40.0` static entries and 5 phrasing refinements (dictionary now **`6,403` keys**, **`770` dynamic rules**, `app.asar.ready` **`9,745,896` bytes / `9.29 MiB`**, **89/89 TDD suites 100% ALL GREEN**).
+
+---
+
 <a id="v2400-2026-12-12"></a>
 ## v2.40.0 (2026-12-12) — Official v2.40.0 Sync: Mode-Based Model Selector, Live Workspace/Local Chrome Browser, Project Invitations, Plugin Sync, Rewind/Queue Shields, Plus Core Performance & Control Center Upgrades (PR #139 `@Justin-Mai`, PR #153 `@liominsb`, Curated PR #156 `@renayorha`)
 

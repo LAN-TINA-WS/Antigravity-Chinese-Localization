@@ -92,6 +92,7 @@ const tests = [
   'asar-version.test.js',
   'process-check.test.js',
   'package-installer.test.js',
+  'proxy-https.test.js',
   'release-manager.test.js',
   'control-center-ui.test.js',
 ];

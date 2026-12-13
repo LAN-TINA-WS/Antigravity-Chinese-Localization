@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const { Transform, pipeline: streamPipeline } = require('stream');
 const { promisify } = require('util');
 const { verifySameOriginAndToken, readJsonBody } = require('./src/http-security');
+const { proxyHttpsRequest } = require('./src/proxy-https');
 const pipeline = promisify(streamPipeline);
 
 const REPOSITORY = 'antigravity-cn-community/Antigravity-Chinese-Localization';
@@ -321,7 +322,7 @@ function makeCacheId(tag, releaseId, sha256) {
 
 function createReleaseManager({
   workspaceDir,
-  request = https.request,
+  request = proxyHttpsRequest,
   requestTimeoutMs = 20000,
   securityToken,
   writeLock,
@@ -488,7 +489,9 @@ function createReleaseManager({
           activeRes = res;
           doneResolve(res);
         });
-        req.once('error', error => doneReject(error.statusCode ? error : fail('GitHub 请求失败或连接中断')));
+        req.once('error', error => doneReject(error.statusCode ? error : fail(
+          (error && error.proxyDiagnostic) || 'GitHub 请求失败或连接中断'
+        )));
         req.setTimeout(requestTimeoutMs, () => abortWith(fail('GitHub 请求超时')));
         const deadline = setTimeout(() => abortWith(fail('GitHub 请求超过最大时限')), 5 * 60 * 1000);
         deadline.unref();

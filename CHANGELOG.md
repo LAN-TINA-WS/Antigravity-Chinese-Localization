@@ -4,6 +4,22 @@
 
 ---
 
+<a id="unreleased-master"></a>
+## Unreleased (master) — 控制中心系统代理/环境变量隧道、macOS v2.40.0 免改包适配与设置改搜/自动化日程精修（修复 #160，整合 PR #159 `@Muzhen2000`、PR #158 `@renayorha`）
+
+### 1. 控制中心 GitHub 更新与下载原生代理支持（修复 Issue #160）
+- **零依赖自动识别系统代理与环境变量**：新增 `src/proxy-https.js` 并接入 `release-manager.js`，按优先级读取 `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY`（严格遵守 `NO_PROXY` 绕过列表，自动跳过不支持的 `socks5://` 回落到可用 HTTP/系统代理），未配置环境变量时自动读取 **Windows 系统代理**（注册表 `HKCU\...\Internet Settings` 的 `ProxyEnable` / `ProxyServer` / `ProxyOverride`，含 15 秒缓存与单/分协议映射解析）与 **macOS 系统代理**（`scutil --proxy`），彻底解决 Clash 等代理工具开启系统代理模式时控制中心更新下载仍直连缓慢的问题。
+- **HTTP `CONNECT` 隧道与端到端 TLS 强校验**：通过原生 `http.request({ method: 'CONNECT' })` 建立隧道后再向目标 GitHub 域名发起 `tls.connect({ rejectUnauthorized: true })`（严格保持 `[C-09]` 端到端证书校验，`Proxy-Authorization` 与 GitHub `Authorization` 严格隔离不互漏），并提供中文代理握手失败/超时诊断提示；新增 `tests/proxy-https.test.js` 离线全链路隧道与安全回归测试。
+
+### 2. macOS `v2.40.0` 免改包模式协议修复（PR #159 `@Muzhen2000`）
+- **适配官方 `WINDOW_ORIGIN` 协议变更**：Antigravity `v2.40.0` 将 `dist/constants.js` 的 `WINDOW_ORIGIN` 由 `https://127.0.0.1` 调整为 `http://127.0.0.1`；更新 `src/macos-launch.js` 的 `hubOrigin()` 同时支持 `https:` 与 `http:`（仍严格限定 `127.0.0.1` + 端口号），彻底修复 macOS `node localize.js --launch-signed` 等待 30 秒超时问题并补齐正反用例。
+
+### 3. `v2.40.0` 界面译文、设置改搜与自动化日程精修（PR #158 `@renayorha`）
+- **设置搜索中文联想三项修复**：锁定改搜按钮文本防止 `MutationObserver` 二次将 `theme` 等英文关键词译回中文；多设置面板并存时按当前容器精准定位搜索框；清空按钮与 `Esc` 移除空状态时自动清理残留改搜按钮，保留查询中的引号与 `$&`，并新增 18 个中文设置搜索关键词。
+- **自动化日程 24 小时制中文化与净增词条**：新增 `formatAutomationSchedule` 完整覆盖多星期、多时间、每小时 `:MM`、间隔与月度日程（保留原时区、拦截非法时间），新增 `No connectors match “...”` 规则并补齐 45 条 `v2.40.0` 静态词条与 5 条表述精修（词典扩充至 **`6,403` 键**，`DYNAMIC_RULES` **`770` 组**，`app.asar.ready` **`9,745,896` 字节 / `9.29 MiB`**，全工程 **89/89 组 TDD 100% ALL GREEN**）。
+
+---
+
 <a id="v2400-2026-12-12"></a>
 ## v2.40.0 (2026-12-12) — 全面适配官方 2.40.0 大版本：模式化模型选择器、工作区/本地 Chrome 实时浏览器、项目邀请、插件同步、排队拖拽与回退保护，整合核心性能重构与控制中心状态一致性升级（PR #139 `@Justin-Mai`、PR #153 `@liominsb`、精选吸收 PR #156 `@renayorha`）
 

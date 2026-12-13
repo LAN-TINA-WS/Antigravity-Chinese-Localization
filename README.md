@@ -9,15 +9,15 @@ Antigravity 深度汉化与高性能本地化补丁程序
 [![GitHub stars](https://img.shields.io/github/stars/antigravity-cn-community/Antigravity-Chinese-Localization?style=flat&color=gold)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/stargazers)
 [![GitHub Discussions](https://img.shields.io/github/discussions/antigravity-cn-community/Antigravity-Chinese-Localization?style=flat&color=purple)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-blue)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)
-[![Package Size](https://img.shields.io/badge/ASAR%20Size-~9.28%20MiB%20(Official%20Slim)-success)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)
+[![Package Size](https://img.shields.io/badge/ASAR%20Size-~9.29%20MiB%20(Official%20Slim)-success)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)
 [![Node Runtime](https://img.shields.io/badge/Node.js-%3E%3D%2018.18.0-informational)](https://nodejs.org/)
 [![license](https://img.shields.io/github/license/antigravity-cn-community/Antigravity-Chinese-Localization)](LICENSE)
 
 专为 **Google Antigravity v2.40.0+** 打造的高性能、非破坏性深度中文汉化补丁，由 **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)** 社区联合维护：
 
-- **全链路深度覆盖**：`6,358` 条零重复词典 + `769` 组首词分桶动态规则 + 原生主进程补丁，完整适配新版模式化模型选择器、工作区/本地 Chrome 实时浏览器与桌面子智能体实时观看、项目邀请弹窗、组织策略与插件跨端同步、排队消息拖拽与回退步骤、ABFS 工作区、会话派生（Fork）、Settings Search 中文联想及 PixelBots。
+- **全链路深度覆盖**：`6,403` 条零重复词典 + `770` 组首词分桶动态规则 + 原生主进程补丁，完整适配新版模式化模型选择器、工作区/本地 Chrome 实时浏览器与桌面子智能体实时观看、项目邀请弹窗、组织策略与插件跨端同步、排队消息拖拽与回退步骤、24 小时制自动化日程、ABFS 工作区、会话派生（Fork）、Settings Search 中文联想及 PixelBots。
 - **绝对物理免疫**：仅改写叶子 `TextNode`（`168 万次/秒` 基准吞吐、未命中长文 `4.24x` 加速），对代码编辑器、10 类文件/目录选择器、用户输入、AI 回复 Markdown 正文、HTML 产物评论、项目邀请名/智能体名/回退摘要/活跃对话列表、模型原名与思考链零侵入。
-- **官方瘦身与强校验**：严格对齐官方瘦身打包规格（`v2.40.0` 约 `9.28 MiB`，自动 `--unpack icon.ico`），内置流式局部 ASAR 检测、补丁与脚本更新解耦、版本匹配防白屏门禁、双轨备份还原与 `88/88` 组三端 CI 回归守护。
+- **官方瘦身与强校验**：严格对齐官方瘦身打包规格（`v2.40.0` 正式包 `9.28 MiB` / 当前 `master` `9.29 MiB`，自动 `--unpack icon.ico`），内置环境变量与 Windows/macOS 系统代理 HTTP `CONNECT` 隧道、流式局部 ASAR 检测、补丁与脚本更新解耦、版本匹配防白屏门禁、双轨备份还原与 `89/89` 组三端 CI 回归守护。
 
 > [下载最新 Release](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/latest) · [快速安装](#快速安装指南) · [核心特性](#核心特性一览) · [社区讨论 (Discussions)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions) · [问题反馈 (Issues)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues)
 
@@ -106,11 +106,11 @@ node localize.js --now # 或无头命令行直接部署
 
 | 维度 | 指标与能力 | 核心亮点 |
 | :--- | :--- | :--- |
-| **全景交互覆盖** | `6,358` 词条 + `769` 组动态规则 | 覆盖新版模式化模型选择器、工作区/本地 Chrome 实时浏览器、项目邀请、组织策略与插件同步、排队拖拽与回退步骤、会话派生（Fork）、新版置顶侧栏与 `Settings Search`、个人 Gemini API 密钥、合并 `Request Review`、5 小时限流、桌面控制视图、PixelBots 与 `Swarm` 多智能体侧栏。 |
+| **全景交互覆盖** | `6,403` 词条 + `770` 组动态规则 | 覆盖新版模式化模型选择器、工作区/本地 Chrome 实时浏览器、项目邀请、组织策略与插件同步、24 小时制自动化日程、排队拖拽与回退步骤、会话派生（Fork）、新版置顶侧栏与 `Settings Search`、个人 Gemini API 密钥、合并 `Request Review`、5 小时限流、桌面控制视图、PixelBots 与 `Swarm` 多智能体侧栏。 |
 | **绝对物理免疫** | 叶子 `TextNode` 级 React 安全 | 严格免疫 Monaco 代码编辑器、10 类文件与目录选择器、Diff 视图、`INPUT`/`TEXTAREA`、用户气泡、AI 回复 Markdown 正文（`[data-markdown-root]`）、HTML 产物评论、模型自定义名、活跃对话列表、项目邀请名、回退摘要、排队正文与侧栏智能体名；模型原名与思考链保持原生英文。 |
 | **极致算力调度** | `168 万次/秒` · 长文 `4.24x` 提速 | 解耦 `src/dictionary.js` 与 `src/dom-translator.js`，前置 `O(1)` 哈希查找、`DYNAMIC_PREFIX_BUCKETS` 首词分桶、`WeakMap` 文本/属性双记忆化与 `longMissCache`、ASCII 纯中文短路、DOM 祖先剪枝、`queueMicrotask` 帧聚合与 `118` 词 `coreWords` 防夹生守卫。 |
-| **安全与轻量打包** | 约 `9.28 MiB` 官方瘦身规格 | 控制中心强制绑定 `127.0.0.1` + 一次性 CSRF 鉴权，支持 Material 3 二态主题、补丁/脚本更新解耦与增量日志轮询；流式局部 ASAR 检测 + 按文件批处理注入 I/O；`--unpack icon.ico` 与 `--unpack-dir` 排除外置解包依赖，零体积膨胀。 |
-| **自动化质量门禁** | `88/88` 组 TDD + 三端 CI | 覆盖长对话零回流、AI 正文隔离、文件目录名与 `v2.40.0` 用户内容防误译、组合句与无障碍标签、主进程沙盒、AST 语法门禁、纯语料导出与 Windows 无 Node 离线桥接验证。 |
+| **安全与轻量打包** | 约 `9.29 MiB` 官方瘦身规格 | 控制中心强制绑定 `127.0.0.1` + 一次性 CSRF 鉴权，支持系统代理/环境变量 HTTP `CONNECT` 端到端 TLS 隧道、Material 3 二态主题、补丁/脚本更新解耦与增量日志轮询；流式局部 ASAR 检测 + 按文件批处理注入 I/O；`--unpack icon.ico` 与 `--unpack-dir` 排除外置解包依赖，零体积膨胀。 |
+| **自动化质量门禁** | `89/89` 组 TDD + 三端 CI | 覆盖长对话零回流、AI 正文隔离、文件目录名与 `v2.40.0` 用户内容防误译、组合句与无障碍标签、代理隧道与主进程沙盒、AST 语法门禁、纯语料导出与 Windows 无 Node 离线桥接验证。 |
 
 ---
 
@@ -142,8 +142,8 @@ node localize.js --apply-only
 
 ```text
 [ 模块化构建层: src/ ]
-  • src/dictionary.js (6,358 零重复词典 + 118 实词库)
-  • src/dom-translator.js (769 组首词分桶动态规则 + 实时翻译引擎)
+  • src/dictionary.js (6,403 零重复词典 + 118 实词库)
+  • src/dom-translator.js (770 组首词分桶动态规则 + 实时翻译引擎)
   • src/build-injection.js & localize.js (按文件批处理注入 I/O 与载荷校验)
   • src/http-security.js & src/backup-utils.js (127.0.0.1 鉴权与流式局部 ASAR 双轨校验)
         │
@@ -180,8 +180,8 @@ node localize.js --apply-only
 
 | 文档 | 语言 | 核心技术要点 |
 | :--- | :--- | :--- |
-| [architecture.md](docs/architecture.md) | 中文 | 基础算力层重构 ($O(1)$ Map 哈希、769 规则首词分桶与 `WeakMap` / `longMissCache` 多级缓存)、DOM 调度层优化 (联合流式正则与祖先剪枝)、菜单兄弟节点防毒化与 React 切片拼合、流式局部 ASAR 检测、批处理注入 I/O、10 类文件目录名与 AI 正文隔离及控制中心增量轮询 |
-| [architecture.en.md](docs/architecture.en.md) | English | Deep engineering breakdown: $O(1)$ precompiled Map lookups, 769-rule first-token bucketing, `WeakMap` & `longMissCache` multi-tier caching, DOM ancestor pruning, sibling-stack anti-poisoning, streaming ASAR detection, batched injection I/O, 10-surface file/dir & AI body immunity, and incremental log polling |
+| [architecture.md](docs/architecture.md) | 中文 | 基础算力层重构 ($O(1)$ Map 哈希、770 规则首词分桶与 `WeakMap` / `longMissCache` 多级缓存)、DOM 调度层优化 (联合流式正则与祖先剪枝)、菜单兄弟节点防毒化与 React 切片拼合、流式局部 ASAR 检测、批处理注入 I/O、零依赖系统代理 HTTP `CONNECT` 隧道、10 类文件目录名与 AI 正文隔离及控制中心增量轮询 |
+| [architecture.en.md](docs/architecture.en.md) | English | Deep engineering breakdown: $O(1)$ precompiled Map lookups, 770-rule first-token bucketing, `WeakMap` & `longMissCache` multi-tier caching, DOM ancestor pruning, sibling-stack anti-poisoning, streaming ASAR detection, batched injection I/O, zero-dependency system proxy HTTP `CONNECT` tunneling, 10-surface file/dir & AI body immunity, and incremental log polling |
 
 ---
 
@@ -189,6 +189,7 @@ node localize.js --apply-only
 
 以下仅展示近期主要版本摘要；`v2.34.0` 及更早历史版本的完整更新记录与底层演进细节，请参阅 [CHANGELOG.md](CHANGELOG.md)（英文版见 [CHANGELOG.en.md](CHANGELOG.en.md)）：
 
+- **[Unreleased (master)](CHANGELOG.md#unreleased-master)** (2026-12-13)：修复 Issue #160（新增零依赖 `src/proxy-https.js`，支持 `HTTPS_PROXY`/`HTTP_PROXY` 及 Windows/macOS 系统代理 HTTP `CONNECT` 端到端 TLS 隧道），整合 PR #159（`@Muzhen2000`，修复 macOS `v2.40.0` `--launch-signed` 本地 `http://127.0.0.1` 协议超时）与 PR #158（`@renayorha`，补齐 45 条 `v2.40.0` 词条、修复设置搜索改搜按钮 3 处 BUG 并升级 24 小时制自动化日程；当前 `master` `6,403` 词条、`9.29 MiB`、89/89 全绿）。
 - **[v2.40.0](CHANGELOG.md#v2400-2026-12-12)** (2026-12-12)：全面适配官方 `v2.40.0` 大版本并整合 PR #139（`@Justin-Mai`）、PR #153（`@liominsb`）与精选 PR #156（`@renayorha`）——适配主进程 `customWindowControls.js` / `BODY_BUTTON_LABELS` / `SERVER_TOO_OLD` 重构，补齐模式化模型选择器、工作区/本地 Chrome 实时浏览器、项目邀请、插件同步、排队/回退与 10 项新用户内容防误译护盾，修复 `artifact-review-popup` 复数残余 `s`，叠加流式局部 ASAR 检测、`769` 规则首词分桶（长文 `4.24x` 提速）与控制中心补丁/脚本更新解耦（`6,358` 词条、`9.28 MiB`、88/88 全绿）。
 - **[v2.39.0](CHANGELOG.md#v2390-2026-12-08)** (2026-12-08)：全面适配官方 `v2.39.0` 大版本并整合 PR #136/#137/#143/#144（`@liominsb`），修复主进程 3 处托盘锚点与 `icon.ico` 外置打包、退役旧侧栏拖拽劫持并修复 `N% used` / 5 小时限流 / 菜单组合句误拼等回归，新增 10 类文件目录名与新界面防误译保护、Settings Search 通用面包屑与中文联想胶囊、Material 3 纯二态控制中心及全量新界面词条（`6,226` 词条、`8.84 MiB`、87/87 全绿）。
 - **[v2.38.0.1](CHANGELOG.md#v23801-2026-12-06)** (2026-12-06)：整合 PR #127~#135（`@12cjn` / `@yanhualengleng` / `@angel12538` / `@renayorha`），修正上下文窗口 `Free -> 剩余` 与 `Orchestrator Model -> 编排器模型`，补齐引导页、扩展市场、MCP 搜索空态防误翻与会话无障碍标签，新增 `npm run build:ready`（`5,895` 词条、`8.56 MiB`、84/84 全绿）。

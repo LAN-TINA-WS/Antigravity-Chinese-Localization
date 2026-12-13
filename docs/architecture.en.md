@@ -21,7 +21,7 @@ This document is dedicated to developers and contributors interested in the inne
         ┌───────────┴───────────┐
         ▼                       ▼
   [ Compute: Buckets & Caches ]  [ Scheduling: Microtasks & Pruning ]
-  • Map O(1) + 769-rule buckets  • Unified word-boundary regex (CORE_WORDS_UNION_REGEX)
+  • Map O(1) + 770-rule buckets  • Unified word-boundary regex (CORE_WORDS_UNION_REGEX)
   • ASCII bypass + LRU/longMiss  • Ancestor Pruning (eliminates O(N^2) deep recursions)
   • WeakMap text & attr caching  • queueMicrotask high-fidelity frame scheduling
         │                       │
@@ -42,7 +42,7 @@ This document is dedicated to developers and contributors interested in the inne
 In dynamic AI workstation workflows, a single UI render may involve thousands of text nodes. Excessive overhead in the localization engine would block the browser main thread and cause visible frame drops.
 
 ### 1. Precompiled Map Hash Lookups
-- **Legacy Issue**: Previous community versions iterated over the entire dictionary (originally 1,300+ keys, now `6,358` keys) via `for...in` loops on misses, degrading lookup complexity to $O(N)$.
+- **Legacy Issue**: Previous community versions iterated over the entire dictionary (originally 1,300+ keys, now `6,403` keys) via `for...in` loops on misses, degrading lookup complexity to $O(N)$.
 - **Solution**: At startup, all zero-duplicate keys are compiled into `lowerDictionary = new Map()`. Lookups execute via `dictionary[core] || lowerDictionary.get(core.toLowerCase())`, reducing lookup time strictly to $O(1)$.
 
 ### 2. ASCII Short-Circuit (Fast Path)
@@ -63,9 +63,9 @@ In dynamic AI workstation workflows, a single UI render may involve thousands of
   - `longMissCache`: hashes `513–4,096` char unmatched paragraphs with FNV-1a-32 into a bounded `256`-entry `Set`, keeping long conversation text from re-running the full dynamic rule pipeline.
 
 ### 4. First-Token Dynamic Rule Bucketing & Order-Preserving Merge (`DYNAMIC_PREFIX_BUCKETS`, PR #139)
-- **Linear Scan Bottleneck**: As upstream coverage grew to **`769` dynamic rules**, testing every unmatched English sentence linearly caused hundreds of wasted regex evaluations and double `.test()` + `.replace()` overhead on hits.
-- **First-Token Buckets + Two-Pointer Priority Merge**: At startup, `DYNAMIC_RULES` (`769` entries) are indexed into:
-  - `DYNAMIC_PREFIX_BUCKETS`: **`685` rules** keyed by leading token / prefix feature;
+- **Linear Scan Bottleneck**: As upstream coverage grew to **`770` dynamic rules**, testing every unmatched English sentence linearly caused hundreds of wasted regex evaluations and double `.test()` + `.replace()` overhead on hits.
+- **First-Token Buckets + Two-Pointer Priority Merge**: At startup, `DYNAMIC_RULES` (`770` entries) are indexed into:
+  - `DYNAMIC_PREFIX_BUCKETS`: **`686` rules** keyed by leading token / prefix feature;
   - `DYNAMIC_WILDCARD_RULES`: **`84` fallback rules** without a fixed prefix;
   - At runtime, a two-pointer merge walks the matched prefix bucket and wildcard list strictly by declaration `order` while computing replacements in a single match pass — preserving exact sequential semantics (`0` diffs across 12,102 verification samples) while sharply shrinking candidate rules.
 
@@ -153,6 +153,7 @@ To prevent password managers (1Password, Bitwarden, etc.) from falsely recognizi
 - **Loopback Security & Material 3 UI**: Strictly binds the Control Center to `127.0.0.1` with a per-process CSRF token (including `DELETE /api/release-download` same-origin/CSRF checks and `409` active-download guard), Material 3 layout, GitHub API fallback channel, and non-persistent OS-following 2-state theme toggle.
 - **Patch/Script Update Decoupling & UI State Consistency**: `/api/status` uses TOCTOU-safe bounded LRU `getAsarSha256Cached` (pre/post `lstat` verification + symlink rejection) in `src/backup-utils.js` to return `installedSha256` / `installedReleaseTag` / `installedCacheId`, pairing with `/api/check-release` (`patchHasUpdate` vs `controlCenterHasUpdate`), `baseClientVersion` filtering, and passive download reconciliation to keep UI states consistent across page refreshes.
 - **Incremental Log Polling**: `/api/logs?since=&gen=` fetches only new sequence entries with a process-unique `logGeneration` token to prevent stale sequence mismatch across restarts, pausing automatically when the tab is hidden (`visibilitychange`).
+- **Zero-Dependency System/Env Proxy HTTP `CONNECT` Tunneling (Issue #160)**: `src/proxy-https.js` supplies automatic proxy resolution for `release-manager.js` (`HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` + `NO_PROXY`, falling back to Windows Registry `Internet Settings` and macOS `scutil --proxy` with a 15s cache), establishing native `http.request({ method: 'CONNECT' })` tunnels followed by end-to-end `tls.connect({ rejectUnauthorized: true })` with strict credential isolation.
 - **Streaming Partial ASAR Fingerprinting**: `asar-version.js` exports `readAsarHeader` / `resolveAsarEntry`, and `src/backup-utils.js` centralizes `isLocalizedAsar` (shared by `auto-restore.js` and `package-installer.js`) to read only target slices of `dist/preload.js` and `dist/ideInstall/wizardPreload.js` by header offset with a 256 KiB sliding-window fallback.
 
 ---

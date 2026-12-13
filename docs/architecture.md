@@ -21,7 +21,7 @@
         ┌───────────┴───────────┐
         ▼                       ▼
   [ 算力层: 分桶哈希与多级缓存 ]   [ 调度层: 微任务与剪枝 ]
-  • Map O(1) + 769 规则首词分桶    • 联合词边界流式正则 (CORE_WORDS_UNION_REGEX)
+  • Map O(1) + 770 规则首词分桶    • 联合词边界流式正则 (CORE_WORDS_UNION_REGEX)
   • ASCII 短路 + LRU / longMiss    • DOM 树祖先剪枝 (消灭 O(N^2) 嵌套递归)
   • WeakMap 文本/属性双记忆化      • queueMicrotask 高保真帧聚合调度
         │                       │
@@ -42,7 +42,7 @@
 在复杂的 AI 工作台交互中，单次页面重绘可能涉及数千个 DOM 文本节点。若汉化引擎开销过大，将直接抢占浏览器渲染主线程，造成掉帧与卡顿。
 
 ### 1. 预编译 Map 哈希索引
-- **传统实现痛点**：社区旧版在主字典未直接命中时，通过 `for...in` 循环遍历全字典（早期 1,300+ 项，现已扩充至 `6,358` 项）进行小写不区分大小写匹配，导致单次查表算法复杂度退化为 $O(N)$；
+- **传统实现痛点**：社区旧版在主字典未直接命中时，通过 `for...in` 循环遍历全字典（早期 1,300+ 项，现已扩充至 `6,403` 项）进行小写不区分大小写匹配，导致单次查表算法复杂度退化为 $O(N)$；
 - **重构方案**：在引擎初始化阶段建立 `lowerDictionary = new Map()`，将全量零重复词典预编译入哈希表。查找时通过 `dictionary[core] || lowerDictionary.get(core.toLowerCase())` 瞬间获取译文，算法复杂度强制收敛为标准的 $O(1)$。
 
 ### 2. ASCII 纯中文极速短路 (Fast Short-Circuit)
@@ -63,9 +63,9 @@
   - `longMissCache`：针对 `513 ~ 4,096` 字符的未命中英文长段落，以 FNV-1a-32 摘要存入 `256` 槽位有界 `Set`，避免超长对话内容反复穿过全量动态规则管线。
 
 ### 4. 动态规则首词分桶与严格顺序归并 (`DYNAMIC_PREFIX_BUCKETS`, PR #139)
-- **顺序扫描痛点**：随着官方版本持续迭代，动态模板规则已增长至 **`769` 条**；若对每段未命中英文逐条串行执行 `.test()` 与 `.replace()`，既会触发数百次无效正则扫描，也会在命中时重复跑两遍正则。
-- **首词索引 + 双指针原序归并**：引擎在初始化时将 `DYNAMIC_RULES`（`769` 条）编译为两张索引结构：
-  - `DYNAMIC_PREFIX_BUCKETS`：提取首词/前缀特征覆盖 **`685` 条**规则，查询时仅取出当前文本首词对应的候选桶；
+- **顺序扫描痛点**：随着官方版本持续迭代，动态模板规则已增长至 **`770` 条**；若对每段未命中英文逐条串行执行 `.test()` 与 `.replace()`，既会触发数百次无效正则扫描，也会在命中时重复跑两遍正则。
+- **首词索引 + 双指针原序归并**：引擎在初始化时将 `DYNAMIC_RULES`（`770` 条）编译为两张索引结构：
+  - `DYNAMIC_PREFIX_BUCKETS`：提取首词/前缀特征覆盖 **`686` 条**规则，查询时仅取出当前文本首词对应的候选桶；
   - `DYNAMIC_WILDCARD_RULES`：收容 **`84` 条**跨前缀通配规则；
   - 执行期用双指针按原始声明索引 `order` 严格归并两条有序链表，同时改为单次匹配直接构造结果，彻底消灭重复 `.test()` + `.replace()` 双正则执行，在保持与原串行语义 100% 等价（12,102 组样本校验 **`0` 差异**）的前提下大幅裁剪候选集。
 
@@ -155,6 +155,7 @@
 - **回环鉴权与 Material 3 界面**：控制中心强制绑定 `127.0.0.1` + 进程级一次性 CSRF Token（含 `DELETE /api/release-download` 同源与活跃下载 `409` 门禁）；采用 Material 3 界面布局、GitHub API 限流降级通道与纯二态跟随系统主题。
 - **补丁/脚本更新分离与 UI 状态一致性**：`/api/status` 借助 `src/backup-utils.js` 的 TOCTOU 安全有界 LRU `getAsarSha256Cached`（计算前后 `lstat` 核验并拒绝符号链接）返回 `installedSha256` / `installedReleaseTag` / `installedCacheId`，与 `/api/check-release` 的 `patchHasUpdate` / `controlCenterHasUpdate` 协同按客户端基线版本（`baseClientVersion`）隔离跨版本提示，配合被动下载对账消除刷新后状态错乱。
 - **增量序号日志轮询**：`/api/logs?since=&gen=` 仅拉取增量日志条目并携带进程唯一 `logGeneration` 防止重启后序号错位，标签页失活隐藏（`visibilitychange`）时自动暂停轮询。
+- **零依赖系统代理与环境变量 HTTP `CONNECT` 隧道（Issue #160）**：`src/proxy-https.js` 为 `release-manager.js` 提供自动代理发现（优先读取 `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` 并遵守 `NO_PROXY`，回落读取 Windows 注册表 `Internet Settings` 与 macOS `scutil --proxy` 且带 15 秒缓存），通过原生 `http.request({ method: 'CONNECT' })` 建立隧道后再执行 `tls.connect({ rejectUnauthorized: true })` 严格保持端到端证书校验与凭据隔离。
 - **流式局部 ASAR 指纹检测**：`asar-version.js` 导出 `readAsarHeader` / `resolveAsarEntry`，`src/backup-utils.js` 的 `isLocalizedAsar` 优先按 ASAR 头部偏移精准读取 `dist/preload.js` 与 `dist/ideInstall/wizardPreload.js` 局部切片（异常时自动回退 256 KiB 滑动窗口扫描），由 `auto-restore.js` 与 `package-installer.js` 统一复用，消除全文件整包读入内存的开销。
 
 ---
