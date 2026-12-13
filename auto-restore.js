@@ -236,8 +236,11 @@ async function executeAutoRestore({
   let remoteError = '';
 
   if (fetchRemote && !candidatePatch && appNorm && (!patch || patchNorm !== appNorm)) {
-    if (releaseManager && typeof releaseManager.fetchReleaseForVersion === 'function') {
-      remoteAttempted = true;
+    remoteAttempted = true;
+    if (!releaseManager || typeof releaseManager.fetchReleaseForVersion !== 'function') {
+      remoteStatus = 'FETCH_FAILED';
+      remoteError = '未提供可用的云端发布管理器';
+    } else {
       try {
         const fetched = await releaseManager.fetchReleaseForVersion(status.appVersion, {
           maxPages: maxRemotePages,

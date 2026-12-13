@@ -329,7 +329,7 @@ function matchesTargetVersion(release, targetVersion) {
   if (normTarget.includes('-')) {
     return normTag === normTarget;
   }
-  if (release.prerelease) return false;
+  if (release.prerelease || normTag.includes('-')) return false;
   if (normTag === normTarget) return true;
   const targetBase = baseClientVersion(normTarget);
   const tagBase = baseClientVersion(normTag);

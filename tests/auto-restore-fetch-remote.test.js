@@ -251,11 +251,12 @@ test('fetchRemote 优先匹配同基线客户端的最新修订版 Release（如
   const revBytes = packedLocalized('2.41.0', 'hotfix-1');
   const baseBytes = packedLocalized('2.41.0', 'base');
   const preRelease = makeRelease(412, packedLocalized('2.41.0', 'beta'), { tag: 'v2.41.0-beta.1', prerelease: true });
+  const unlabeledPreRelease = makeRelease(413, packedLocalized('2.41.0', 'rc'), { tag: 'v2.41.0.1-rc.1', prerelease: false });
   const revRelease = makeRelease(411, revBytes, { tag: 'v2.41.0.1' });
   const baseRelease = makeRelease(410, baseBytes, { tag: 'v2.41.0' });
 
   const env = await createEnv(t, (req, res) => {
-    if (req.url === `${API}?per_page=20&page=1`) return sendJson(res, [preRelease, revRelease, baseRelease]);
+    if (req.url === `${API}?per_page=20&page=1`) return sendJson(res, [preRelease, unlabeledPreRelease, revRelease, baseRelease]);
     if (req.url === `${API}/411`) return sendJson(res, revRelease);
     if (req.url.endsWith('/v2.41.0.1/app.asar.ready')) {
       res.writeHead(200, { 'Content-Length': revBytes.length });
