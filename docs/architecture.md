@@ -156,6 +156,7 @@
 - **补丁/脚本更新分离与 UI 状态一致性**：`/api/status` 借助 `src/backup-utils.js` 的 TOCTOU 安全有界 LRU `getAsarSha256Cached`（计算前后 `lstat` 核验并拒绝符号链接）返回 `installedSha256` / `installedReleaseTag` / `installedCacheId`，与 `/api/check-release` 的 `patchHasUpdate` / `controlCenterHasUpdate` 协同按客户端基线版本（`baseClientVersion`）隔离跨版本提示，配合被动下载对账消除刷新后状态错乱。
 - **增量序号日志轮询**：`/api/logs?since=&gen=` 仅拉取增量日志条目并携带进程唯一 `logGeneration` 防止重启后序号错位，标签页失活隐藏（`visibilitychange`）时自动暂停轮询。
 - **零依赖系统代理与环境变量 HTTP `CONNECT` 隧道（Issue #160）**：`src/proxy-https.js` 为 `release-manager.js` 提供自动代理发现（优先读取 `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` 并遵守 `NO_PROXY`，回落读取 Windows 注册表 `Internet Settings` 与 macOS `scutil --proxy` 且带 15 秒缓存），通过原生 `http.request({ method: 'CONNECT' })` 建立隧道后再执行 `tls.connect({ rejectUnauthorized: true })` 严格保持端到端证书校验与凭据隔离。
+- **一键恢复显式云端拉取闭环（Issue #154）**：保持 `node localize.js --auto-restore` 默认纯离线行为不变，通过显式开关 `--auto-restore --fetch-remote` 复用 `release-manager.js` 导出的无 HTTP 依赖方法（`listReleases` / `downloadReleaseById` / `fetchReleaseForVersion`）自动继承上述代理隧道、403/429 网页降级、128 MB 限制、SHA-256 校验与 `withCachedFile` 二次版本核验；若云端未适配、校验异常或处于离线状态，仍严格保持退出码 `2` 安全拦截，绝不跨版本覆盖。
 - **流式局部 ASAR 指纹检测**：`asar-version.js` 导出 `readAsarHeader` / `resolveAsarEntry`，`src/backup-utils.js` 的 `isLocalizedAsar` 优先按 ASAR 头部偏移精准读取 `dist/preload.js` 与 `dist/ideInstall/wizardPreload.js` 局部切片（异常时自动回退 256 KiB 滑动窗口扫描），由 `auto-restore.js` 与 `package-installer.js` 统一复用，消除全文件整包读入内存的开销。
 
 ---

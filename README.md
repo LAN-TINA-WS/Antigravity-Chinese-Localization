@@ -54,10 +54,11 @@ Antigravity 深度汉化与高性能本地化补丁程序
 - **进程与回滚**：安装前提醒保存编辑并等待所有 Antigravity 及语言服务进程彻底退出；停止失败则中止替换，替换失败自动回滚本次备份。备份按 SHA-256 去重且当前文件一致时自动跳过重复操作；“设置与维护”内仍保留本地脚本注入流程。
 - **终端无头部署与语料导出**：
   ```bash
-  node localize.js --auto-restore   # 官方更新后自动校验并恢复汉化
-  node localize.js --check-status   # 查看客户端与本地补丁匹配状态
-  node localize.js --now            # 全量重新打包并部署
-  npm run export:i18n               # 导出纯 MIT 中文语料包至 dist/i18n-corpus
+  node localize.js --auto-restore                  # 官方更新后纯离线校验并恢复汉化
+  node localize.js --auto-restore --fetch-remote   # 本地未命中时按需拉取并校验云端匹配 Release
+  node localize.js --check-status                  # 查看客户端与本地补丁匹配状态
+  node localize.js --now                           # 全量重新打包并部署
+  npm run export:i18n                              # 导出纯 MIT 中文语料包至 dist/i18n-corpus
   ```
 
 </details>
@@ -122,8 +123,11 @@ node localize.js --now # 或无头命令行直接部署
 # 立即执行汉化并静默退出（不启动 Web 界面）
 node localize.js --now
 
-# 官方更新后自动检查并恢复汉化（版本不兼容时自动拦截，退出码 2）
+# 官方更新后自动检查并恢复汉化（默认纯离线，版本不兼容时自动拦截，退出码 2）
 node localize.js --auto-restore
+
+# 官方更新后自动恢复；本地无匹配版本时按需查询并 SHA-256 校验云端匹配 Release（未适配/校验失败/离线仍以退出码 2 拦截）
+node localize.js --auto-restore --fetch-remote
 
 # 查看安装路径、客户端版本、汉化状态与可用补丁
 node localize.js --check-status
@@ -132,7 +136,7 @@ node localize.js --check-status
 node localize.js --apply-only
 ```
 
-> **参数白名单**：`localize.js` 接受上述参数及 macOS 的 `--launch-signed`。传入其它参数（包括旧版文档里曾出现、但从未实现的 `--restore`、`--extract-only`、`--pack-only`）会立即报错并以退出码 `1` 结束，不会再静默启动 Web 面板。
+> **参数白名单**：`localize.js` 接受上述参数（`--fetch-remote` 须配合 `--auto-restore` 使用）及 macOS 的 `--launch-signed`。传入其它参数（包括旧版文档里曾出现、但从未实现的 `--restore`、`--extract-only`、`--pack-only`）或单独传入 `--fetch-remote` 会立即报错并以退出码 `1` 结束，不会再静默启动 Web 面板。
 
 ---
 

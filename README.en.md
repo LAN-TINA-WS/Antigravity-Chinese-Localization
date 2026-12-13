@@ -52,10 +52,11 @@ Help me install the Chinese localization patch from https://github.com/antigravi
 - **Process Safety & Rollback**: Stops running Antigravity and language-server instances and verifies exit before swapping files; failed stops abort safely and failed replacements roll back from the verified backup. Backups are deduplicated by SHA-256 and identical files skip replacement.
 - **Headless CLI & Pure Corpus Export**:
   ```bash
-  node localize.js --auto-restore   # Verify and restore localization after updates
-  node localize.js --check-status   # Inspect client version and patch status
-  node localize.js --now            # Full repack and deployment
-  npm run export:i18n               # Export pure MIT zh-CN corpus to dist/i18n-corpus
+  node localize.js --auto-restore                  # Offline verify & restore localization after updates
+  node localize.js --auto-restore --fetch-remote   # Opt-in fetch & SHA-256 verify matching cloud Release
+  node localize.js --check-status                  # Inspect client version and patch status
+  node localize.js --now                           # Full repack and deployment
+  npm run export:i18n                              # Export pure MIT zh-CN corpus to dist/i18n-corpus
   ```
 
 </details>
@@ -120,8 +121,11 @@ node localize.js --now # Or deploy directly via headless CLI
 # Execute localization immediately and exit
 node localize.js --now
 
-# Re-check and re-apply after an official update (exits 2 on version mismatch)
+# Re-check and re-apply after an official update (offline by default; exits 2 on version mismatch)
 node localize.js --auto-restore
+
+# Opt-in remote fetch when no local matching patch exists (verifies SHA-256 & version; exits 2 if unadapted/failed/offline)
+node localize.js --auto-restore --fetch-remote
 
 # Show install path, client version, localization state and available patches
 node localize.js --check-status
@@ -130,7 +134,7 @@ node localize.js --check-status
 node localize.js --apply-only
 ```
 
-> **Argument whitelist**: `localize.js` accepts the flags above and macOS-only `--launch-signed`. Any other argument — including `--restore`, `--extract-only` and `--pack-only`, which older docs listed but were never implemented — now fails immediately with exit code `1` instead of silently starting the web dashboard.
+> **Argument whitelist**: `localize.js` accepts the flags above (`--fetch-remote` must be combined with `--auto-restore`) and macOS-only `--launch-signed`. Any other argument — including `--restore`, `--extract-only` and `--pack-only`, which older docs listed but were never implemented — or standalone `--fetch-remote` fails immediately with exit code `1` instead of silently starting the web dashboard.
 
 ---
 

@@ -3204,7 +3204,7 @@ function probeExistingLocalizerService(port) {
 }
 
 // 命令行参数白名单校验（issue #40，仅直接 CLI 执行时校验，避免 require('./localize') 被宿主参数中断）
-const KNOWN_CLI_FLAGS = ['--apply-only', '--auto-restore', '--check-status', '--now', '--launch-signed'];
+const KNOWN_CLI_FLAGS = ['--apply-only', '--auto-restore', '--check-status', '--fetch-remote', '--now', '--launch-signed'];
 
 if (require.main === module) {
   const cliArgs = process.argv.slice(2);
@@ -3221,8 +3221,16 @@ if (require.main === module) {
     console.error('如需启动 Web 管理面板，请不带任何参数运行: node localize.js');
     process.exit(1);
   }
+  const hasFetchRemote = process.argv.includes('--fetch-remote');
+  if (hasFetchRemote && !process.argv.includes('--auto-restore')) {
+    console.error('[参数错误] --fetch-remote 必须配合 --auto-restore 使用。');
+    console.error('用法: node localize.js --auto-restore --fetch-remote');
+    process.exit(1);
+  }
   const matchedKnownFlags = cliArgs.filter((arg) => KNOWN_CLI_FLAGS.includes(arg));
-  if (matchedKnownFlags.length > 1) {
+  const matchedModeFlags = matchedKnownFlags.filter((arg) => arg !== '--fetch-remote');
+  const fetchRemoteCount = matchedKnownFlags.filter((arg) => arg === '--fetch-remote').length;
+  if (matchedModeFlags.length > 1 || fetchRemoteCount > 1) {
     console.error(`[参数错误] 不能同时组合多个运行模式参数: ${matchedKnownFlags.join(', ')}`);
     console.error(`可用参数: ${KNOWN_CLI_FLAGS.join(' | ')}`);
     process.exit(1);
@@ -3256,6 +3264,9 @@ if (require.main === module) {
       console.log('=======================================================');
       console.log('  Antigravity 2.0 汉化自动恢复程序 (官方更新后自动检查)');
       console.log('=======================================================\n');
+      if (hasFetchRemote) {
+        console.log('[模式] 已开启 --fetch-remote：本地未命中匹配版本时将自动查询并校验云端匹配 Release。\n');
+      }
       const defaultAppDir = getAppDir(getHostUsername(), true, '');
       const result = await executeAutoRestore({
         appDir: defaultAppDir,
@@ -3265,6 +3276,7 @@ if (require.main === module) {
         isAppRunning: isAppRunningStrict,
         stopProcesses: killApp,
         forceStop: true,
+        fetchRemote: hasFetchRemote,
       });
       console.log(result.message);
       if (result.success) {
@@ -3274,8 +3286,12 @@ if (require.main === module) {
           console.log('\n[状态正常] 客户端运行正常，无需重复操作。');
         }
         process.exit(0);
-      } else if (result.code === 'VERSION_MISMATCH') {
-        console.error('\n[版本警告] 发现官方版本更新，本地暂无兼容补丁。');
+      } else if (result.code === 'VERSION_MISMATCH' || result.code === 'REMOTE_FETCH_FAILED') {
+        console.error(
+          hasFetchRemote
+            ? '\n[版本警告] 未获取到严格匹配的兼容补丁，已安全拦截。'
+            : '\n[版本警告] 发现官方版本更新，本地暂无兼容补丁。'
+        );
         process.exit(2);
       } else {
         console.error('\n[失败] 自动恢复汉化未能完成。');
