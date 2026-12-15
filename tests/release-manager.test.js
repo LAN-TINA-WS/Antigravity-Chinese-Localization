@@ -968,3 +968,49 @@ test('http-security enforces expectedPort when port is omitted/empty and require
     () => verifySameOriginAndToken({ headers: { host: '127.0.0.1:3388', origin: 'http://127.0.0.1:3388' } }, { expectedPort: 3388 })
   );
 });
+
+test('Atom web fallback htmlToMarkdown preserves headings, lists, blockquotes, code, tables and safe links', async t => {
+  const bytes = Buffer.from('atom markdown payload');
+  const digest = sha256(bytes);
+  const htmlBody = [
+    '<h1>v2.40.0 发布说明</h1>',
+    '<p>适配 <strong><code>app.asar</code></strong>、<b>粗体</b>、<i>斜体</i>、<s>删除</s> 与 <a href="/antigravity-cn-community/Antigravity-Chinese-Localization/pull/153">#153</a>，<a href="javascript:alert(1)">忽略危险协议</a>。</p>',
+    '<blockquote><p>重点提示：保留 <code>language_server</code> 兼容。</p></blockquote>',
+    '<ul><li>外层项目<ul><li>内层子项</li></ul></li><li><input type="checkbox" checked> 已完成</li></ul>',
+    '<pre><code>const a = 1 &lt; 2;\nconsole.log(a);</code></pre>',
+    '<table><thead><tr><th>文件</th><th>校验</th></tr></thead><tbody><tr><td><code>app.asar.ready</code></td><td>A | B</td></tr></tbody></table>'
+  ].join('');
+  const atomXml = `<feed><entry>
+    <updated>2026-12-12T00:00:00Z</updated>
+    <link rel="alternate" href="https://github.com/${REPO}/releases/tag/v2.40.0"/>
+    <title>v2.40.0</title>
+    <content type="html">${htmlBody.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')}</content>
+  </entry></feed>`;
+  const assetsHtml = `<ul><li><a href="/${REPO}/releases/download/v2.40.0/app.asar.ready">app.asar.ready</a><span>sha256:${digest}</span><span>1 KB</span></li></ul>`;
+
+  const f = await fixture(t, (req, res) => {
+    if (req.headers['x-test-host'] === 'api.github.com') {
+      res.writeHead(403, { 'x-ratelimit-remaining': '0' });
+      return res.end(JSON.stringify({ message: 'API rate limit exceeded' }));
+    }
+    if (req.url === `/${REPO}/releases.atom`) return res.end(atomXml);
+    if (req.url === `/${REPO}/releases/expanded_assets/v2.40.0`) return res.end(assetsHtml);
+    res.writeHead(404);
+    res.end();
+  });
+
+  const listed = await f.call('/api/releases?page=1');
+  assert.equal(listed.status, 200);
+  const body = listed.body.releases[0].body;
+  assert.match(body, /^# v2\.40\.0 发布说明/m);
+  assert.match(body, /\*\*`app\.asar`\*\*/);
+  assert.ok(body.includes('**粗体**、*斜体*、~~删除~~'));
+  assert.ok(body.includes('[#153](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/pull/153)'));
+  assert.equal(body.includes('javascript:'), false);
+  assert.ok(body.includes('忽略危险协议'));
+  assert.match(body, /^> 重点提示：保留 `language_server` 兼容。$/m);
+  assert.match(body, /^- 外层项目\n {2}- 内层子项$/m);
+  assert.match(body, /^- \[x\] 已完成$/m);
+  assert.ok(body.includes('```\nconst a = 1 < 2;\nconsole.log(a);\n```'));
+  assert.ok(body.includes('| 文件 | 校验 |\n| --- | --- |\n| `app.asar.ready` | A \\| B |'));
+});

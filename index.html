@@ -399,6 +399,14 @@ body.anim-ready .view.active .stagger:nth-child(3) { animation-delay: 80ms; }
   content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--blue);
   margin-top: 7px; flex-shrink: 0; opacity: .75;
 }
+.changelog-txt { flex: 1; min-width: 0; word-break: break-word; }
+.changelog-txt strong { color: var(--ink); font-weight: 600; }
+.changelog-txt code {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px;
+  padding: 1px 5px; border-radius: 5px; background: var(--sheet); border: 1px solid var(--line); color: var(--ink);
+}
+.changelog-txt a { color: var(--blue); text-decoration: none; font-weight: 500; }
+.changelog-txt a:hover { text-decoration: underline; }
 .panel-foot {
   margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line);
   display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink-3);
@@ -475,9 +483,67 @@ body.anim-ready .view.active .stagger:nth-child(3) { animation-delay: 80ms; }
 .rel-card.expanded .rel-notes-wrap { grid-template-rows: 1fr; }
 .rel-notes-wrap > div { overflow: hidden; }
 .rel-notes {
-  margin: 12px 0 0; padding: 12px 14px; border-radius: 14px; background: var(--sheet);
-  border: 1px solid var(--line); font-size: 13px; line-height: 1.7; color: var(--ink-2); white-space: pre-wrap; word-break: break-word;
+  margin: 12px 0 0; padding: 14px 16px; border-radius: 14px; background: var(--sheet);
+  border: 1px solid var(--line); font-size: 13px; line-height: 1.65; color: var(--ink-2); word-break: break-word;
 }
+.rel-card.featured .rel-notes { background: var(--tonal); }
+.rel-notes > :first-child { margin-top: 0; }
+.rel-notes > :last-child { margin-bottom: 0; }
+.rel-notes .md-h1, .rel-notes .md-h2, .rel-notes .md-h3, .rel-notes .md-h4 {
+  color: var(--ink); font-weight: 600; line-height: 1.4; margin: 14px 0 6px;
+}
+.rel-notes .md-h1 { font-size: 16px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.rel-notes .md-h2 { font-size: 15px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+.rel-notes .md-h3 { font-size: 14px; }
+.rel-notes .md-h4 { font-size: 13px; }
+.rel-notes p { margin: 8px 0; }
+.rel-notes strong { color: var(--ink); font-weight: 600; }
+.rel-notes del { opacity: .72; }
+.rel-notes ul, .rel-notes ol { margin: 6px 0 10px; padding-left: 20px; }
+.rel-notes li { margin: 4px 0; }
+.rel-notes li > ul, .rel-notes li > ol { margin: 4px 0 4px; }
+.rel-notes blockquote {
+  margin: 10px 0; padding: 8px 12px; border-left: 3px solid var(--blue);
+  border-radius: 0 10px 10px 0; background: var(--tonal); color: var(--ink-2);
+}
+.rel-card.featured .rel-notes blockquote { background: var(--sheet); }
+.rel-notes blockquote > :first-child { margin-top: 0; }
+.rel-notes blockquote > :last-child { margin-bottom: 0; }
+.rel-notes hr.md-hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
+.rel-notes code {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px;
+  padding: 1px 5px; border-radius: 5px; background: var(--tonal); border: 1px solid var(--line); color: var(--ink);
+}
+.rel-card.featured .rel-notes code { background: var(--sheet); }
+.rel-notes pre.md-pre {
+  margin: 10px 0; padding: 10px 12px; border-radius: 10px; background: var(--tonal);
+  border: 1px solid var(--line); overflow-x: auto; line-height: 1.5;
+}
+.rel-card.featured .rel-notes pre.md-pre { background: var(--sheet); }
+.rel-notes pre.md-pre code { padding: 0; border: 0; background: transparent; font-size: 12px; white-space: pre; }
+.rel-notes a { color: var(--blue); text-decoration: none; font-weight: 500; }
+.rel-notes a:hover { text-decoration: underline; }
+.rel-notes .md-check {
+  display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px;
+  margin-right: 6px; border-radius: 4px; border: 1px solid var(--line-2);
+  font-size: 10px; line-height: 1; vertical-align: -1px; color: var(--ink-3);
+}
+.rel-notes .md-check.checked { background: var(--green-soft); border-color: var(--green); color: var(--green); font-weight: 700; }
+.rel-notes .md-empty { margin: 0; color: var(--ink-3); }
+.rel-notes .md-table-wrap {
+  margin: 10px 0; overflow-x: auto; border: 1px solid var(--line); border-radius: 10px;
+}
+.rel-notes .md-table { width: 100%; border-collapse: collapse; font-size: 12px; line-height: 1.5; }
+.rel-notes .md-table th, .rel-notes .md-table td {
+  padding: 7px 10px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); text-align: left; vertical-align: top;
+}
+.rel-notes .md-table th:last-child, .rel-notes .md-table td:last-child { border-right: 0; }
+.rel-notes .md-table tr:last-child td { border-bottom: 0; }
+.rel-notes .md-table th { background: var(--tonal); color: var(--ink); font-weight: 600; white-space: nowrap; }
+.rel-card.featured .rel-notes .md-table th { background: var(--sheet); }
+.rel-notes .md-table td:first-child { white-space: nowrap; }
+.rel-notes .md-table td code { word-break: break-all; }
+.rel-notes .md-table td:first-child code { word-break: normal; }
 .rel-foot { margin-top: 10px; display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--ink-3); }
 .rel-foot a { color: var(--blue); text-decoration: none; font-weight: 500; }
 .link-btn {
@@ -547,8 +613,16 @@ body.anim-ready .view.active .stagger:nth-child(3) { animation-delay: 80ms; }
 .footer {
   margin-top: auto; padding-top: 18px; border-top: 1px solid var(--line);
   text-align: center; font-size: 12px; color: var(--ink-3);
-  display: flex; justify-content: center; gap: 8px; flex-wrap: wrap;
+  display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap;
 }
+.footer-link {
+  display: inline-flex; align-items: center; gap: 5px;
+  color: var(--ink-2); text-decoration: none; font-weight: 500;
+  border-radius: 6px; padding: 1px 4px; transition: color .18s var(--ease);
+}
+.footer-link:hover { color: var(--blue); text-decoration: underline; }
+.footer-link:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.footer-link svg.ic { width: 14px; height: 14px; }
 
 /* M3 Modal & Snackbar */
 .modal-bg {
@@ -668,6 +742,7 @@ body.anim-ready .view.active .stagger:nth-child(3) { animation-delay: 80ms; }
   <symbol id="i-del" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></symbol>
   <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 2 1 21h22L12 2zm1 16h-2v-2h2v2zm0-4h-2v-4h2v4z"/></symbol>
+  <symbol id="i-github" viewBox="0 0 24 24"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"/></symbol>
 </svg>
 
 <div class="topbar-wrap">
@@ -959,6 +1034,8 @@ body.anim-ready .view.active .stagger:nth-child(3) { animation-delay: 80ms; }
       <span id="release-local-version">控制中心版本：正在读取…</span>
       <span>·</span><span>备份按 SHA-256 去重保留</span>
       <span>·</span><span>MIT License</span>
+      <span>·</span>
+      <a class="footer-link" id="footer-github-link" href="https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization" target="_blank" rel="noopener noreferrer"><svg class="ic" aria-hidden="true"><use href="#i-github"/></svg><span>GitHub ↗</span></a>
     </footer>
   </main>
 </div>
@@ -998,6 +1075,586 @@ function formatReleaseDate(value) {
   if (!value) return '';
   const d = new Date(value);
   return Number.isFinite(d.getTime()) ? d.toLocaleDateString('zh-CN') : '';
+}
+
+function isSafeHttpUrl(rawUrl) {
+  return /^https?:\/\/[^\s<>"'`\u0000-\u001f]+$/i.test(String(rawUrl || '').trim());
+}
+
+function findClosingBracket(str, openIdx) {
+  let depth = 0;
+  for (let i = openIdx; i < str.length; i++) {
+    const ch = str[i];
+    if (ch === '\\') { i++; continue; }
+    if (ch === '`') {
+      let ticks = 1;
+      while (i + ticks < str.length && str[i + ticks] === '`') ticks++;
+      const endTick = str.indexOf('`'.repeat(ticks), i + ticks);
+      if (endTick !== -1) { i = endTick + ticks - 1; continue; }
+    }
+    if (ch === '[') depth++;
+    else if (ch === ']') {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function parseLinkDestination(str, openParenIdx) {
+  if (str[openParenIdx] !== '(') return null;
+  let i = openParenIdx + 1;
+  while (i < str.length && /\s/.test(str[i])) i++;
+  if (i >= str.length) return null;
+  let url = '';
+  if (str[i] === '<') {
+    const closeAngle = str.indexOf('>', i + 1);
+    if (closeAngle === -1) return null;
+    url = str.slice(i + 1, closeAngle).trim();
+    i = closeAngle + 1;
+  } else {
+    let parenDepth = 0;
+    const start = i;
+    while (i < str.length) {
+      const ch = str[i];
+      if (ch === '\\') { i += 2; continue; }
+      if (ch === '(') parenDepth++;
+      else if (ch === ')') {
+        if (parenDepth === 0) break;
+        parenDepth--;
+      } else if (/\s/.test(ch)) {
+        break;
+      }
+      i++;
+    }
+    url = str.slice(start, i).trim();
+  }
+  while (i < str.length && /\s/.test(str[i])) i++;
+  if (i < str.length && (str[i] === '"' || str[i] === "'")) {
+    const quote = str[i++];
+    while (i < str.length && str[i] !== quote) {
+      if (str[i] === '\\') i++;
+      i++;
+    }
+    if (i < str.length) i++;
+    while (i < str.length && /\s/.test(str[i])) i++;
+  }
+  if (str[i] !== ')') return null;
+  return { url: url.replace(/\\([\\()[\]])/g, '$1'), endIdx: i };
+}
+
+function findInlineClosing(src, startIdx, delim, wordBoundary = false) {
+  const len = delim.length;
+  for (let k = startIdx; k < src.length; k++) {
+    if (src[k] === '\\') { k++; continue; }
+    if (src[k] === '`') {
+      let ticks = 1;
+      while (k + ticks < src.length && src[k + ticks] === '`') ticks++;
+      const endTick = src.indexOf('`'.repeat(ticks), k + ticks);
+      if (endTick !== -1) { k = endTick + ticks - 1; continue; }
+    }
+    if (src.startsWith(delim, k)) {
+      if (len === 1 && src[k + 1] === delim) { k++; continue; }
+      if (k > startIdx && !/\s/.test(src[k - 1])) {
+        if (!wordBoundary || !src[k + len] || !/[A-Za-z0-9_]/.test(src[k + len])) {
+          return k;
+        }
+      }
+    }
+  }
+  return -1;
+}
+
+function appendInlineMarkdown(parent, text, depth = 0) {
+  const src = String(text || '');
+  if (!src) return;
+  if (depth > 6) {
+    parent.appendChild(document.createTextNode(src));
+    return;
+  }
+  let buf = '';
+  const flush = () => {
+    if (buf) {
+      parent.appendChild(document.createTextNode(buf));
+      buf = '';
+    }
+  };
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    // 1. Backslash escape
+    if (ch === '\\' && i + 1 < src.length && /[\\`*_{}[\]()#+\-.!|~]/.test(src[i + 1])) {
+      buf += src[i + 1];
+      i += 2;
+      continue;
+    }
+    // 2. Inline code span
+    if (ch === '`') {
+      let ticks = 1;
+      while (i + ticks < src.length && src[i + ticks] === '`') ticks++;
+      const fence = '`'.repeat(ticks);
+      let searchFrom = i + ticks;
+      let closeIdx = -1;
+      while (searchFrom < src.length) {
+        const cand = src.indexOf(fence, searchFrom);
+        if (cand === -1) break;
+        const after = cand + ticks;
+        if (src[after] !== '`') {
+          closeIdx = cand;
+          break;
+        }
+        searchFrom = after;
+        while (searchFrom < src.length && src[searchFrom] === '`') searchFrom++;
+      }
+      if (closeIdx !== -1) {
+        flush();
+        let codeTxt = src.slice(i + ticks, closeIdx);
+        if (codeTxt.length >= 2 && codeTxt.startsWith(' ') && codeTxt.endsWith(' ') && /[^ ]/.test(codeTxt)) {
+          codeTxt = codeTxt.slice(1, -1);
+        }
+        const codeEl = document.createElement('code');
+        codeEl.textContent = codeTxt;
+        parent.appendChild(codeEl);
+        i = closeIdx + ticks;
+        continue;
+      }
+    }
+    // 3. Image ![alt](url) -> never create <img>, render safe link or plain alt text
+    if (ch === '!' && src[i + 1] === '[') {
+      const closeBracket = findClosingBracket(src, i + 1);
+      if (closeBracket !== -1 && src[closeBracket + 1] === '(') {
+        const dest = parseLinkDestination(src, closeBracket + 1);
+        if (dest) {
+          flush();
+          const alt = src.slice(i + 2, closeBracket).trim();
+          if (isSafeHttpUrl(dest.url)) {
+            const a = document.createElement('a');
+            a.href = dest.url;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            a.textContent = alt || dest.url;
+            parent.appendChild(a);
+          } else if (alt) {
+            parent.appendChild(document.createTextNode(alt));
+          }
+          i = dest.endIdx + 1;
+          continue;
+        }
+      }
+    }
+    // 4. Link [label](url)
+    if (ch === '[') {
+      const closeBracket = findClosingBracket(src, i);
+      if (closeBracket !== -1 && src[closeBracket + 1] === '(') {
+        const dest = parseLinkDestination(src, closeBracket + 1);
+        if (dest) {
+          flush();
+          const label = src.slice(i + 1, closeBracket);
+          if (isSafeHttpUrl(dest.url)) {
+            const a = document.createElement('a');
+            a.href = dest.url;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            appendInlineMarkdown(a, label || dest.url, depth + 1);
+            parent.appendChild(a);
+          } else {
+            appendInlineMarkdown(parent, label, depth + 1);
+          }
+          i = dest.endIdx + 1;
+          continue;
+        }
+      }
+    }
+    // 5. Bare http(s):// autolink
+    if ((ch === 'h' || ch === 'H') && /^https?:\/\//i.test(src.slice(i)) && (i === 0 || /[\s(\u3000（【「]/.test(src[i - 1]))) {
+      const urlMatch = /^(https?:\/\/[^\s<>"'`\u0000-\u001f]+)/i.exec(src.slice(i));
+      if (urlMatch) {
+        let raw = urlMatch[1];
+        while (raw.length && /[.,;:!?'"\u3002\uff0c\uff1b\uff1a\uff01\uff1f\u300d\u3011\uff09]/.test(raw[raw.length - 1])) {
+          raw = raw.slice(0, -1);
+        }
+        while (raw.endsWith(')')) {
+          const opens = (raw.match(/\(/g) || []).length;
+          const closes = (raw.match(/\)/g) || []).length;
+          if (closes > opens) raw = raw.slice(0, -1);
+          else break;
+        }
+        if (isSafeHttpUrl(raw)) {
+          flush();
+          const a = document.createElement('a');
+          a.href = raw;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.textContent = raw;
+          parent.appendChild(a);
+          i += raw.length;
+          continue;
+        }
+      }
+    }
+    // 6. Bold + Italic ***...***
+    if (src.startsWith('***', i) && src[i + 3] && !/\s/.test(src[i + 3])) {
+      const closeIdx = findInlineClosing(src, i + 3, '***');
+      if (closeIdx > i + 3) {
+        flush();
+        const strong = document.createElement('strong');
+        const em = document.createElement('em');
+        appendInlineMarkdown(em, src.slice(i + 3, closeIdx), depth + 1);
+        strong.appendChild(em);
+        parent.appendChild(strong);
+        i = closeIdx + 3;
+        continue;
+      }
+    }
+    // 7. Bold **...** or word-boundary-guarded __...__
+    if (src.startsWith('**', i) && src[i + 2] && !/\s/.test(src[i + 2])) {
+      const closeIdx = findInlineClosing(src, i + 2, '**');
+      if (closeIdx > i + 2) {
+        flush();
+        const strong = document.createElement('strong');
+        appendInlineMarkdown(strong, src.slice(i + 2, closeIdx), depth + 1);
+        parent.appendChild(strong);
+        i = closeIdx + 2;
+        continue;
+      }
+    }
+    if (src.startsWith('__', i) && (i === 0 || !/[A-Za-z0-9_]/.test(src[i - 1])) && src[i + 2] && !/\s/.test(src[i + 2])) {
+      const closeIdx = findInlineClosing(src, i + 2, '__', true);
+      if (closeIdx > i + 2) {
+        flush();
+        const strong = document.createElement('strong');
+        appendInlineMarkdown(strong, src.slice(i + 2, closeIdx), depth + 1);
+        parent.appendChild(strong);
+        i = closeIdx + 2;
+        continue;
+      }
+    }
+    // 8. Strikethrough ~~...~~
+    if (src.startsWith('~~', i) && src[i + 2] && !/\s/.test(src[i + 2])) {
+      const closeIdx = findInlineClosing(src, i + 2, '~~');
+      if (closeIdx > i + 2) {
+        flush();
+        const del = document.createElement('del');
+        appendInlineMarkdown(del, src.slice(i + 2, closeIdx), depth + 1);
+        parent.appendChild(del);
+        i = closeIdx + 2;
+        continue;
+      }
+    }
+    // 9. Italic *...* or word-boundary-guarded _..._
+    if (ch === '*' && src[i + 1] && src[i + 1] !== '*' && !/\s/.test(src[i + 1])) {
+      const closeIdx = findInlineClosing(src, i + 1, '*');
+      if (closeIdx > i + 1) {
+        flush();
+        const em = document.createElement('em');
+        appendInlineMarkdown(em, src.slice(i + 1, closeIdx), depth + 1);
+        parent.appendChild(em);
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+    if (ch === '_' && (i === 0 || !/[A-Za-z0-9_]/.test(src[i - 1])) && src[i + 1] && src[i + 1] !== '_' && !/\s/.test(src[i + 1])) {
+      const closeIdx = findInlineClosing(src, i + 1, '_', true);
+      if (closeIdx > i + 1) {
+        flush();
+        const em = document.createElement('em');
+        appendInlineMarkdown(em, src.slice(i + 1, closeIdx), depth + 1);
+        parent.appendChild(em);
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+    buf += ch;
+    i++;
+  }
+  flush();
+}
+
+function splitMarkdownTableRow(line) {
+  let trimmed = String(line || '').trim();
+  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith('|') && !trimmed.endsWith('\\|')) trimmed = trimmed.slice(0, -1);
+  const cells = [];
+  let cur = '';
+  for (let i = 0; i < trimmed.length; i++) {
+    if (trimmed[i] === '\\' && trimmed[i + 1] === '|') {
+      cur += '|';
+      i++;
+      continue;
+    }
+    if (trimmed[i] === '`') {
+      let ticks = 1;
+      while (i + ticks < trimmed.length && trimmed[i + ticks] === '`') ticks++;
+      const endTick = trimmed.indexOf('`'.repeat(ticks), i + ticks);
+      if (endTick !== -1) {
+        cur += trimmed.slice(i, endTick + ticks);
+        i = endTick + ticks - 1;
+        continue;
+      }
+    }
+    if (trimmed[i] === '|') {
+      cells.push(cur.trim());
+      cur = '';
+    } else {
+      cur += trimmed[i];
+    }
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+function parseTableAlignments(line) {
+  const trimmed = String(line || '').trim();
+  if (!trimmed.includes('|')) return null;
+  const cells = splitMarkdownTableRow(trimmed);
+  if (!cells.length || !cells.every(c => /^:?-{3,}:?$/.test(c))) return null;
+  return cells.map(c => {
+    const left = c.startsWith(':');
+    const right = c.endsWith(':');
+    if (left && right) return 'center';
+    if (right) return 'right';
+    if (left) return 'left';
+    return '';
+  });
+}
+
+function parseListLine(line) {
+  const m = /^(\s*)([-*+]|\d+\.)\s+(.*)$/.exec(line);
+  if (!m) return null;
+  const indent = m[1].replace(/\t/g, '  ').length;
+  const ordered = /^\d+\.$/.test(m[2]);
+  let content = m[3];
+  let taskState = null;
+  const taskMatch = /^\[([ xX])\]\s+(.*)$/.exec(content);
+  if (taskMatch) {
+    taskState = taskMatch[1].toLowerCase() === 'x';
+    content = taskMatch[2];
+  }
+  return { indent, ordered, content, taskState };
+}
+
+function renderMarkdownInto(container, markdown, depth = 0) {
+  container.replaceChildren();
+  const normalized = String(markdown || '').replace(/\r\n?/g, '\n');
+  if (!normalized.trim()) {
+    const empty = document.createElement('p');
+    empty.className = 'md-empty';
+    empty.textContent = '该发布没有填写更新说明。';
+    container.appendChild(empty);
+    return;
+  }
+
+  const lines = normalized.split('\n');
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+
+    // 1. Fenced code block
+    const fenceMatch = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fenceMatch) {
+      const fenceChar = fenceMatch[1][0];
+      const fenceLen = fenceMatch[1].length;
+      const codeLines = [];
+      i++;
+      while (i < lines.length) {
+        const closeRe = new RegExp(`^\\s*${fenceChar}{${fenceLen},}\\s*$`);
+        if (closeRe.test(lines[i])) { i++; break; }
+        codeLines.push(lines[i]);
+        i++;
+      }
+      const pre = document.createElement('pre');
+      pre.className = 'md-pre';
+      const code = document.createElement('code');
+      code.textContent = codeLines.join('\n');
+      pre.appendChild(code);
+      container.appendChild(pre);
+      continue;
+    }
+
+    // 2. ATX Heading (#..######)
+    const headingMatch = /^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/.exec(line);
+    if (headingMatch) {
+      const level = Math.min(4, headingMatch[1].length);
+      const tagMap = { 1: 'h3', 2: 'h4', 3: 'h5', 4: 'h6' };
+      const h = document.createElement(tagMap[level]);
+      h.className = `md-h${level}`;
+      appendInlineMarkdown(h, headingMatch[2]);
+      container.appendChild(h);
+      i++;
+      continue;
+    }
+
+    // 3. Horizontal rule
+    if (/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
+      const hr = document.createElement('hr');
+      hr.className = 'md-hr';
+      container.appendChild(hr);
+      i++;
+      continue;
+    }
+
+    // 4. Blockquote
+    if (/^\s*>/.test(line)) {
+      const quoteLines = [];
+      while (i < lines.length && (/^\s*>/.test(lines[i]) || (lines[i].trim() && quoteLines.length && !/^\s*(?:#{1,6}\s|[-*+]\s|\d+\.\s|`{3,}|~{3,})/.test(lines[i])))) {
+        quoteLines.push(lines[i].replace(/^\s*>\s?/, ''));
+        i++;
+      }
+      const bq = document.createElement('blockquote');
+      if (depth < 4) {
+        renderMarkdownInto(bq, quoteLines.join('\n'), depth + 1);
+      } else {
+        const p = document.createElement('p');
+        p.textContent = quoteLines.join('\n');
+        bq.appendChild(p);
+      }
+      container.appendChild(bq);
+      continue;
+    }
+
+    // 5. GFM Pipe Table
+    if (line.includes('|') && i + 1 < lines.length) {
+      const alignments = parseTableAlignments(lines[i + 1]);
+      if (alignments) {
+        const headerCells = splitMarkdownTableRow(line);
+        const colCount = Math.max(alignments.length, headerCells.length);
+        const wrap = document.createElement('div');
+        wrap.className = 'md-table-wrap';
+        const table = document.createElement('table');
+        table.className = 'md-table';
+        const thead = document.createElement('thead');
+        const htr = document.createElement('tr');
+        for (let c = 0; c < colCount; c++) {
+          const th = document.createElement('th');
+          if (alignments[c]) th.style.textAlign = alignments[c];
+          appendInlineMarkdown(th, headerCells[c] || '');
+          htr.appendChild(th);
+        }
+        thead.appendChild(htr);
+        table.appendChild(thead);
+
+        i += 2;
+        const tbody = document.createElement('tbody');
+        while (i < lines.length && lines[i].trim() && lines[i].includes('|') && !/^\s*(?:#{1,6}\s|>\s?|[-*+]\s|\d+\.\s|`{3,}|~{3,})/.test(lines[i])) {
+          const rowCells = splitMarkdownTableRow(lines[i]);
+          const tr = document.createElement('tr');
+          for (let c = 0; c < colCount; c++) {
+            const td = document.createElement('td');
+            if (alignments[c]) td.style.textAlign = alignments[c];
+            appendInlineMarkdown(td, rowCells[c] || '');
+            tr.appendChild(td);
+          }
+          tbody.appendChild(tr);
+          i++;
+        }
+        if (tbody.children.length) table.appendChild(tbody);
+        wrap.appendChild(table);
+        container.appendChild(wrap);
+        continue;
+      }
+    }
+
+    // 6. Ordered / Unordered List (with nested lists & task items)
+    const firstItem = parseListLine(line);
+    if (firstItem) {
+      const listStack = [];
+      const rootList = document.createElement(firstItem.ordered ? 'ol' : 'ul');
+      listStack.push({ indent: firstItem.indent, ordered: firstItem.ordered, listEl: rootList, lastLi: null });
+      container.appendChild(rootList);
+
+      while (i < lines.length) {
+        const parsed = parseListLine(lines[i]);
+        if (!parsed) {
+          if (!lines[i].trim() && i + 1 < lines.length && parseListLine(lines[i + 1])) {
+            i++;
+            continue;
+          }
+          break;
+        }
+        while (listStack.length > 1 && parsed.indent < listStack[listStack.length - 1].indent) {
+          listStack.pop();
+        }
+        let current = listStack[listStack.length - 1];
+        if (parsed.indent > current.indent && current.lastLi) {
+          const subList = document.createElement(parsed.ordered ? 'ol' : 'ul');
+          current.lastLi.appendChild(subList);
+          current = { indent: parsed.indent, ordered: parsed.ordered, listEl: subList, lastLi: null };
+          listStack.push(current);
+        } else if (parsed.ordered !== current.ordered && listStack.length === 1) {
+          break;
+        }
+        const li = document.createElement('li');
+        if (parsed.taskState !== null) {
+          const chk = document.createElement('span');
+          chk.className = 'md-check' + (parsed.taskState ? ' checked' : '');
+          chk.setAttribute('aria-hidden', 'true');
+          chk.textContent = parsed.taskState ? '✓' : ' ';
+          li.appendChild(chk);
+        }
+        appendInlineMarkdown(li, parsed.content);
+        current.listEl.appendChild(li);
+        current.lastLi = li;
+        i++;
+      }
+      continue;
+    }
+
+    // 7. Paragraph
+    const paraLines = [];
+    while (i < lines.length && lines[i].trim()) {
+      const cur = lines[i];
+      if (/^\s*(?:`{3,}|~{3,}|#{1,6}\s|>\s?|([-*_])(?:\s*\1){2,}\s*$|[-*+]\s|\d+\.\s)/.test(cur)) break;
+      if (cur.includes('|') && i + 1 < lines.length && parseTableAlignments(lines[i + 1])) break;
+      paraLines.push(cur.trim());
+      i++;
+    }
+    if (paraLines.length) {
+      const p = document.createElement('p');
+      paraLines.forEach((pl, idx) => {
+        if (idx > 0) p.appendChild(document.createElement('br'));
+        appendInlineMarkdown(p, pl);
+      });
+      container.appendChild(p);
+    }
+  }
+}
+
+function stripMarkdownInline(text) {
+  return String(text || '')
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/\*\*\*([^*]+)\*\*\*/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/~~([^~]+)~~/g, '$1')
+    .replace(/(^|[^A-Za-z0-9_])_([^_]+)_([^A-Za-z0-9_]|$)/g, '$1$2$3')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/\\([\\`*_{}[\]()#+\-.!|~])/g, '$1')
+    .trim();
+}
+
+function extractSummaryLines(body, maxLines = 4) {
+  const lines = String(body || '').replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  let inFence = false;
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (/^(?:`{3,}|~{3,})/.test(trimmed)) { inFence = !inFence; continue; }
+    if (inFence || !trimmed) continue;
+    if (/^([-*_])(?:\s*\1){2,}$/.test(trimmed)) continue;
+    if (trimmed.includes('|') && (parseTableAlignments(trimmed) || trimmed.startsWith('|'))) continue;
+    const cleaned = trimmed
+      .replace(/^(?:>\s*)+/, '')
+      .replace(/^(?:#{1,6}|[-*+•·]|\d+\.)\s+/, '')
+      .replace(/^\[[ xX]\]\s+/, '')
+      .trim();
+    if (!cleaned || /^-{3,}$/.test(cleaned)) continue;
+    out.push(cleaned);
+    if (out.length >= maxLines) break;
+  }
+  return out;
 }
 
 function buildApiHeaders(extraHeaders = {}, method = 'GET') {
@@ -2494,11 +3151,14 @@ function updateSummaryCard() {
     tagPill.className = 'pill blue';
     tagPill.textContent = latestStable.tag;
     list.replaceChildren();
-    const lines = String(latestStable.body || '').split(/\r?\n/).map(l => l.replace(/^[\s#>*\-•·]+/, '').trim()).filter(l => l && !/^-{3,}$/.test(l)).slice(0, 4);
+    const lines = extractSummaryLines(latestStable.body, 4);
     const shown = lines.length ? lines : ['点击「全部版本」查看完整更新说明与下载选项'];
     shown.forEach(t => {
       const li = document.createElement('li');
-      li.textContent = t;
+      const span = document.createElement('span');
+      span.className = 'changelog-txt';
+      appendInlineMarkdown(span, t);
+      li.appendChild(span);
       list.appendChild(li);
     });
     const dateStr = formatReleaseDate(latestStable.publishedAt);
@@ -2519,13 +3179,16 @@ function updateSummaryCard() {
     tagPill.className = 'pill blue';
     tagPill.textContent = verLabel;
     list.replaceChildren();
-    const lines = String(latestCheckResult.body || '').split(/\r?\n/).map(l => l.replace(/^[\s#>*\-•·]+/, '').trim()).filter(l => l && !/^-{3,}$/.test(l)).slice(0, 4);
+    const lines = extractSummaryLines(latestCheckResult.body, 4);
     const fallbackLines = lines.length
       ? lines
       : [releaseListError || '已检测到最新版本，前往「版本与补丁」刷新列表或前往 GitHub 查看详情。'];
     fallbackLines.forEach(t => {
       const li = document.createElement('li');
-      li.textContent = t;
+      const span = document.createElement('span');
+      span.className = 'changelog-txt';
+      appendInlineMarkdown(span, t);
+      li.appendChild(span);
       list.appendChild(li);
     });
     const dateStr = formatReleaseDate(latestCheckResult.publishedAt);
@@ -2696,8 +3359,8 @@ function renderReleasesList() {
 
     const sum = document.createElement('p');
     sum.className = 'rel-sum';
-    const firstLine = String(item.body || '').split(/\r?\n/).map(l => l.replace(/^[\s#>*\-•·]+/, '').trim()).find(l => l && !/^-{3,}$/.test(l));
-    sum.textContent = item.name && item.name !== item.tag ? item.name : (firstLine || '点击下方查看完整更新说明');
+    const firstLine = extractSummaryLines(item.body, 1)[0];
+    sum.textContent = item.name && item.name !== item.tag ? item.name : (firstLine ? stripMarkdownInline(firstLine) : '点击下方查看完整更新说明');
     info.append(titleRow, meta, sum);
 
     const acts = document.createElement('div');
@@ -2779,7 +3442,7 @@ function renderReleasesList() {
     const notesInner = document.createElement('div');
     const notesPre = document.createElement('div');
     notesPre.className = 'rel-notes';
-    notesPre.textContent = item.body || '该发布没有填写更新说明。';
+    renderMarkdownInto(notesPre, item.body);
     notesInner.appendChild(notesPre);
     notesWrap.appendChild(notesInner);
 

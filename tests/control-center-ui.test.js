@@ -539,6 +539,10 @@ test('静态安全与基线契约：零外链、零动态 innerHTML、保留 CSR
   assert.ok(INDEX_HTML.includes('[hidden] { display: none !important; }'), '应确保 HTML hidden 属性不被 .btn display: inline-flex 覆盖');
   assert.equal(/localStorage\.setItem\(\s*['"]localizer_theme_mode/.test(INDEX_HTML), false, '主题切换不得持久化到 localStorage');
   assert.equal(/localStorage\.getItem\(\s*['"]localizer_theme_mode/.test(INDEX_HTML), false, '打开页面时不得读取旧的主题偏好');
+  assert.ok(INDEX_HTML.includes('id="footer-github-link"'), '页脚应包含 GitHub 仓库链接');
+  assert.ok(INDEX_HTML.includes('href="https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization"'), '页脚 GitHub 链接应指向官方社区仓库');
+  assert.ok(INDEX_HTML.includes('<symbol id="i-github"'), '页脚应包含 GitHub SVG 图标');
+  assert.ok(INDEX_HTML.includes('id="footer-github-link" href="https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization" target="_blank" rel="noopener noreferrer"'), '页脚 GitHub 链接应安全地在新窗口打开');
 });
 
 test('主题默认行为：每次打开都跟随系统深浅色，并实时响应 prefers-color-scheme 变化', async () => {
@@ -2118,4 +2122,119 @@ test('回归 P2-5 & P2-6：run-all-tests.js 清洗任意大小写 TLS 环境变�
   assert.ok(verifySrc.includes('function readExactSync('));
   assert.ok(verifySrc.includes('function listExtractedDistJsFiles('));
   assert.ok(verifySrc.includes('missingInAsar') && verifySrc.includes('extraInAsar'));
+});
+
+test('更新说明 Markdown 渲染器：支持标题/嵌套列表/任务/引用/表格/代码块/行内格式，保护标识符下划线并拦截 XSS', async () => {
+  const mdBody = [
+    '# 发布说明 v2.40.0',
+    '',
+    '> **重点**：支持 `language_server` 与 `app_asar_ready` 校验（[PR #153](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/pull/153)）',
+    '',
+    '---',
+    '',
+    '## 核心变更',
+    '- **`app.asar`** 补丁注入与 _斜体_、`~~删除~~` ~~legacy~~',
+    '  - 嵌套子项：保留 `my_var_name` 原样下划线',
+    '  - [x] 已完成校验',
+    '  - [ ] 待观察项目',
+    '1. 第一步操作',
+    '2. 第二步操作',
+    '',
+    '| 文件 | 大小 | 说明 |',
+    '| :--- | :---: | ---: |',
+    '| `app.asar.ready` | 9.28 MB | A \\| B |',
+    '',
+    '```js',
+    'const x = "**not bold**";',
+    '<script>alert(1)</script>',
+    '```',
+    '',
+    'XSS 测试：<script>alert(1)</script> <img src=x onerror=alert(1)> [危险链接](javascript:alert(1)) ![外链图](https://evil.example/a.png)'
+  ].join('\n');
+
+  const { ctx, doc } = createHarness({
+    fetchImpl: async (url) => {
+      const u = String(url);
+      if (u.includes('/api/releases')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            success: true, page: 1, hasMore: false, source: 'api',
+            releases: [{
+              id: 240, tag: 'v2.40.0', name: 'v2.40.0', prerelease: false,
+              publishedAt: '2026-12-12T00:00:00Z',
+              releaseUrl: 'https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/tag/v2.40.0',
+              body: mdBody,
+              asset: { name: 'app.asar.ready', size: 9729290, sha256: 'a'.repeat(64) }
+            }]
+          })
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ success: true, files: [], download: { status: 'idle' }, logs: [] }) };
+    }
+  });
+  await flushMicrotasks();
+
+  // 1. 首页更新摘要：每条 li 应包在单个 span.changelog-txt 内，跳过代码块和分隔线，且行内 Markdown 已渲染
+  const summaryItems = doc.getElementById('summary-list').children;
+  assert.ok(summaryItems.length > 0 && summaryItems.length <= 4);
+  for (const li of summaryItems) {
+    assert.equal(li.children.length, 1);
+    assert.equal(li.children[0].tagName, 'SPAN');
+    assert.equal(li.children[0].classList.contains('changelog-txt'), true);
+    assert.equal(li.textContent.includes('```'), false);
+    assert.equal(li.textContent.includes('---'), false);
+  }
+  assert.ok(summaryItems[1].querySelector('strong'), '首页摘要应渲染 **重点**');
+  assert.ok(summaryItems[1].querySelector('code'), '首页摘要应渲染 `language_server`');
+  assert.ok(summaryItems[1].querySelector('a'), '首页摘要应渲染安全链接');
+
+  // 2. 版本卡片展开后的 .rel-notes 完整 Markdown 结构与 XSS 防护
+  const relNotes = doc.getElementById('rel-list').querySelector('.rel-notes');
+  assert.ok(relNotes, '应渲染 .rel-notes 容器');
+  assert.equal(relNotes.querySelector('.md-h1').textContent, '发布说明 v2.40.0');
+  assert.equal(relNotes.querySelector('.md-h2').textContent, '核心变更');
+  assert.ok(relNotes.querySelector('blockquote'), '应渲染 blockquote');
+  assert.ok(relNotes.querySelector('hr.md-hr'), '应渲染水平分隔线');
+  assert.ok(relNotes.querySelector('pre.md-pre code'), '应渲染围栏代码块');
+  assert.ok(relNotes.querySelector('ul ul'), '应支持嵌套无序列表');
+  assert.ok(relNotes.querySelector('ol'), '应渲染有序列表');
+  assert.equal(relNotes.querySelectorAll('.md-check.checked').length, 1, '应渲染已完成任务复选框');
+  assert.equal(relNotes.querySelectorAll('.md-check').length, 2, '应渲染全部任务复选框');
+
+  // 表格与转义管道符
+  const table = relNotes.querySelector('.md-table-wrap .md-table');
+  assert.ok(table, '应渲染 GFM 表格');
+  assert.equal(table.querySelectorAll('thead th').length, 3);
+  const tds = table.querySelectorAll('tbody td');
+  assert.equal(tds[0].querySelector('code').textContent, 'app.asar.ready');
+  assert.equal(tds[2].textContent, 'A | B');
+
+  // 标识符下划线不得被斜体化
+  const emTexts = relNotes.querySelectorAll('em').map(el => el.textContent);
+  assert.deepEqual(emTexts, ['斜体']);
+  assert.ok(relNotes.textContent.includes('language_server'));
+  assert.ok(relNotes.textContent.includes('my_var_name'));
+
+  // XSS 与不安全协议拦截
+  assert.equal(relNotes.querySelectorAll('script').length, 0, '不得生成任何 <script>');
+  assert.equal(relNotes.querySelectorAll('img').length, 0, '不得生成任何 <img>');
+  const links = relNotes.querySelectorAll('a');
+  assert.ok(links.every(a => /^https?:\/\//i.test(a.href) && a.target === '_blank' && a.rel === 'noopener noreferrer'));
+  assert.equal(links.some(a => a.href.includes('javascript:')), false, 'javascript: 链接必须被拦截');
+  assert.ok(relNotes.textContent.includes('危险链接'), '被拦截链接应降级为纯文本保留标签');
+
+  // 空更新说明回退
+  const emptyBox = doc.createElement('div');
+  ctx.renderMarkdownInto(emptyBox, '   \n  ');
+  assert.equal(emptyBox.querySelector('.md-empty').textContent, '该发布没有填写更新说明。');
+
+  // 边界回归：C# 标题末尾 # 保留、行内代码内的 ** 不提前闭合粗体、混合 - * _ 不误判为分割线
+  const edgeBox = doc.createElement('div');
+  ctx.renderMarkdownInto(edgeBox, '## 支持 C#\n\n**修复 `a ** b` 运算符**\n\n- * _');
+  assert.equal(edgeBox.querySelector('.md-h2').textContent, '支持 C#');
+  const strongEl = edgeBox.querySelector('strong');
+  assert.ok(strongEl && strongEl.querySelector('code'), '粗体内的反引号代码应完整保留');
+  assert.equal(strongEl.querySelector('code').textContent, 'a ** b');
+  assert.equal(edgeBox.querySelectorAll('hr').length, 0, '混合 - * _ 不应渲染为水平分割线');
 });

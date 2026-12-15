@@ -150,16 +150,298 @@ function decodeXmlText(value) {
   return out;
 }
 
-function htmlToPlainText(html) {
+function resolveMarkdownLinkHref(rawHref) {
+  if (typeof rawHref !== 'string' || !rawHref) return '';
+  let href = decodeHtmlEntities(rawHref).trim();
+  if (!href) return '';
+  if (href.startsWith('/') && !href.startsWith('//')) {
+    href = `https://github.com${href}`;
+  }
+  if (!/^https?:\/\/[^\s<>"'`\u0000-\u001f]+$/i.test(href)) return '';
+  return href;
+}
+
+function wrapInlineMarker(text, marker) {
+  if (!text) return '';
+  const leadMatch = /^(\s*)/.exec(text);
+  const trailMatch = /(\s*)$/.exec(text);
+  const lead = leadMatch ? leadMatch[1] : '';
+  const trail = trailMatch ? trailMatch[1] : '';
+  const core = text.slice(lead.length, text.length - trail.length);
+  if (!core) return text;
+  return `${lead}${marker}${core}${marker}${trail}`;
+}
+
+function formatInlineCodeMarkdown(text) {
+  if (!text) return '';
+  let maxRun = 0;
+  const runs = text.match(/`+/g);
+  if (runs) {
+    for (const r of runs) {
+      if (r.length > maxRun) maxRun = r.length;
+    }
+  }
+  const fence = '`'.repeat(maxRun + 1);
+  const needsPad = text.startsWith('`') || text.endsWith('`') || (maxRun > 0 && text.trim() === '');
+  return needsPad ? `${fence} ${text} ${fence}` : `${fence}${text}${fence}`;
+}
+
+function formatFencedCodeMarkdown(text) {
+  const cleaned = String(text || '').replace(/^\n+|\n+$/g, '');
+  let maxRun = 2;
+  const runs = cleaned.match(/`{3,}/g);
+  if (runs) {
+    for (const r of runs) {
+      if (r.length > maxRun) maxRun = r.length;
+    }
+  }
+  const fence = '`'.repeat(maxRun + 1);
+  return `\n\n${fence}\n${cleaned}\n${fence}\n\n`;
+}
+
+function htmlToMarkdown(html) {
   if (typeof html !== 'string' || !html) return '';
-  return decodeHtmlEntities(
-    html
-      .replace(/<\s*br\s*\/?>/gi, '\n')
-      .replace(/<\s*li\b[^>]*>/gi, '\n- ')
-      .replace(/<\/\s*(?:p|div|h[1-6]|li|tr|blockquote|pre|ul|ol)\s*>/gi, '\n')
-      .replace(/<\s*hr\s*\/?>/gi, '\n---\n')
-      .replace(/<[^>]+>/g, '')
-  )
+  const stack = [{ kind: 'root', text: '' }];
+  const listStack = [];
+  const tableStack = [];
+  let skipDepth = 0;
+  let preDepth = 0;
+
+  const topFrame = () => stack[stack.length - 1];
+  const appendText = (chunk) => {
+    if (chunk) topFrame().text += chunk;
+  };
+  const popMatchingFrame = (kind) => {
+    for (let i = stack.length - 1; i >= 1; i--) {
+      if (stack[i].kind === kind) {
+        while (stack.length - 1 > i) {
+          const orphan = stack.pop();
+          topFrame().text += orphan.text;
+        }
+        return stack.pop();
+      }
+    }
+    return null;
+  };
+
+  const tokenRegex = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z0-9:-]+)((?:"[^"]*"|'[^']*'|[^'">])*)>/g;
+  let lastIndex = 0;
+  let match;
+
+  while ((match = tokenRegex.exec(html)) !== null) {
+    if (match.index > lastIndex && skipDepth === 0) {
+      const rawText = html.slice(lastIndex, match.index);
+      const decoded = decodeHtmlEntities(rawText);
+      if (preDepth > 0) {
+        appendText(decoded);
+      } else {
+        const collapsed = decoded.replace(/\r\n?/g, '\n').replace(/[ \t\n]+/g, ' ');
+        const cur = topFrame().text;
+        if (collapsed === ' ' && (!cur || /[\n ]$/.test(cur))) {
+          // Collapse leading/redundant inter-tag whitespace outside <pre>.
+        } else {
+          appendText(collapsed);
+        }
+      }
+    }
+    lastIndex = tokenRegex.lastIndex;
+
+    if (!match[2]) continue; // HTML comment
+    const isClose = match[1] === '/';
+    const tag = match[2].toLowerCase();
+    const attrs = match[3] || '';
+    const selfClosing = /\/\s*$/.test(attrs) || tag === 'br' || tag === 'hr' || tag === 'input';
+
+    if (tag === 'script' || tag === 'style') {
+      if (!isClose && !selfClosing) skipDepth++;
+      else if (isClose && skipDepth > 0) skipDepth--;
+      continue;
+    }
+    if (skipDepth > 0) continue;
+
+    if (!isClose) {
+      if (tag === 'br') {
+        appendText(tableStack.length ? ' ' : '\n');
+        continue;
+      }
+      if (tag === 'hr') {
+        appendText('\n\n---\n\n');
+        continue;
+      }
+      if (tag === 'input') {
+        if (/\btype\s*=\s*(?:"checkbox"|'checkbox'|checkbox)/i.test(attrs)) {
+          const liFrame = [...stack].reverse().find(f => f.kind === 'li');
+          if (liFrame && liFrame.check === null) {
+            liFrame.check = /\bchecked\b/i.test(attrs);
+          }
+        }
+        continue;
+      }
+      if (selfClosing) continue;
+
+      if (tag === 'pre') {
+        preDepth++;
+        stack.push({ kind: 'pre', text: '' });
+      } else if (tag === 'code') {
+        if (preDepth === 0) stack.push({ kind: 'code', text: '' });
+      } else if (tag === 'strong' || tag === 'b') {
+        stack.push({ kind: 'strong', text: '' });
+      } else if (tag === 'em' || tag === 'i') {
+        stack.push({ kind: 'em', text: '' });
+      } else if (tag === 'del' || tag === 's') {
+        stack.push({ kind: 'del', text: '' });
+      } else if (tag === 'a') {
+        const hrefMatch = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs);
+        const rawHref = hrefMatch ? (hrefMatch[1] ?? hrefMatch[2] ?? hrefMatch[3] ?? '') : '';
+        stack.push({ kind: 'a', text: '', href: resolveMarkdownLinkHref(rawHref) });
+      } else if (/^h([1-6])$/.test(tag)) {
+        stack.push({ kind: tag, level: Number(tag[1]), text: '' });
+      } else if (tag === 'blockquote') {
+        stack.push({ kind: 'blockquote', text: '' });
+      } else if (tag === 'ul' || tag === 'ol') {
+        listStack.push({ type: tag, index: 0 });
+        stack.push({ kind: tag, text: '' });
+      } else if (tag === 'li') {
+        const currentList = listStack[listStack.length - 1];
+        if (currentList) currentList.index++;
+        const marker = currentList && currentList.type === 'ol' ? `${currentList.index}. ` : '- ';
+        stack.push({ kind: 'li', depth: Math.max(1, listStack.length), marker, check: null, text: '' });
+      } else if (tag === 'table') {
+        tableStack.push({ rows: [], currentRow: null, inHeaderSection: false });
+        stack.push({ kind: 'table', text: '' });
+      } else if (tag === 'thead' && tableStack.length) {
+        tableStack[tableStack.length - 1].inHeaderSection = true;
+      } else if (tag === 'tbody' && tableStack.length) {
+        tableStack[tableStack.length - 1].inHeaderSection = false;
+      } else if (tag === 'tr' && tableStack.length) {
+        tableStack[tableStack.length - 1].currentRow = { cells: [], isHeader: tableStack[tableStack.length - 1].inHeaderSection };
+      } else if ((tag === 'th' || tag === 'td') && tableStack.length) {
+        if (tag === 'th' && tableStack[tableStack.length - 1].currentRow) {
+          tableStack[tableStack.length - 1].currentRow.isHeader = true;
+        }
+        stack.push({ kind: tag, text: '' });
+      } else if (tag === 'p' || tag === 'div') {
+        stack.push({ kind: tag, text: '' });
+      }
+      continue;
+    }
+
+    // Closing tags
+    if (tag === 'pre') {
+      const frame = popMatchingFrame('pre');
+      if (preDepth > 0) preDepth--;
+      if (frame) appendText(formatFencedCodeMarkdown(frame.text));
+    } else if (tag === 'code') {
+      if (preDepth === 0) {
+        const frame = popMatchingFrame('code');
+        if (frame) appendText(formatInlineCodeMarkdown(frame.text));
+      }
+    } else if (tag === 'strong' || tag === 'b') {
+      const frame = popMatchingFrame('strong');
+      if (frame) appendText(wrapInlineMarker(frame.text, '**'));
+    } else if (tag === 'em' || tag === 'i') {
+      const frame = popMatchingFrame('em');
+      if (frame) appendText(wrapInlineMarker(frame.text, '*'));
+    } else if (tag === 'del' || tag === 's') {
+      const frame = popMatchingFrame('del');
+      if (frame) appendText(wrapInlineMarker(frame.text, '~~'));
+    } else if (tag === 'a') {
+      const frame = popMatchingFrame('a');
+      if (frame) {
+        const label = frame.text.trim();
+        if (frame.href && label) appendText(`[${label}](${frame.href})`);
+        else appendText(frame.text);
+      }
+    } else if (/^h([1-6])$/.test(tag)) {
+      const frame = popMatchingFrame(tag);
+      if (frame) {
+        const headingText = frame.text.trim();
+        if (headingText) appendText(`\n\n${'#'.repeat(frame.level)} ${headingText}\n\n`);
+      }
+    } else if (tag === 'blockquote') {
+      const frame = popMatchingFrame('blockquote');
+      if (frame) {
+        const inner = frame.text.replace(/\r\n?/g, '\n').trim();
+        if (inner) {
+          const quoted = inner.split('\n').map(line => (line ? `> ${line}` : '>')).join('\n');
+          appendText(`\n\n${quoted}\n\n`);
+        }
+      }
+    } else if (tag === 'ul' || tag === 'ol') {
+      const frame = popMatchingFrame(tag);
+      if (listStack.length) listStack.pop();
+      if (frame) {
+        const content = frame.text.replace(/^\n+|\n+$/g, '');
+        if (content) {
+          if (listStack.length > 0) appendText(`\n${content}`);
+          else appendText(`\n\n${content}\n\n`);
+        }
+      }
+    } else if (tag === 'li') {
+      const frame = popMatchingFrame('li');
+      if (frame) {
+        const raw = frame.text.replace(/^\n+|\n+$/g, '').trim();
+        const indent = '  '.repeat(frame.depth - 1);
+        const checkPrefix = frame.check === null ? '' : (frame.check ? '[x] ' : '[ ] ');
+        const lines = raw.split('\n');
+        const formatted = lines.map((line, idx) => {
+          if (idx === 0) return `${indent}${frame.marker}${checkPrefix}${line}`;
+          if (/^\s*(?:[-*+]|\d+\.)\s/.test(line)) return line;
+          return line.trim() ? `${indent}  ${line.trim()}` : '';
+        }).filter((line, idx, arr) => line !== '' || (idx > 0 && idx < arr.length - 1)).join('\n');
+        appendText(`${formatted}\n`);
+      }
+    } else if ((tag === 'th' || tag === 'td') && tableStack.length) {
+      const frame = popMatchingFrame(tag);
+      const tbl = tableStack[tableStack.length - 1];
+      if (frame && tbl.currentRow) {
+        const cell = frame.text.replace(/\r\n?/g, ' ').replace(/\n+/g, ' ').replace(/\s+/g, ' ').trim().replace(/\|/g, '\\|');
+        tbl.currentRow.cells.push(cell);
+      }
+    } else if (tag === 'tr' && tableStack.length) {
+      const tbl = tableStack[tableStack.length - 1];
+      if (tbl.currentRow && tbl.currentRow.cells.length) {
+        tbl.rows.push(tbl.currentRow);
+      }
+      tbl.currentRow = null;
+    } else if (tag === 'table') {
+      popMatchingFrame('table');
+      const tbl = tableStack.pop();
+      if (tbl && tbl.rows.length) {
+        const colCount = Math.max(...tbl.rows.map(r => r.cells.length));
+        const padRow = cells => {
+          const out = cells.slice();
+          while (out.length < colCount) out.push('');
+          return `| ${out.join(' | ')} |`;
+        };
+        const header = padRow(tbl.rows[0].cells);
+        const sep = `| ${Array(colCount).fill('---').join(' | ')} |`;
+        const bodyRows = tbl.rows.slice(1).map(r => padRow(r.cells));
+        appendText(`\n\n${[header, sep, ...bodyRows].join('\n')}\n\n`);
+      }
+    } else if (tag === 'p' || tag === 'div') {
+      const frame = popMatchingFrame(tag);
+      if (frame) {
+        const inner = frame.text.trim();
+        if (inner) {
+          const inCompactContainer = listStack.length > 0 || tableStack.length > 0;
+          appendText(inCompactContainer ? `${inner}\n` : `\n\n${inner}\n\n`);
+        }
+      }
+    }
+  }
+
+  if (lastIndex < html.length && skipDepth === 0) {
+    const tail = decodeHtmlEntities(html.slice(lastIndex));
+    appendText(preDepth > 0 ? tail : tail.replace(/\r\n?/g, '\n').replace(/[ \t\n]+/g, ' '));
+  }
+
+  while (stack.length > 1) {
+    const orphan = stack.pop();
+    topFrame().text += orphan.text;
+  }
+
+  return stack[0].text
     .replace(/\r\n?/g, '\n')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
@@ -218,9 +500,9 @@ function parseReleasesAtom(xml) {
       const contentType = ((typeMatch && (typeMatch[1] || typeMatch[2])) || 'text').trim().toLowerCase();
       const rawContent = contentMatch[2] || '';
       if (contentType === 'html') {
-        body = htmlToPlainText(decodeXmlText(rawContent));
+        body = htmlToMarkdown(decodeXmlText(rawContent));
       } else if (contentType === 'xhtml') {
-        body = htmlToPlainText(rawContent);
+        body = htmlToMarkdown(rawContent);
       } else {
         body = decodeXmlText(rawContent)
           .replace(/\r\n?/g, '\n')
