@@ -243,7 +243,7 @@ function runAsarCli(asarArgs) {
 }
 
 function packAsar(extractDir, outputPath) {
-  const args = ['pack', extractDir, outputPath, '--unpack-dir', '**/chrome-devtools-mcp/**'];
+  const args = ['pack', extractDir, outputPath, '--unpack-dir', '**/chrome-devtools-mcp{,/**}'];
   if (fs.existsSync(path.join(extractDir, 'icon.ico'))) {
     args.push('--unpack', 'icon.ico');
   }

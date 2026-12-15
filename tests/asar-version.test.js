@@ -6,6 +6,7 @@ const fs = require('fs').promises;
 const path = require('path');
 const os = require('os');
 const { readAsarPackageVersion, readAsarHeader, resolveAsarEntry } = require('../asar-version');
+const { packAsar } = require('../localize');
 
 function archive(tree, data = Buffer.alloc(0)) {
   const json = Buffer.from(JSON.stringify(tree), 'utf8');
@@ -37,6 +38,38 @@ async function workspace(t) {
   });
   return directory;
 }
+
+test('keeps the full Chrome DevTools MCP package unpacked', async t => {
+  const directory = await workspace(t);
+  const input = path.join(directory, 'input');
+  const output = path.join(directory, 'app.asar');
+  const files = [
+    ['node_modules/chrome-devtools-mcp/LICENSE', true],
+    ['node_modules/chrome-devtools-mcp/package.json', true],
+    ['node_modules/chrome-devtools-mcp/build/index.js', true],
+    ['node_modules/chrome-devtools-mcp-other/index.js', false],
+    ['icon.ico', true],
+  ];
+  for (const [name] of files) {
+    const file = path.join(input, name);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, name);
+  }
+
+  packAsar(input, output);
+  const file = await fs.open(output, 'r');
+  try {
+    const { size } = await file.stat();
+    const header = readAsarHeader(file.fd, size);
+    assert.ok(header, 'expected a valid ASAR header');
+    for (const [name, unpacked] of files) {
+      const entry = resolveAsarEntry(header.tree, name.split('/'), header.headerSize, size);
+      assert.equal(entry?.unpacked, unpacked, name);
+    }
+  } finally {
+    await file.close();
+  }
+});
 
 test('reads package version at a nonzero offset using UTF-8 byte lengths and Pickle alignment', async t => {
   const directory = await workspace(t);
