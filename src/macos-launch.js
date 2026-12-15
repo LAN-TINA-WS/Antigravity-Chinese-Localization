@@ -95,7 +95,24 @@ function hubOrigin(url) {
   return null;
 }
 
-function monitorWindows(send, events, onReady, onError) {
+function describeUrlSafe(url) {
+  if (typeof url !== 'string' || !url) {
+    return { protocol: 'empty', isLoopback127: false, hasPort: false, isPlugin: false };
+  }
+  try {
+    const address = new URL(url);
+    return {
+      protocol: address.protocol,
+      isLoopback127: address.hostname === '127.0.0.1',
+      hasPort: Boolean(address.port),
+      isPlugin: address.protocol === 'plugin:',
+    };
+  } catch (_) {
+    return { protocol: 'invalid', isLoopback127: false, hasPort: false, isPlugin: false };
+  }
+}
+
+function monitorWindows(send, events, onReady, onError, onDebug = () => {}) {
   const pages = new Map();
   const sessions = new Map();
 
@@ -147,9 +164,9 @@ function monitorWindows(send, events, onReady, onError) {
       const result = await send('Runtime.evaluate', {
         expression: session.source, contextId: executionContextId, returnByValue: true,
       }, sessionId);
-      if (result.exceptionDetails) throw new Error('无法在 Antigravity 窗口加载中文词典。');
+      if (result?.exceptionDetails) throw new Error('无法在 Antigravity 窗口加载中文词典。');
       for (const child of childFrames) await injectExisting(sessionId, session, child);
-      return result.result.value === true;
+      return result?.result?.value === true;
     }
     for (const child of childFrames) await injectExisting(sessionId, session, child);
     return false;
@@ -171,15 +188,27 @@ function monitorWindows(send, events, onReady, onError) {
     const origin = hubOrigin(frameTree.frame.url);
     if (origin === session.page.origin) return;
     session.page.origin = null;
-    if (!origin) return;
+    if (!origin) {
+      onDebug({ step: 'localize-page', ...describeUrlSafe(frameTree.frame.url), originMatched: false });
+      return;
+    }
     // The official preload exposes this bridge in both local and SSH Hub windows.
     const probe = await send('Runtime.evaluate', {
       expression: HUB_BRIDGE, returnByValue: true,
     }, sessionId);
-    if (probe.result.value !== true) return;
+    const bridgeOk = probe?.result?.value === true;
+    onDebug({
+      step: 'probe',
+      ...describeUrlSafe(frameTree.frame.url),
+      bridgeOk,
+      hasException: Boolean(probe?.exceptionDetails),
+    });
+    if (!bridgeOk) return;
 
     await installWorld(sessionId, session, origin);
-    if (!await injectExisting(sessionId, session, frameTree)) return;
+    const injected = await injectExisting(sessionId, session, frameTree);
+    onDebug({ step: 'inject', injected: Boolean(injected) });
+    if (!injected) return;
     session.page.origin = origin;
     for (const [id, subframe] of sessions) {
       if (id !== sessionId && subframe.page === session.page) schedule(id, frame => localizeSubframe(id, frame));
@@ -191,13 +220,25 @@ function monitorWindows(send, events, onReady, onError) {
     if (!session.page.origin) return;
     await enableSession(sessionId, session);
     const { frameTree } = await send('Page.getFrameTree', {}, sessionId);
-    if (!frameTree.frame.url.startsWith('plugin://') || !session.page.origin) return;
+    const isPlugin = frameTree.frame.url.startsWith('plugin://');
+    onDebug({ step: 'localize-subframe', isPlugin });
+    if (!isPlugin || !session.page.origin) return;
     await installWorld(sessionId, session, session.page.origin);
     await injectExisting(sessionId, session, frameTree);
   }
 
-  async function discover(target) {
-    if (target.type !== 'page' || !hubOrigin(target.url) || pages.has(target.targetId)) return;
+  async function discover(target, eventName = '') {
+    const matchedHubOrigin = Boolean(hubOrigin(target?.url));
+    const alreadyTracked = pages.has(target?.targetId);
+    onDebug({
+      step: 'target',
+      event: eventName || 'discover',
+      targetType: target?.type || 'unknown',
+      ...describeUrlSafe(target?.url),
+      matchedHubOrigin,
+      alreadyTracked,
+    });
+    if (target?.type !== 'page' || !matchedHubOrigin || alreadyTracked) return;
     const page = {};
     pages.set(target.targetId, page);
     try {
@@ -205,9 +246,11 @@ function monitorWindows(send, events, onReady, onError) {
       if (!pages.has(target.targetId)) return;
       page.sessionId = sessionId;
       attachSession(sessionId, page);
+      onDebug({ step: 'attach', ok: true });
       schedule(sessionId, session => localizePage(sessionId, session));
     } catch (error) {
       pages.delete(target.targetId);
+      onDebug({ step: 'attach', ok: false });
       if (!/no target|target.*not found/i.test(error.message)) onError(error);
     }
   }
@@ -215,7 +258,7 @@ function monitorWindows(send, events, onReady, onError) {
   events.on('message', ({ method, params, sessionId }) => {
     const parent = sessions.get(sessionId);
     if (method === 'Target.targetCreated' || method === 'Target.targetInfoChanged') {
-      void discover(params.targetInfo);
+      void discover(params.targetInfo, method);
     } else if (method === 'Target.targetDestroyed') {
       const page = pages.get(params.targetId);
       if (!page) return;
@@ -230,16 +273,33 @@ function monitorWindows(send, events, onReady, onError) {
       if (session?.page.sessionId === params.sessionId) {
         for (const [id, page] of pages) if (page === session.page) pages.delete(id);
       }
-    } else if (parent && (method === 'Page.domContentEventFired' || method === 'Page.frameNavigated')) {
-      const localize = parent.page.sessionId === sessionId ? localizePage : localizeSubframe;
+    } else if (parent && (method === 'Page.domContentEventFired' || method === 'Page.frameNavigated' || method === 'Page.loadEventFired')) {
+      const isSubframe = parent.page.sessionId !== sessionId;
+      onDebug({ step: 'page-event', event: method, isSubframe });
+      const localize = isSubframe ? localizeSubframe : localizePage;
       schedule(sessionId, session => localize(sessionId, session));
     }
   });
 }
 
-async function launchMacLocalization(app, { args = [], isRunning, onReady = console.log, startupTimeout = 30000 } = {}) {
+async function launchMacLocalization(app, {
+  args = [],
+  isRunning,
+  onReady = console.log,
+  startupTimeout = 30000,
+  debug = process.env.ANTIGRAVITY_LAUNCH_DEBUG === '1',
+  onDebug = console.error,
+} = {}) {
   if (isRunning?.()) throw new Error(LAUNCH_GUIDANCE);
   verifyOfficialApp(app);
+  const emitDebug = debug && typeof onDebug === 'function'
+    ? (entry) => {
+        try {
+          onDebug('[macos-launch] ' + JSON.stringify(entry));
+        } catch (_) {}
+      }
+    : () => {};
+  emitDebug({ step: 'start', startupTimeout });
 
   // Inherited anonymous pipes keep CDP off the network.
   const child = spawn(path.join(app, 'Contents/MacOS/Antigravity'), ['--remote-debugging-pipe', ...args], {
@@ -261,12 +321,13 @@ async function launchMacLocalization(app, { args = [], isRunning, onReady = cons
       if (ready || finishing) return;
       ready = true;
       clearTimeout(timeout);
+      emitDebug({ step: 'ready' });
       onReady('Antigravity 中文窗口已启动。请保持此启动窗口打开，直到退出应用。');
     }, error => {
       if (finishing) return;
       if (!ready) startupError ??= error;
       else console.error('部分 Antigravity 窗口未能加载中文词典。' + error.message);
-    });
+    }, emitDebug);
   });
   const startup = new Promise(resolve => {
     timeout = setTimeout(() => resolve({
