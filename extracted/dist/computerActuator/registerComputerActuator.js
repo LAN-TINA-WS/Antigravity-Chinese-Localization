@@ -52,6 +52,7 @@ function registerComputerActuator(o) {
         reportHealth: (health) => handler.reportHealth(health),
         refreshHello: () => handler.refreshHello(),
         onAppPoliciesChanged: () => handler.onAppPoliciesChanged(),
+        onScreenLocked: () => handler.onScreenLocked(),
         setEnabled: (on) => handler.setEnabled(on),
         state: () => handler.state(),
         confirmations: {

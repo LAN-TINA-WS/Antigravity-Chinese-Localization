@@ -168,50 +168,96 @@ for (const mixedUnc of ['\\/127.0.0.1/c$', '/\\127.0.0.1/c$']) {
   }
 }
 
-// /api/launch 遇到目录或无效可执行文件返回 404 且不崩溃主进程
+// /api/launch 遇到目录或无效可执行文件返回 404（macOS 非 .app 返回 400）且不崩溃主进程
 {
   const tmpLaunch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agy-t27-launch-')));
   try {
-    let launchTarget = tmpLaunch;
+    const launchCases = [];
     if (process.platform === 'darwin') {
-      // macOS /api/launch 要求路径指向 .app 应用包；传入同名普通文件应返回 404
-      launchTarget = path.join(tmpLaunch, 'Antigravity.app');
-      fs.writeFileSync(launchTarget, 'not-a-bundle-dir');
+      // macOS /api/launch 要求路径指向 .app 应用包；传入同名普通文件应返回 404 (#173)
+      const fakeBundleFile = path.join(tmpLaunch, 'Antigravity.app');
+      fs.writeFileSync(fakeBundleFile, 'not-a-bundle-dir');
+      launchCases.push({
+        desc: '/api/launch 拒绝非普通文件可执行路径返回 404 且服务不崩溃',
+        target: fakeBundleFile,
+        expectedStatus: 404,
+      });
+
+      // macOS /api/launch 传入非 .app 路径应返回 400
+      const nonAppDir = path.join(tmpLaunch, 'NotAnApp');
+      fs.mkdirSync(nonAppDir);
+      launchCases.push({
+        desc: '/api/launch (macOS) 拒绝非 .app 路径返回 400 且服务不崩溃',
+        target: nonAppDir,
+        expectedStatus: 400,
+      });
+
+      // macOS /api/launch 传入缺失 app.asar 的 .app 目录应返回 404
+      const missingAsarApp = path.join(tmpLaunch, 'MissingAsar.app');
+      fs.mkdirSync(path.join(missingAsarApp, 'Contents', 'Resources'), { recursive: true });
+      launchCases.push({
+        desc: '/api/launch (macOS) 拒绝缺失 app.asar 的 .app 应用包返回 404 且服务不崩溃',
+        target: missingAsarApp,
+        expectedStatus: 404,
+      });
     } else {
       const exeName = process.platform === 'win32' ? 'Antigravity.exe' : 'antigravity';
       fs.mkdirSync(path.join(tmpLaunch, exeName));
       fs.mkdirSync(path.join(tmpLaunch, 'resources'));
       fs.writeFileSync(path.join(tmpLaunch, 'resources', 'app.asar'), 'stub');
+      launchCases.push({
+        desc: '/api/launch 拒绝非普通文件可执行路径返回 404 且服务不崩溃',
+        target: tmpLaunch,
+        expectedStatus: 404,
+      });
     }
     const launchHelper = `
       const http = require('http');
       const loc = require('./localize');
-      loc.server.listen(0, '127.0.0.1', () => {
-        const port = loc.server.address().port;
-        const body = JSON.stringify({ useDefault: false, customPath: ${JSON.stringify(launchTarget)} });
-        const req = http.request({
-          hostname: '127.0.0.1', port, path: '/api/launch', method: 'POST',
-          headers: {
-            Host: '127.0.0.1:' + port,
-            Origin: 'http://127.0.0.1:' + port,
-            'Content-Type': 'application/json',
-            'Content-Length': Buffer.byteLength(body),
-            'x-localizer-token': loc.CSRF_TOKEN,
-          }
-        }, (res) => {
-          let out = '';
-          res.on('data', c => out += c);
-          res.on('end', () => {
-            console.log(JSON.stringify({ status: res.statusCode, ok: JSON.parse(out).success }));
-            loc.server.close(() => process.exit(0));
+      const cases = ${JSON.stringify(launchCases)};
+      function postLaunch(port, customPath) {
+        return new Promise((resolve, reject) => {
+          const body = JSON.stringify({ useDefault: false, customPath });
+          const req = http.request({
+            hostname: '127.0.0.1', port, path: '/api/launch', method: 'POST',
+            headers: {
+              Host: '127.0.0.1:' + port,
+              Origin: 'http://127.0.0.1:' + port,
+              'Content-Type': 'application/json',
+              'Content-Length': Buffer.byteLength(body),
+              'x-localizer-token': loc.CSRF_TOKEN,
+            }
+          }, (res) => {
+            let out = '';
+            res.on('data', c => out += c);
+            res.on('end', () => {
+              resolve({ status: res.statusCode, ok: JSON.parse(out).success });
+            });
           });
+          req.on('error', reject);
+          req.end(body);
         });
-        req.end(body);
+      }
+      loc.server.listen(0, '127.0.0.1', async () => {
+        try {
+          const port = loc.server.address().port;
+          const results = [];
+          for (const c of cases) {
+            results.push(await postLaunch(port, c.target));
+          }
+          console.log(JSON.stringify(results));
+        } finally {
+          loc.server.close(() => process.exit(0));
+        }
       });
     `;
     const rLaunch = spawnSync(process.execPath, ['-e', launchHelper], { cwd: root, encoding: 'utf-8', timeout: 10000 });
-    const parsedLaunch = rLaunch.status === 0 ? JSON.parse(rLaunch.stdout.trim().split(/\r?\n/).pop()) : null;
-    check('/api/launch 拒绝非普通文件可执行路径返回 404 且服务不崩溃', Boolean(parsedLaunch && parsedLaunch.status === 404 && parsedLaunch.ok === false), true);
+    const parsedLaunchList = rLaunch.status === 0 ? JSON.parse(rLaunch.stdout.trim().split(/\r?\n/).pop()) : null;
+    for (let i = 0; i < launchCases.length; i++) {
+      const c = launchCases[i];
+      const res = Array.isArray(parsedLaunchList) ? parsedLaunchList[i] : null;
+      check(c.desc, Boolean(res && res.status === c.expectedStatus && res.ok === false), true);
+    }
   } finally {
     fs.rmSync(tmpLaunch, { recursive: true, force: true });
   }

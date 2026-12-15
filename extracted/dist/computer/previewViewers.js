@@ -35,7 +35,7 @@ const RESTRICTED = 'default_public_interface_only';
 const viewers = new Set();
 /** Whether Hub UI viewer tracking is on (Stop IPC on macOS and Windows). */
 let configured = false;
-/** Whether macOS loopback WebRTC setup and preview broadcasts are on. */
+/** Whether loopback WebRTC setup and preview broadcasts are on. */
 let webrtcConfigured = false;
 /** The LS port the Hub UI is served on (0 while unknown). */
 let lsPort = () => 0;
@@ -83,21 +83,24 @@ function isPreviewViewer(wc) {
 }
 /**
  * Registers the Hub UI origin (`currentLsPort`) so local Hub UI windows can
- * pass {@link isPreviewViewer} (e.g. for Stop IPC). On macOS with `enabled`,
- * also turns loopback WebRTC on for those windows only. On Windows, tracks
- * Hub UI windows without enabling loopback WebRTC or WebRTC IP policy hooks.
+ * pass {@link isPreviewViewer} (e.g. for Stop IPC). On macOS and Windows with
+ * `enabled`, also turns loopback WebRTC and preview broadcasts on for those
+ * windows only. On Windows with `enabled === false` (e.g. AGY_DESKTOP_PREVIEW=0),
+ * still tracks Hub UI windows for Stop IPC without enabling loopback WebRTC.
  * Call before the app is ready.
  */
 function configurePreviewWebRtc(enabled, currentLsPort) {
     if (configured) {
         return;
     }
-    if (process.platform === 'win32') {
-        configured = true;
-        lsPort = currentLsPort;
+    if (process.platform !== 'darwin' && process.platform !== 'win32') {
         return;
     }
-    if (process.platform !== 'darwin' || !enabled) {
+    if (!enabled) {
+        if (process.platform === 'win32') {
+            configured = true;
+            lsPort = currentLsPort;
+        }
         return;
     }
     configured = true;

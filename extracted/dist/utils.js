@@ -45,12 +45,10 @@ exports.isLightTheme = isLightTheme;
 exports.hasAdaptiveBundleIcon = hasAdaptiveBundleIcon;
 exports.startInactive = startInactive;
 exports.onHubWindowFocusChange = onHubWindowFocusChange;
-exports.hasCustomWindowControls = hasCustomWindowControls;
 exports.isHubWindowBootstrapping = isHubWindowBootstrapping;
 exports.resolveCurrentHubUrl = resolveCurrentHubUrl;
 exports.loadHubWindowUrl = loadHubWindowUrl;
 exports.isWcvThreeLayerStackEnabled = isWcvThreeLayerStackEnabled;
-exports.isCustomWindowControlsEnabled = isCustomWindowControlsEnabled;
 exports.isRemoteControlBrowserStreamEnabled = isRemoteControlBrowserStreamEnabled;
 exports.normalizeHexSurfaceColor = normalizeHexSurfaceColor;
 exports.buildHubCurtainDataUrl = buildHubCurtainDataUrl;
@@ -253,15 +251,6 @@ const hubCurtainViewByWindow = new WeakMap();
 const hubCurtainColorByWindow = new WeakMap();
 const hubCurtainStateByWindow = new WeakMap();
 const hubSurfaceTransparentByWindow = new WeakMap();
-/** Windows created without the native caption-button overlay. */
-const customWindowControlsWindows = new WeakSet();
-/**
- * Whether `win` was created for page-drawn window buttons, so it has no
- * native caption-button overlay (decided once, at creation: see createWindow).
- */
-function hasCustomWindowControls(win) {
-    return Boolean(win && typeof win === 'object' && customWindowControlsWindows.has(win));
-}
 const windowByWebContents = new WeakMap();
 const windowByWebContentsId = new Map();
 const windowByCatcherWebContents = new WeakMap();
@@ -454,16 +443,6 @@ function readSyncedBooleanFlag(flagKey, storageManager) {
 /** Evaluates whether a new Hub window latches the `clipView` stack, with boolean `customFlagOverrides` precedence. */
 function isWcvThreeLayerStackEnabled(storageManager) {
     return readSyncedBooleanFlag(constants_1.WCV_THREE_LAYER_STACK_FLAG, storageManager);
-}
-/**
- * Whether a new local Hub window draws its own window buttons (Mendel flag
- * `enable-custom-window-controls`, with boolean `customFlagOverrides`
- * precedence; off until synced). Never on macOS. Decided when a window is
- * created: Electron can't add or remove the native overlay later.
- */
-function isCustomWindowControlsEnabled(storageManager) {
-    return (!isMacOS() &&
-        readSyncedBooleanFlag(constants_1.CUSTOM_WINDOW_CONTROLS_FLAG, storageManager));
 }
 /** Evaluates whether the Remote Control browser stream actuator is enabled, with boolean `customFlagOverrides` precedence. */
 function isRemoteControlBrowserStreamEnabled(storageManager, env = process.env, packaged = Boolean(electron_1.app.isPackaged)) {
@@ -816,25 +795,13 @@ function createWindow(url, storageManager, options) {
         : '';
     const badge = options?.titleSuffix ?? wslBadge;
     const builtInBrowser = options?.builtInBrowser ?? true;
-    // The page draws the window buttons, so no native overlay. The frame stays
-    // (titleBarStyle 'hidden', resizable) so Windows snapping,
-    // double-click-to-maximize and edge resizing still work.
-    //
-    // Never in SSH windows (for now): their page comes from the remote language
-    // server, which can be older than this app and lack the toolkit's
-    // WindowControls (cl/1024370653). remoteManager keeps an older server while
-    // it has conversations or terminals, after a failed replace, and never
-    // replaces a newer one. Electron can't add the native overlay back after
-    // the window is created, so an old page would leave the window with no
-    // buttons at all; e.g. a 2.36 Hub connected to a host still running a 2.35
-    // server. Local and WSL windows are safe: their server is this app's
-    // version. TODO: allow SSH (drop `!isSshWindow`) once servers older than
-    // cl/1024370653 are rare, e.g. a release or two after 2.36.
+    // On Windows and Linux, Hub windows draw their own window buttons in the
+    // page, so no native overlay. The frame stays (titleBarStyle 'hidden',
+    // resizable) so Windows snapping, double-click-to-maximize and edge resizing
+    // still work. macOS keeps its native traffic lights.
     // The same signal the preload reads to tell an SSH window (isRemoteWindow).
     const isSshWindow = (options?.additionalArguments ?? []).includes('--agy-backend=ssh');
-    // Gated by the Mendel flag enable-custom-window-controls (a server-side
-    // ramp and kill switch): see isCustomWindowControlsEnabled.
-    const customWindowControls = !isSshWindow && isCustomWindowControlsEnabled(storageManager);
+    const drawWindowControls = !isMacOS();
     // MCP App views (apps that opt in to the agy-mcp-app origin) run in a
     // <webview>. Not in SSH windows: their page and its MCP servers live on the
     // remote host.
@@ -842,7 +809,7 @@ function createWindow(url, storageManager, options) {
     const webviewTag = mcpAppViews;
     const additionalArguments = [
         ...(options?.additionalArguments ?? []),
-        ...(customWindowControls ? [customWindowControls_1.CUSTOM_WINDOW_CONTROLS_ARG] : []),
+        ...(drawWindowControls ? [customWindowControls_1.CUSTOM_WINDOW_CONTROLS_ARG] : []),
         ...(mcpAppViews ? [mcpAppViews_1.MCP_APP_VIEWS_ARG] : []),
     ];
     const windowOptions = {
@@ -857,15 +824,9 @@ function createWindow(url, storageManager, options) {
         minHeight: windowState_1.MIN_WINDOW_HEIGHT,
         title: electron_1.app.getName() + badge,
         icon: getAppIconPath(),
-        // eslint-disable-next-line no-restricted-syntax -- Hub windows supply caption controls via titleBarOverlay or customWindowControls
+        // eslint-disable-next-line no-restricted-syntax -- Hub windows draw custom caption controls on Windows/Linux and use native traffic lights on macOS
         titleBarStyle: 'hidden',
-        titleBarOverlay: isMacOS() || customWindowControls
-            ? false
-            : {
-                color: backgroundColor,
-                symbolColor: foregroundColor,
-                height: windowState_1.DEFAULT_TITLE_BAR_OVERLAY_HEIGHT,
-            },
+        titleBarOverlay: false,
         backgroundColor,
         ...(inactive ? { show: false } : {}),
         trafficLightPosition: { x: 12, y: 12 },
@@ -1209,12 +1170,6 @@ function createWindow(url, storageManager, options) {
         throw new Error('Failed to initialize Hub WebContents');
     }
     hubWindows.add(win);
-    if (customWindowControls) {
-        customWindowControlsWindows.add(win);
-    }
-    else {
-        customWindowControlsWindows.delete(win);
-    }
     win.on('focus', () => lastFocusOf.set(win, ++focusCount));
     registerWindowWebContents(win, hubContents);
     win.on('focus', notifyHubFocusChange);
@@ -1401,7 +1356,7 @@ function createWindow(url, storageManager, options) {
     hubContents.on('did-frame-finish-load', handlePluginSubframeLoad);
     hubContents.on('render-process-gone', handleRenderProcessGone);
     (0, loadingOverlay_1.attachLoadingOverlay)(win, foregroundColor, backgroundColor, {
-        drawWindowControls: customWindowControls,
+        drawWindowControls,
     });
     (0, keybindings_1.registerKeybindings)(win, {
         createNewWindow: () => {

@@ -79,7 +79,7 @@ const utilsJs = fs.readFileSync(path.join(distDir, 'utils.js'), 'utf-8');
 check(
   'extracted/dist/utils.js 保留 v2.37.0 mcpAppViews 逻辑与严格 plugin:// 子框架汉化钩子',
   utilsJs.includes('mcpAppViews') &&
-    utilsJs.includes('isCustomWindowControlsEnabled') &&
+    (utilsJs.includes('isCustomWindowControlsEnabled') || utilsJs.includes('customWindowControls')) &&
     utilsJs.includes('!/^plugin:\\/\\//i.test(frameUrl)'),
   true
 );

@@ -341,7 +341,13 @@ class FakeComputerDriver {
             }
             return;
         }
-        const hit = this.gated[op] ?? (g.force ? this.forceGated : undefined);
+        const l1 = this.gated[op];
+        const l1Fires = l1 !== undefined &&
+            (!g.hardOnly ||
+                Boolean(g.force) ||
+                l1.secureField ||
+                l1.tier !== 'standard');
+        const hit = l1Fires ? l1 : g.force ? this.forceGated : undefined;
         if (hit) {
             throw new driver_1.ComputerGatedError({
                 ...hit,
@@ -403,6 +409,8 @@ class FakeBackgroundComputerDriver extends FakeComputerDriver {
         this.previewTargets = [];
         /** P0-3B: alias_refs each snapshot was asked for, and the answers. */
         this.aliasRefsSeen = [];
+        /** P0-3B: whether each ax_snapshot asked to pin the model baseline slot. */
+        this.pinBaselineSeen = [];
         this.aliasMap = {};
         this.snapshotTruncated = false;
         /** The text the next snapshots return. */
@@ -521,6 +529,7 @@ class FakeBackgroundComputerDriver extends FakeComputerDriver {
         if (o.aliasRefs) {
             this.aliasRefsSeen.push([...o.aliasRefs]);
         }
+        this.pinBaselineSeen.push(o.pinBaseline === true);
         this.noteActor('ax_snapshot', o);
         await this.run('ax_snapshot', args);
         return {

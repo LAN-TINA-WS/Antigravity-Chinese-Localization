@@ -33,6 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.shouldShowTray = shouldShowTray;
 exports.createTray = createTray;
 exports.destroyTray = destroyTray;
 exports.insertTrayMenuItem = insertTrayMenuItem;
@@ -53,6 +54,18 @@ let lastAgentCount = null;
 function formatRunningAgentsLabel(count) {
     return count > 0 ? `${count} 个智能体运行中` : '没有智能体在运行';
 }
+function formatTrayToolTip(title) {
+    const base = electron_1.app.getName();
+    return title ? `${base} (${title})` : base;
+}
+/**
+ * Whether the Hub system tray icon should be shown. On Windows,
+ * `RUN_IN_BACKGROUND` defaults to `false`, so an active computer-use tray
+ * keeps the icon mounted without altering `window-all-closed` quit behavior.
+ */
+function shouldShowTray(runInBackground, computerTrayActive, platform = process.platform) {
+    return runInBackground || (platform === 'win32' && computerTrayActive);
+}
 /**
  * Creates a system tray icon with a context menu to focus a window or quit the app.
  *
@@ -72,7 +85,7 @@ function createTray(actions, onClick) {
         icon.setTemplateImage(true);
     }
     tray = new electron_1.Tray(icon);
-    tray.setToolTip(electron_1.app.getName());
+    tray.setToolTip(!(0, utils_1.isMacOS)() && pendingTitle ? formatTrayToolTip(pendingTitle) : electron_1.app.getName());
     const translatedActions = actions.map(action => {
         if (action.label === 'No agents running') action.label = '没有智能体在运行';
         if (action.label && action.label.startsWith('Open ')) action.label = '打开 Antigravity';
@@ -162,12 +175,19 @@ function setTrayComputerSection(section) {
     computerSection = section;
 }
 /**
- * The status item's title next to its icon (macOS only; P0-2's agent
- * count). '' removes it. Kept for a tray created later.
+ * The status item's indicator text (P0-2's agent count / attention badge):
+ * shown next to the icon on macOS and in the tray tooltip on Windows/Linux.
+ * '' removes it. Kept for a tray created later.
  */
 function setTrayTitle(title) {
     pendingTitle = title;
-    if (tray && (0, utils_1.isMacOS)()) {
+    if (!tray) {
+        return;
+    }
+    if ((0, utils_1.isMacOS)()) {
         tray.setTitle(title);
+    }
+    else {
+        tray.setToolTip(formatTrayToolTip(title));
     }
 }

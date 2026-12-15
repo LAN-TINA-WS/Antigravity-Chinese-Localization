@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.PREVIEW_CHANNELS = exports.STOP_CHANNELS = void 0;
+exports.trackedPreviewOpenSeqCountForTest = trackedPreviewOpenSeqCountForTest;
 exports.registerComputerStopIpc = registerComputerStopIpc;
 exports.previewUnavailable = previewUnavailable;
 exports.previewOpenFailed = previewOpenFailed;
@@ -33,6 +34,13 @@ const permissionsIpc_1 = require("./permissionsIpc");
 const previewViewers_1 = require("./previewViewers");
 const owners = new Map();
 const watched = new Map();
+/** Latest in-flight/accepted `open` sequence per Hub `webContents.id`. */
+const openSeqByWc = new Map();
+let nextPreviewOpenSeq = 0;
+/** Test-only: number of `webContents` currently tracked in `openSeqByWc`. */
+function trackedPreviewOpenSeqCountForTest() {
+    return openSeqByWc.size;
+}
 /** Previews whose session closes we already listen to (owner cleanup). */
 const hooked = new WeakSet();
 function checkSender(e) {
@@ -153,12 +161,16 @@ function unregisterComputerPreviewIpc() {
         detach();
     }
     watched.clear();
+    openSeqByWc.clear();
 }
 function registerComputerPreviewIpc() {
     unregisterComputerPreviewIpc();
-    // The permission onboarding card (macOS TCC); works with the preview off.
-    (0, permissionsIpc_1.registerComputerPermissionsIpc)();
-    permissionsIpcRegistered = true;
+    // The permission onboarding card (macOS TCC) and P0-1A app-policy IPC are
+    // macOS-only; Windows registers confirmation-only IPC separately in main.ts.
+    if (process.platform === 'darwin') {
+        (0, permissionsIpc_1.registerComputerPermissionsIpc)();
+        permissionsIpcRegistered = true;
+    }
     electron_1.ipcMain.handle(exports.PREVIEW_CHANNELS.open, async (e) => {
         const wc = checkSender(e);
         const mine = previewIpcGeneration;
@@ -171,11 +183,17 @@ function registerComputerPreviewIpc() {
             // TTL expiry, PC failure, DataChannel close: forget the owner too.
             p.onClosed((sid) => owners.delete(sid));
         }
+        const wcId = wc.id;
+        const openSeq = ++nextPreviewOpenSeq;
+        openSeqByWc.set(wcId, openSeq);
         let offer;
         try {
             offer = await p.open();
         }
         catch (err) {
+            if (openSeqByWc.get(wcId) === openSeq && !watched.has(wcId)) {
+                openSeqByWc.delete(wcId);
+            }
             console.warn('[ComputerUse] preview open failed:', err);
             return previewOpenFailed(err);
         }
@@ -185,14 +203,33 @@ function registerComputerPreviewIpc() {
         }
         if (wc.isDestroyed()) {
             // The window went away while the offer was gathered.
+            if (openSeqByWc.get(wcId) === openSeq) {
+                openSeqByWc.delete(wcId);
+            }
             p.close(offer.sessionId);
             throw new Error('computer preview: the window closed');
         }
-        owners.set(offer.sessionId, wc.id);
-        if (!watched.has(wc.id)) {
-            const id = wc.id;
+        if (openSeqByWc.get(wcId) !== openSeq) {
+            // A newer open from the same webContents superseded this gather (e.g.
+            // rapid pane remount or task switch): close immediately so stale idle
+            // `streams=[]` sessions never accumulate or displace the newer session.
+            p.close(offer.sessionId);
+            return previewOpenFailed(new Error('computer preview: superseded by a newer session'));
+        }
+        // Retire any prior local session opened by the same Hub webContents (e.g.
+        // pane remount/reconnect) so duplicate idle `streams=[]` sessions never stack.
+        for (const [prevSid, prevOwner] of [...owners]) {
+            if (prevOwner === wcId && prevSid !== offer.sessionId) {
+                owners.delete(prevSid);
+                p.close(prevSid);
+            }
+        }
+        owners.set(offer.sessionId, wcId);
+        if (!watched.has(wcId)) {
+            const id = wcId;
             const onDestroyed = () => {
                 watched.delete(id);
+                openSeqByWc.delete(id);
                 for (const [sid, owner] of [...owners]) {
                     if (owner === id) {
                         owners.delete(sid);

@@ -140,7 +140,13 @@ check('package.json version >= 2.40.0', compareSemver(rootPkg.version, '2.40.0')
 check('extracted/package.json version >= 2.40.0', compareSemver(extPkg.version, '2.40.0') >= 0, true);
 check('app.asar.ready version >= 2.40.0', compareSemver(readyAsarVer, '2.40.0') >= 0, true);
 check('index.html 控制中心版本号 >= 2.40.0', Boolean(indexVer) && compareSemver(indexVer, '2.40.0') >= 0, true);
-check('README.md 与 README.en.md 同步 v2.40.0+', readmeZh.includes('v2.40.0+') && readmeEn.includes('v2.40.0+'), true);
+const readmeZhVer = (readmeZh.match(/Antigravity v([0-9.]+)\+/) || [])[1];
+const readmeEnVer = (readmeEn.match(/Antigravity v([0-9.]+)\+/) || [])[1];
+check(
+  'README.md 与 README.en.md 同步 v2.40.0+',
+  Boolean(readmeZhVer && readmeEnVer) && compareSemver(readmeZhVer, '2.40.0') >= 0 && compareSemver(readmeEnVer, '2.40.0') >= 0,
+  true
+);
 check('docs/architecture.md 与 architecture.en.md 同步 v2.40.0', archZh.includes('v2.40.0') && archEn.includes('v2.40.0'), true);
 check(
   'extractChangelogSection 精确提取 2.40.0 发布说明',
@@ -152,10 +158,11 @@ check(
 // 2. 主进程 v2.40.0 模块重构与补丁核验
 // ---------------------------------------------------------------------------
 const distDir = path.join(ROOT, 'extracted', 'dist');
+const certTrustRequired = compareSemver(extPkg.version, '2.41.0') < 0;
 check(
-  'v2.40.0 新增 3 个官方主进程模块已同步',
+  'v2.40.0 新增官方主进程模块已同步（v2.41.0+ 已随 HTTP/h2c 迁移移除 certTrust.js）',
   fs.existsSync(path.join(distDir, 'actuator', 'rendererProxy.js')) &&
-    fs.existsSync(path.join(distDir, 'certTrust.js')) &&
+    (!certTrustRequired || fs.existsSync(path.join(distDir, 'certTrust.js'))) &&
     fs.existsSync(path.join(distDir, 'desktopHost', 'finalScreenshots.js')),
   true
 );

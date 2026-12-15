@@ -2,7 +2,6 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.sshProxyConfig = sshProxyConfig;
 exports.routeSessionThroughSsh = routeSessionThroughSsh;
-exports.trustLoopbackCertificate = trustLoopbackCertificate;
 exports.transportPartitionFor = transportPartitionFor;
 exports.sidecarPartitionFor = sidecarPartitionFor;
 exports.openTransport = openTransport;
@@ -12,7 +11,6 @@ exports.openTransport = openTransport;
  * none falls back to a direct connection.
  */
 const electron_1 = require("electron");
-const certTrust_1 = require("../certTrust");
 const redirects_1 = require("../redirects");
 const isPort = (port) => typeof port === 'number' &&
     Number.isInteger(port) &&
@@ -42,15 +40,6 @@ function sshProxyConfig(socksPort) {
 async function routeSessionThroughSsh(ses, socksPort) {
     await ses.setProxy(sshProxyConfig(socksPort));
     await ses.closeAllConnections();
-}
-/**
- * Through the tunnel, 127.0.0.1 is the remote LS with its self-signed
- * certificate. Every other host, `localhost` included, gets Chromium's (-3).
- */
-function trustLoopbackCertificate(ses) {
-    (0, certTrust_1.setPersistentCertificateVerifyProc)(ses, (request, callback) => {
-        callback(request.hostname === '127.0.0.1' ? 0 : -3);
-    });
 }
 /** In memory, not `persist:`. */
 function transportPartitionFor(hostId) {
@@ -92,7 +81,6 @@ async function openRoutedSession(partition, socksPort) {
     const ses = electron_1.session.fromPartition(partition);
     // No spellchecker dictionary downloads through the proxy.
     ses.setSpellCheckerLanguages([]);
-    trustLoopbackCertificate(ses);
     await routeSessionThroughSsh(ses, socksPort);
     return ses;
 }

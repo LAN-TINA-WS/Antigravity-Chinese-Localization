@@ -20,6 +20,7 @@ function buildRemoteLsArgs(opts) {
         ...(0, lsDefaults_1.baseLsArgs)({
             ideVersion: opts.version,
             httpsServerPort: 0,
+            httpServerPort: 0,
             csrfToken: opts.csrfToken,
             appDataDir: opts.appDataDir,
         }),

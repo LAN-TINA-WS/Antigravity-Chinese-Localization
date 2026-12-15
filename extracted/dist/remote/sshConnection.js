@@ -1012,11 +1012,9 @@ class SshConnection extends events_1.EventEmitter {
             throw new types_1.RemoteError('CANCELLED', '连接已取消。');
         }
         this.transport = transport;
-        if (discovery.httpPort > 0) {
-            await this.waitHealthy(transport, discovery.httpPort);
-        }
+        await this.waitHealthy(transport, discovery.httpPort);
         return {
-            url: `https://${REMOTE_LOOPBACK}:${discovery.httpsPort}/`,
+            url: `http://${REMOTE_LOOPBACK}:${discovery.httpPort}/`,
             socksPort: this.socksPort,
             discovery,
             expectedVersion,

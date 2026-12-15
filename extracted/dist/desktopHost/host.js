@@ -52,16 +52,11 @@ const rtcTransport_1 = require("./rtcTransport");
  */
 function assertWindowsOptions(o) {
     const unsupported = [
-        o.preview ? 'the live preview' : '',
         o.remoteView ? 'remote viewing' : '',
         o.scriptPath ? 'script mode' : '',
-        o.confirmation ? 'sensitive-action confirmation' : '',
         o.appPolicy ? 'app policies' : '',
         o.bgInput ? 'background input' : '',
         o.bgPermissive ? 'permissive background input' : '',
-        o.axDiff ? 'AX snapshot diffs' : '',
-        o.fgStage ? 'foreground stage mode' : '',
-        o.fgScreenIndicator ? 'foreground screen indicator' : '',
     ].filter(Boolean);
     if (unsupported.length) {
         throw new Error(`the Windows desktop host does not support ${unsupported.join(', ')}`);
@@ -330,6 +325,7 @@ function startDesktopHost(o) {
     }
     const helper = new desktopHelper_1.DesktopHelper(o.helperPath, log, o.helperArgs ?? [], {
         framePipe: !!o.preview,
+        ...(o.platform ? { platform: o.platform } : {}),
         ...(o.helperEnv ? { env: o.helperEnv } : {}),
     });
     const driver = windows
@@ -343,22 +339,21 @@ function startDesktopHost(o) {
             ...(o.bgPermissive ? { bgPermissive: o.bgPermissive.enabled, log } : {}),
         });
     /**
-     * The agents' targets (the preview and the app lock): only the Mac surface
-     * records any, so on Windows there is never a preview stream or a lock.
+     * The agents' preview targets: recorded by both the macOS and Windows
+     * surface drivers (window-mode live preview, AppLock, FgIndicator, FgStage).
      */
-    const previews = driver instanceof macComputerDriver_1.MacComputerSurfaceDriver ? driver : undefined;
+    const previews = driver;
     /**
-     * Where the Mac-helper-only notifications go (app_lock_set, agent_colors):
-     * the helper on macOS, nowhere on Windows, whose helper has no such ops.
+     * macOS-only driver features (passive final screenshots and openFinishedApp).
      */
-    const macHelperOnly = previews ? helper : { notify: () => { } };
+    const macDriver = driver instanceof macComputerDriver_1.MacComputerSurfaceDriver ? driver : undefined;
     let wasConnected = false;
     const clientName = o.clientName ?? 'desktop-host';
     let latest;
     /** One color per agent in the lease, the same on every surface. */
     const colors = new colors_1.AgentColors();
     /** The same colours for the helper's on-screen agent cursor. */
-    const cursorColors = new agentCursor_1.AgentColorSync(macHelperOnly);
+    const cursorColors = new agentCursor_1.AgentColorSync(helper);
     /** Typing chunks: at most ~15 activities/s per agent, the latest kept. */
     const activities = new activityThrottle_1.ActivityThrottle((a) => {
         sender?.sendActivity(a);
@@ -673,7 +668,7 @@ function startDesktopHost(o) {
      *   secure-field sessions, or while the screen is locked.
      */
     const captureFinalScreenshotsForActor = (agent, outcome, sharedReleaseDeadlineMs) => {
-        if (!previews || !agent || stopped) {
+        if (!macDriver || !agent || stopped) {
             return;
         }
         const actorId = agent.actor.id;
@@ -692,7 +687,7 @@ function startDesktopHost(o) {
         if (!(0, finalScreenshots_1.isFinalRootConversationId)(root)) {
             return;
         }
-        const actorTargets = previews
+        const actorTargets = macDriver
             .previewTargets()
             .filter((t) => t.actorId === actorId && t.mode === 'window')
             .slice(0, finalScreenshots_1.MAX_FINAL_APPS_PER_CONVERSATION);
@@ -715,7 +710,7 @@ function startDesktopHost(o) {
                 !(0, finalScreenshots_1.isEligibleFinalBundleId)(bundleId) ||
                 !(0, finalScreenshots_1.isAllowedByPolicyArgs)(bundleId, target.policyArgs) ||
                 isPolicyDeniedBundle(bundleId) ||
-                previews.isFinalCaptureSuppressed(actorId, bundleId) ||
+                macDriver.isFinalCaptureSuppressed(actorId, bundleId) ||
                 isStreamSuppressedForFinal(actorId, bundleId);
             if (suppressed) {
                 finalScreenshots.suppress(root, bundleId);
@@ -727,7 +722,7 @@ function startDesktopHost(o) {
             // already probed without `passive_window_screenshot`.
             if (outcome === 'takeover' ||
                 helper.running === false ||
-                previews.passiveWindowScreenshotState() === 'unsupported') {
+                macDriver.passiveWindowScreenshotState() === 'unsupported') {
                 continue;
             }
             const args = {
@@ -762,8 +757,8 @@ function startDesktopHost(o) {
                 if (remainingMs <= 0) {
                     return;
                 }
-                if (previews.passiveWindowScreenshotState() !== 'supported') {
-                    const supported = await previews.ensurePassiveWindowScreenshot(Math.min(finalScreenshots_1.FINAL_SCREENSHOT_TIMEOUT_MS, remainingMs));
+                if (macDriver.passiveWindowScreenshotState() !== 'supported') {
+                    const supported = await macDriver.ensurePassiveWindowScreenshot(Math.min(finalScreenshots_1.FINAL_SCREENSHOT_TIMEOUT_MS, remainingMs));
                     if (!supported || isSuperseded() || checkLateSuppression()) {
                         return;
                     }
@@ -801,6 +796,7 @@ function startDesktopHost(o) {
             });
         }
     };
+    let hostEnabled = true;
     const syncPreview = () => {
         if (!manager || !latest) {
             return;
@@ -811,7 +807,7 @@ function startDesktopHost(o) {
             mode: a.mode,
             root: a.rootConversationId,
             userControl: takeovers.has(a.actor.id),
-        })), latest.paused, userStopped || stopLikePause(latest) || !latest.connected);
+        })), latest.paused, !hostEnabled || userStopped || stopLikePause(latest) || !latest.connected);
     };
     /** The agents as viewers see them (colors, who the user controls). */
     const pushAgents = () => {
@@ -829,7 +825,7 @@ function startDesktopHost(o) {
         // C13b per-agent stop: that agent's batches answer AGENT_STOPPED (also
         // after its lease ends); other agents continue.
         ref.reg?.stopAgent(actorId);
-        previews?.forgetPreviewTargets(actorId);
+        driver.forgetPreviewTargets(actorId);
         pushAgents();
         syncPreview();
         appLock.sync();
@@ -854,7 +850,7 @@ function startDesktopHost(o) {
             await ref.reg?.resumeAgent(id);
         },
         // A retained agent's tile goes with its takeover.
-        onReleased: (id) => previews?.forgetPreviewTargets(id),
+        onReleased: (id) => driver.forgetPreviewTargets(id),
         onExpired: (id) => {
             log('[DesktopHost] takeover not handed back in time: stopping the agent');
             stopAgent(id);
@@ -883,7 +879,7 @@ function startDesktopHost(o) {
         else {
             ref.reg?.stopAgent(actorId);
         }
-        previews?.forgetPreviewTargets(actorId);
+        driver.forgetPreviewTargets(actorId);
         pushAgents();
         syncPreview();
         appLock.sync();
@@ -896,10 +892,8 @@ function startDesktopHost(o) {
     const bgPassthrough = o.bgPassthrough;
     const fgStage = o.fgStage;
     const fgScreenIndicator = o.fgScreenIndicator;
-    const appLock = new appLock_1.AppLockSync(
-    // Only the Mac helper has app locks: on Windows nothing is sent.
-    macHelperOnly, (bgPassthrough) => (0, appLock_1.appLocksFor)({
-        targets: previews?.previewTargets() ?? [],
+    const appLock = new appLock_1.AppLockSync(helper, (bgPassthrough) => (0, appLock_1.appLocksFor)({
+        targets: driver.previewTargets(),
         agents: latest?.agents ?? [],
         connected: latest?.connected ?? false,
         paused: latest?.paused ?? false,
@@ -918,7 +912,7 @@ function startDesktopHost(o) {
                         controller: fgStage.controller,
                         state: (0, appLock_1.fgStageFor)({
                             enabled,
-                            targets: previews?.previewTargets() ?? [],
+                            targets: driver.previewTargets(),
                             agents: latest?.agents ?? [],
                             agentMode: latest?.mode,
                             connected: latest?.connected ?? false,
@@ -938,7 +932,7 @@ function startDesktopHost(o) {
                         enabled,
                         state: (0, appLock_1.fgScreenIndicatorFor)({
                             enabled,
-                            targets: previews?.previewTargets() ?? [],
+                            targets: driver.previewTargets(),
                             agents: latest?.agents ?? [],
                             agentMode: latest?.mode,
                             appName: latest?.appName,
@@ -1032,7 +1026,8 @@ function startDesktopHost(o) {
             throw new Error('the preview needs the agy-desktop-rtc path');
         }
         transport =
-            p.transport ?? new rtcTransport_1.SidecarRtcTransport(p.rtcPath, log, o.helperEnv);
+            p.transport ??
+                new rtcTransport_1.SidecarRtcTransport(p.rtcPath, log, o.helperEnv, o.platform);
         const slots = (0, protocol_1.clampVideoSlots)(p.maxSlots ?? protocol_1.DEFAULT_VIDEO_SLOTS);
         sender = new rtcSender_1.RtcSender(transport, {
             onControl,
@@ -1083,6 +1078,80 @@ function startDesktopHost(o) {
     // Hello is re-sent with supports_script).
     let scriptVerified = false;
     const scriptPath = o.scriptPath;
+    const handleAppPoliciesEvaluated = (info) => {
+        const always = new Set();
+        for (const raw of info.alwaysBundles) {
+            const b = raw.trim().toLowerCase();
+            if (b) {
+                always.add(b);
+            }
+        }
+        const blocked = new Set();
+        if (info.blockedBundles) {
+            for (const raw of info.blockedBundles) {
+                const b = raw.trim().toLowerCase();
+                if (b) {
+                    blocked.add(b);
+                }
+            }
+        }
+        const revoked = new Set();
+        for (const raw of info.revokedBundles) {
+            const b = raw.trim().toLowerCase();
+            if (b) {
+                revoked.add(b);
+            }
+        }
+        for (const b of blocked) {
+            revoked.add(b);
+        }
+        for (const b of revoked) {
+            always.delete(b);
+        }
+        // Live active lease actors (and taken-over actors) keep their active
+        // `app_lock` shield across `Always -> Ask` and `globalRevoke` while an
+        // in-flight batch finishes (only non-live targets drop there), whereas
+        // explicit `'never'` (`blocked`) drops preview targets immediately in 0 ms.
+        const liveProtectedIds = new Set();
+        for (const a of latest?.agents ?? []) {
+            if (!a.stopped && !a.paused) {
+                liveProtectedIds.add(a.actor.id);
+            }
+        }
+        for (const a of agentsView()) {
+            if (takeovers.has(a.actor.id)) {
+                liveProtectedIds.add(a.actor.id);
+            }
+        }
+        let changed = false;
+        if (info.globalRevoke && o.appPolicy && previews) {
+            for (const t of previews.previewTargets()) {
+                if (t.actorId && !liveProtectedIds.has(t.actorId)) {
+                    driver.forgetPreviewTargets(t.actorId);
+                    changed = true;
+                }
+            }
+        }
+        if (blocked.size > 0 && previews?.forgetPreviewTargetsForBundles(blocked)) {
+            changed = true;
+        }
+        const askDowngraded = new Set();
+        for (const b of revoked) {
+            if (!blocked.has(b)) {
+                askDowngraded.add(b);
+            }
+        }
+        if (askDowngraded.size > 0 &&
+            previews?.forgetPreviewTargetsForBundles(askDowngraded, {
+                excludeActorIds: liveProtectedIds,
+            })) {
+            changed = true;
+        }
+        if (changed) {
+            syncPreview();
+            appLock.sync();
+        }
+    };
     const registration = (0, computerActuator_1.registerComputerActuator)({
         client: o.client,
         driver,
@@ -1108,7 +1177,17 @@ function startDesktopHost(o) {
                 },
             }
             : {}),
-        ...(o.appPolicy ? { appPolicy: o.appPolicy } : {}),
+        ...(o.appPolicy
+            ? {
+                appPolicy: {
+                    ...o.appPolicy,
+                    onPoliciesEvaluated: (info) => {
+                        handleAppPoliciesEvaluated(info);
+                        safe(() => o.appPolicy?.onPoliciesEvaluated?.(info), log);
+                    },
+                },
+            }
+            : {}),
         ...(o.axDiff ? { axDiff: o.axDiff } : {}),
         onAgentActivity: (raw) => activities.push(colors.recolor(raw)),
         onState: (raw) => {
@@ -1144,7 +1223,7 @@ function startDesktopHost(o) {
                                 : 'completed';
                         captureFinalScreenshotsForActor(a, outcome);
                         finalizedActors.delete(a.actor.id);
-                        previews?.forgetPreviewTargets(a.actor.id);
+                        driver.forgetPreviewTargets(a.actor.id);
                     }
                 }
             }
@@ -1169,7 +1248,17 @@ function startDesktopHost(o) {
         maxConfinementVersion: o.maxConfinementVersion ?? (() => (0, config_1.confinementCap)()),
         log,
     });
-    ref.reg = registration;
+    const hostRegistration = {
+        ...registration,
+        setEnabled: (on) => {
+            if (hostEnabled !== on) {
+                hostEnabled = on;
+                syncPreview();
+            }
+            return registration.setEnabled(on);
+        },
+    };
+    ref.reg = hostRegistration;
     if (scriptPath) {
         void (0, scriptSelftest_1.scriptSandboxVerified)(scriptPath, {
             run: o.scriptSelftest,
@@ -1186,7 +1275,7 @@ function startDesktopHost(o) {
     helper.onEvent('typing', (m) => {
         const actorId = typeof m['actor_id'] === 'string' ? m['actor_id'] : '';
         const rawApp = typeof m['bundle_id'] === 'string' ? m['bundle_id'] : undefined;
-        const displayStream = isDisplayStreamForCursorStart(actorId, rawApp, latestStreams, previews?.previewTargets() ?? []);
+        const displayStream = isDisplayStreamForCursorStart(actorId, rawApp, latestStreams, driver.previewTargets());
         const a = typingActivity(m, latest?.agents ?? [], { displayStream });
         if (a && !takeovers.has(a.actor.id)) {
             activities.push(colors.recolor(a));
@@ -1198,7 +1287,7 @@ function startDesktopHost(o) {
     const forwardCursorPhase = (m, phase) => {
         const actorId = typeof m['actor_id'] === 'string' ? m['actor_id'] : '';
         const rawApp = typeof m['app_id'] === 'string' ? m['app_id'] : undefined;
-        const displayStream = isDisplayStreamForCursorStart(actorId, rawApp, latestStreams, previews?.previewTargets() ?? []);
+        const displayStream = isDisplayStreamForCursorStart(actorId, rawApp, latestStreams, driver.previewTargets());
         const a = phase === 'start'
             ? cursorStartActivity(m, latest?.agents ?? [], { displayStream })
             : cursorEndActivity(m, latest?.agents ?? [], { displayStream });
@@ -1213,10 +1302,10 @@ function startDesktopHost(o) {
     // holds none, so it gets the set again. Take over on a lock panel is the
     // tile's per-agent takeover for each agent there, then the app comes
     // forward for the user (as the card's "Take over myself").
-    previews?.onPreviewTargets(() => {
+    previews.onPreviewTargets(() => {
         // Invalidate any stale in-flight final screenshot capture when a live
         // (non-finalized) agent resumes controlling an app in the same conversation.
-        if (latest && !userStopped) {
+        if (macDriver && latest && !userStopped) {
             const rootByActor = new Map(latest.agents
                 .filter((a) => !a.stopped &&
                 !finalizedActors.has(a.actor.id) &&
@@ -1256,6 +1345,9 @@ function startDesktopHost(o) {
             agents: latest?.agents ?? [],
             takeOver,
             focusApp: (bundleId) => {
+                if (windows) {
+                    return;
+                }
                 driver.focusApp(bundleId).catch((err) => {
                     log(`[DesktopHost] could not bring the app forward for the user: ${String(err)}`);
                 });
@@ -1276,7 +1368,7 @@ function startDesktopHost(o) {
         });
     }
     const killSwitch = o.killSwitch ?? (() => (0, config_1.killSwitchEngaged)());
-    const poll = () => void registration.setEnabled(!killSwitch());
+    const poll = () => void hostRegistration.setEnabled(!killSwitch());
     poll();
     const killTimer = setInterval(poll, config_1.KILL_SWITCH_POLL_MS);
     const preview = sender
@@ -1294,7 +1386,7 @@ function startDesktopHost(o) {
         }
         : undefined;
     const openFinishedApp = async (rootConversationId, bundleId) => {
-        if (stopped || !previews) {
+        if (stopped || !macDriver) {
             return { ok: false, reason: 'unavailable' };
         }
         if (!(0, finalScreenshots_1.isFinalRootConversationId)(rootConversationId) ||
@@ -1331,7 +1423,7 @@ function startDesktopHost(o) {
             return { ok: false, reason: 'unavailable' };
         }
         try {
-            await previews.focusApp(controlled, { noLaunch: true });
+            await macDriver.focusApp(controlled, { noLaunch: true });
             return { ok: true };
         }
         catch (err) {
@@ -1353,7 +1445,7 @@ function startDesktopHost(o) {
         }
     };
     return {
-        registration,
+        registration: hostRegistration,
         helper,
         driver,
         preview,
@@ -1368,6 +1460,7 @@ function startDesktopHost(o) {
                 isScreenLocked = l;
                 if (l) {
                     screenLockEpoch++;
+                    registration.onScreenLocked?.();
                 }
             }
             sender?.setScreenLocked(l);
@@ -1409,7 +1502,7 @@ function startDesktopHost(o) {
             sender?.closeAll();
             transport?.stop();
             await manager?.stop();
-            await registration.dispose();
+            await hostRegistration.dispose();
             await viewer?.dispose();
             helper.stop();
         },

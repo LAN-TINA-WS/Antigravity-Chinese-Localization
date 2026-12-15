@@ -278,6 +278,16 @@ class PreviewManager {
         this.lastRefusal = new Map();
         /** Streams already dropped from `streams` whose helper stop is queued. */
         this.pendingStops = [];
+        /** Monotonic helper-exit counter so pre-exit `startStream` results never apply to a respawned helper. */
+        this.helperExitGen = 0;
+        /** Number of in-flight `preview_start` RPCs (bounds `pendingStateEvents`). */
+        this.startsInFlight = 0;
+        /**
+         * `preview_state` events emitted immediately after a `preview_start` reply
+         * (e.g. in the same stdout read chunk before `startStream`'s `await`
+         * continuation registers the stream in `this.streams`), drained on register.
+         */
+        this.pendingStateEvents = new Map();
         this.running = Promise.resolve();
         this.dirty = false;
         this.maxFps = clampPreviewFps(opts.maxFps, exports.PREVIEW_MAX_FPS);
@@ -294,7 +304,12 @@ class PreviewManager {
             this.noConfigureOp = false;
             this.configureRetries.clear();
             this.clearConfigureRetryTimer();
-            // The helper's streams died with it; start over after its restart.
+            // The helper's streams died with it; drop any queued stops or buffered
+            // pre-register state events from the dead process so reused `p1..` IDs on
+            // a respawned helper never receive a stale `preview_stop` or event.
+            this.helperExitGen += 1;
+            this.pendingStops = [];
+            this.pendingStateEvents.clear();
             if (this.streams.size) {
                 this.streams.clear();
                 this.policies.clear();
@@ -370,14 +385,21 @@ class PreviewManager {
         }
         this.configureRetries.clear();
         this.clearConfigureRetryTimer();
+        this.pendingStateEvents.clear();
         this.prune();
         await this.running;
+        const stopExitGen = this.helperExitGen;
         const stops = this.pendingStops;
         this.pendingStops = [];
         for (const id of stops) {
+            if (this.helperExitGen !== stopExitGen) {
+                break;
+            }
             await this.helper.call('preview_stop', { stream_id: id }, STOP_TIMEOUT_MS);
         }
-        await this.stopAll();
+        if (this.helperExitGen === stopExitGen) {
+            await this.stopAll();
+        }
     }
     /** What should run now. */
     desired() {
@@ -502,16 +524,24 @@ class PreviewManager {
         });
     }
     async reconcile() {
+        const stopExitGen = this.helperExitGen;
         const stops = this.pendingStops;
         this.pendingStops = [];
         for (const id of stops) {
+            if (this.helperExitGen !== stopExitGen) {
+                break;
+            }
             await this.helper.call('preview_stop', { stream_id: id }, STOP_TIMEOUT_MS);
         }
         const want = this.desired();
         const wanted = new Map(want.map((d) => [d.key, d]));
         // Stop what is no longer wanted, or was started with another policy or
         // for another agent.
+        const pruneExitGen = this.helperExitGen;
         for (const [key, s] of [...this.streams]) {
+            if (this.helperExitGen !== pruneExitGen) {
+                break;
+            }
             if (this.outdated(s, wanted.get(key))) {
                 await this.stopStream(s);
             }
@@ -958,18 +988,39 @@ class PreviewManager {
                 args['window_id'] = t.windowId;
             }
         }
-        let r = await this.helper.call('preview_start', args, START_TIMEOUT_MS);
-        if (!r.ok && args['window_id'] !== undefined) {
-            if (/window_app_mismatch/.test(r.error ?? '')) {
-                // The helper says that window is another app's: the host's window
-                // tracking is wrong (it must never cross agents or apps).
-                this.log(`[DesktopHost] BUG preview_start ${d.key} window_id ${String(args['window_id'])} is not a window of that app: ${r.error ?? ''}`);
-            }
-            // That window is gone (closed since the agent's call): the app's.
-            delete args['window_id'];
+        const startExitGen = this.helperExitGen;
+        this.startsInFlight += 1;
+        let r;
+        try {
             r = await this.helper.call('preview_start', args, START_TIMEOUT_MS);
+            if (!r.ok &&
+                args['window_id'] !== undefined &&
+                this.helperExitGen === startExitGen) {
+                if (/window_app_mismatch/.test(r.error ?? '')) {
+                    // The helper says that window is another app's: the host's window
+                    // tracking is wrong (it must never cross agents or apps).
+                    this.log(`[DesktopHost] BUG preview_start ${d.key} window_id ${String(args['window_id'])} is not a window of that app: ${r.error ?? ''}`);
+                }
+                // That window is gone (closed since the agent's call): the app's.
+                delete args['window_id'];
+                r = await this.helper.call('preview_start', args, START_TIMEOUT_MS);
+            }
+        }
+        finally {
+            this.startsInFlight = Math.max(0, this.startsInFlight - 1);
+        }
+        if (this.helperExitGen !== startExitGen) {
+            if (this.startsInFlight === 0) {
+                this.pendingStateEvents.clear();
+            }
+            this.retryAfter.set(d.key, this.now() + exports.PREVIEW_RETRY_MS);
+            this.schedule();
+            return;
         }
         if (!r.ok || typeof r['stream_id'] !== 'string' || !r['stream_id']) {
+            if (this.startsInFlight === 0) {
+                this.pendingStateEvents.clear();
+            }
             this.retryAfter.set(d.key, this.now() + exports.PREVIEW_RETRY_MS);
             // Retried every PREVIEW_RETRY_MS: log a refusal once, until it changes
             // or a start succeeds. Quiet expected zero-window states (e.g. a bound
@@ -985,6 +1036,8 @@ class PreviewManager {
             return;
         }
         this.lastRefusal.delete(d.key);
+        const initialMinimized = r['minimized'] === true || r['initial_state'] === 'minimized';
+        const initialRedactReason = (0, frames_1.redactReasonOf)(r['initial_redact_reason']) ?? protocol_1.REDACT_STARTING;
         const s = {
             key: d.key,
             streamId: r['stream_id'],
@@ -996,18 +1049,23 @@ class PreviewManager {
             root: this.rootOf(t.actorId),
             // Not 'live' before a frame says so: the helper's gate holds the first
             // frames black (PREVIEW_HOLD_FRAMES), and a static window may send none.
-            state: r['minimized'] === true ? 'minimized' : 'redacted',
+            state: initialMinimized ? 'minimized' : 'redacted',
             targetWindowId: t.mode === 'window' ? (t.windowId ?? 0) : 0,
             budget: PreviewManager.toStreamBudget(budget),
             configGen: startGen,
             ackedConfigGen: startGen,
         };
         if (s.state === 'redacted') {
-            s.redactReason = protocol_1.REDACT_STARTING;
+            s.redactReason = initialRedactReason;
         }
         const w = (0, frames_1.frameWindowOf)(r['window']);
         if (w) {
             s.window = w;
+        }
+        const queuedStates = this.pendingStateEvents.get(s.streamId);
+        this.pendingStateEvents.delete(s.streamId);
+        if (this.startsInFlight === 0) {
+            this.pendingStateEvents.clear();
         }
         const still = this.desired().find((x) => x.key === d.key);
         if (this.stopped ||
@@ -1023,7 +1081,12 @@ class PreviewManager {
         this.streams.set(d.key, s);
         this.policies.set(d.key, d.policyJson);
         this.ackedBudgets.set(s.streamId, budget);
-        this.holdLeft.set(s.streamId, exports.PREVIEW_HOLD_FRAMES);
+        if (s.state !== 'redacted' || s.redactReason === protocol_1.REDACT_STARTING) {
+            this.holdLeft.set(s.streamId, exports.PREVIEW_HOLD_FRAMES);
+        }
+        else {
+            this.holdLeft.delete(s.streamId);
+        }
         this.syncStepDownFence();
         if (s.mode === 'window') {
             const actualWid = positiveWindowId(w?.windowId) || positiveWindowId(s.targetWindowId);
@@ -1033,6 +1096,14 @@ class PreviewManager {
         }
         this.applyUserControl();
         this.emitStreams();
+        if (queuedStates) {
+            for (const ev of queuedStates) {
+                this.onState(ev);
+                if (this.streams.get(d.key) !== s) {
+                    return;
+                }
+            }
+        }
         // Its first IDR may have arrived before it was registered (and been
         // dropped): ask for another rather than wait for the 2 s cadence.
         void this.helper.call('preview_keyframe', { stream_id: s.streamId }, STOP_TIMEOUT_MS);
@@ -1157,7 +1228,11 @@ class PreviewManager {
         await this.helper.call('preview_stop', { stream_id: s.streamId }, STOP_TIMEOUT_MS);
     }
     async stopAll() {
+        const stopExitGen = this.helperExitGen;
         for (const s of [...this.streams.values()]) {
+            if (this.helperExitGen !== stopExitGen) {
+                break;
+            }
             await this.stopStream(s);
         }
     }
@@ -1201,7 +1276,7 @@ class PreviewManager {
             }
             reason = left > 0 ? protocol_1.REDACT_STARTING : protocol_1.REDACT_POLICY;
         }
-        let changed = state !== s.state || reason !== s.redactReason;
+        const changed = state !== s.state || reason !== s.redactReason;
         s.state = state;
         if (reason) {
             s.redactReason = reason;
@@ -1238,8 +1313,20 @@ class PreviewManager {
         this.sink.onFrame(s, r);
     }
     onState(m) {
-        const s = this.byStreamId(m['stream_id']);
+        const rawId = m['stream_id'];
+        const s = this.byStreamId(rawId);
         if (!s) {
+            if (this.startsInFlight > 0 &&
+                !this.stopped &&
+                typeof rawId === 'string' &&
+                rawId.length > 0 &&
+                this.pendingStateEvents.size < exports.MAX_PREVIEW_STREAMS * 2) {
+                const list = this.pendingStateEvents.get(rawId) ?? [];
+                if (list.length < 8) {
+                    list.push(m);
+                    this.pendingStateEvents.set(rawId, list);
+                }
+            }
             return;
         }
         const state = m['state'];
@@ -1262,8 +1349,12 @@ class PreviewManager {
                 if (state === 'redacted') {
                     // The helper names a verdict the tick saw (screen_locked) when no
                     // frame may follow (SCK stopped the stream).
+                    const explicit = (0, frames_1.redactReasonOf)(m['reason']);
+                    if (explicit && explicit !== protocol_1.REDACT_STARTING) {
+                        this.holdLeft.delete(s.streamId);
+                    }
                     s.redactReason =
-                        (0, frames_1.redactReasonOf)(m['reason']) ??
+                        explicit ??
                             ((this.holdLeft.get(s.streamId) ?? 0) > 0
                                 ? protocol_1.REDACT_STARTING
                                 : (s.redactReason ?? protocol_1.REDACT_POLICY));
@@ -1272,6 +1363,16 @@ class PreviewManager {
                     delete s.redactReason;
                 }
                 this.emitStreams();
+            }
+            else if (state === 'redacted') {
+                const nextReason = (0, frames_1.redactReasonOf)(m['reason']);
+                if (nextReason && nextReason !== protocol_1.REDACT_STARTING) {
+                    this.holdLeft.delete(s.streamId);
+                }
+                if (nextReason && nextReason !== s.redactReason) {
+                    s.redactReason = nextReason;
+                    this.emitStreams();
+                }
             }
         }
     }

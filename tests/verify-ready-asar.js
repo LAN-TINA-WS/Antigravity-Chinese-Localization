@@ -86,6 +86,33 @@ function listAsarDistJsFiles(asarPath) {
   }
 }
 
+function listAsarUnpackedFiles(asarPath) {
+  const fd = fs.openSync(asarPath, 'r');
+  try {
+    const fileSize = fs.fstatSync(fd).size;
+    const pre = readExactSync(fd, 16, 0, fileSize, 'unpacked:preamble');
+    const jsonLen = pre.readUInt32LE(12);
+    const headerBuf = readExactSync(fd, jsonLen, 16, fileSize, 'unpacked:header');
+    const header = JSON.parse(headerBuf.toString('utf-8'));
+    const out = [];
+    function walk(node, prefix) {
+      if (!node || !node.files) return;
+      for (const [name, child] of Object.entries(node.files)) {
+        const rel = prefix ? `${prefix}/${name}` : name;
+        if (child.files) {
+          walk(child, rel);
+        } else if (child.unpacked) {
+          out.push(rel);
+        }
+      }
+    }
+    walk(header, '');
+    return out.sort();
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function listExtractedDistJsFiles(rootExtractedDir) {
   const distRoot = path.join(rootExtractedDir, 'dist');
   assert.ok(fs.existsSync(distRoot), `未找到 extracted/dist 目录: ${distRoot}`);
@@ -179,4 +206,17 @@ for (const rel of distJsFiles) {
 assert.strictEqual(parityChecked, distJsFiles.length, 'app.asar.ready 与 extracted/dist 双向一致性计数不匹配');
 console.log(`5. 语法与源码一致性: ${distJsFiles.length} 个 dist/*.js 全部通过 JS 语法校验（${parityChecked}/${extractedDistJsFiles.length} 个与 extracted/ 双向逐字节一致）`);
 
-console.log('\n验收 100% 通过：app.asar.ready 版本、轻量体积、纯 LF 注入与全量 dist/*.js 语法全部完整有效！');
+// 6. 校验 app.asar.ready unpacked 清单（确保 icon.ico 及 chrome-devtools-mcp 根目录 LICENSE / package.json 均保持 unpacked: true）
+const unpackedFiles = listAsarUnpackedFiles(readyAsarPath);
+const unpackedSet = new Set(unpackedFiles);
+const requiredUnpacked = [
+  'icon.ico',
+  'node_modules/chrome-devtools-mcp/LICENSE',
+  'node_modules/chrome-devtools-mcp/package.json',
+];
+const missingRequiredUnpacked = requiredUnpacked.filter((rel) => !unpackedSet.has(rel));
+assert.deepStrictEqual(missingRequiredUnpacked, [], `app.asar.ready 缺少必需的 unpacked 文件: ${missingRequiredUnpacked.join(', ')}`);
+assert.ok(unpackedFiles.length >= 378, `app.asar.ready unpacked 文件数异常 (${unpackedFiles.length})，预期 >= 378`);
+console.log(`6. Unpacked 完整性: ${unpackedFiles.length} 个 unpacked 条目（含 icon.ico 与 chrome-devtools-mcp 根目录 LICENSE / package.json）`);
+
+console.log('\n验收 100% 通过：app.asar.ready 版本、轻量体积、纯 LF 注入、Unpacked 清单与全量 dist/*.js 语法全部完整有效！');

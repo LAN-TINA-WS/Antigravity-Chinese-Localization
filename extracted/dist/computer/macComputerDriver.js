@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.MacComputerSurfaceDriver = exports.MAX_PREVIEW_TARGETS = exports.GATE_EXTRA_TIMEOUT_MS = void 0;
+exports.MacComputerSurfaceDriver = exports.PreviewTargetTracker = exports.WINDOW_OPS = exports.FOREGROUND_OPS = exports.MAX_PREVIEW_TARGETS = exports.GATE_EXTRA_TIMEOUT_MS = void 0;
 exports.geometryOf = geometryOf;
 exports.focusedOf = focusedOf;
 exports.windowOf = windowOf;
@@ -21,6 +21,9 @@ exports.foregroundStepOf = foregroundStepOf;
 exports.unsupportedOf = unsupportedOf;
 exports.failure = failure;
 exports.codeIdentityOf = codeIdentityOf;
+exports.windowIdOf = windowIdOf;
+exports.targetWindowId = targetWindowId;
+exports.policyPart = policyPart;
 const driver_1 = require("../computerActuator/driver");
 /**
  * The AGY Hub's macOS computer surface (Layer 3 of the computer actuator):
@@ -213,6 +216,9 @@ function gateArgs(o) {
         return { expect_fingerprint: g.expectFingerprint };
     }
     const args = { gate: true };
+    if (g.hardOnly === true && !g.force) {
+        args['gate_mode'] = 'hard_only';
+    }
     if (g.force) {
         args['gate_force'] = true;
         args['approval_category'] = g.force.category;
@@ -251,16 +257,40 @@ function gatedOf(raw) {
         !/^[0-9a-f]{64}$/.test(fp)) {
         return undefined;
     }
+    const secureField = r['secure_field'] === true;
+    const tier = !secureField && r['tier'] === 'standard'
+        ? 'standard'
+        : 'hard';
+    const pid = typeof r['pid'] === 'number' && Number.isInteger(r['pid']) && r['pid'] > 0
+        ? r['pid']
+        : undefined;
+    const ownerWindowId = typeof r['owner_window_id'] === 'number' &&
+        Number.isInteger(r['owner_window_id']) &&
+        r['owner_window_id'] > 0
+        ? r['owner_window_id']
+        : undefined;
+    const rawOrigin = typeof r['web_origin'] === 'string' ? r['web_origin'].trim() : '';
+    const originTooLong = rawOrigin.length > 2048;
+    const webOrigin = rawOrigin.length > 0 && !originTooLong
+        ? rawOrigin.toLowerCase()
+        : undefined;
+    const hostUnreadable = r['host_unreadable'] === true || originTooLong;
     const op = {
         ruleId: capStr(r['rule_id'], 64),
         category: capStr(r['category'], 16),
+        tier,
         bundleId: capStr(r['bundle_id'], 255),
+        ...(pid ? { pid } : {}),
         appName: capStr(r['app_name'], 120),
         windowId: typeof r['window_id'] === 'number' &&
             Number.isInteger(r['window_id']) &&
             r['window_id'] > 0
             ? r['window_id']
             : 0,
+        ...(ownerWindowId ? { ownerWindowId } : {}),
+        ...(r['always_confirm_bundle'] === true ? { alwaysConfirmBundle: true } : {}),
+        ...(hostUnreadable ? { hostUnreadable: true } : {}),
+        ...(webOrigin ? { webOrigin } : {}),
         windowTitle: capStr(r['window_title'], 120),
         role: capStr(r['role'], 40),
         subrole: capStr(r['subrole'], 40),
@@ -270,7 +300,7 @@ function gatedOf(raw) {
         textToSend: capStr(r['text_to_send'], 500),
         recipient: capStr(r['recipient'], 120),
         host: capStr(r['host'], 120),
-        secureField: r['secure_field'] === true,
+        secureField,
         fingerprint: fp,
     };
     const b64 = g['crop_png_b64'];
@@ -690,7 +720,7 @@ function codeIdentityOf(r) {
 }
 /** Most preview targets remembered (oldest dropped first). */
 exports.MAX_PREVIEW_TARGETS = 32;
-const FOREGROUND_OPS = new Set([
+exports.FOREGROUND_OPS = new Set([
     'screenshot',
     'click',
     'double_click',
@@ -703,7 +733,7 @@ const FOREGROUND_OPS = new Set([
     'key',
     'type',
 ]);
-const WINDOW_OPS = new Set([
+exports.WINDOW_OPS = new Set([
     // Only via notePreviewTarget: the helper's bind_app carries no policy.
     'bind_app',
     'ax_snapshot',
@@ -728,14 +758,15 @@ function windowIdOf(v) {
  * for (when it was for the same app or window-scoped), else the agent's
  * previous one there.
  */
-function targetWindowId(appId, r, args, previous) {
+function targetWindowId(appId, r, args, previous, normalizeAppId) {
     const w = r['window'];
     const replied = w && typeof w === 'object'
         ? windowIdOf(w['window_id'])
         : 0;
-    const asked = args['app'] === appId || args['app'] === undefined
-        ? windowIdOf(args['window_id'])
-        : 0;
+    const askedApp = typeof args['app'] === 'string' ? normalizeAppId(args['app']) : undefined;
+    const sameApp = askedApp !== undefined &&
+        askedApp.toLowerCase() === normalizeAppId(appId).toLowerCase();
+    const asked = sameApp || args['app'] === undefined ? windowIdOf(args['window_id']) : 0;
     return replied || asked || (previous?.windowId ?? 0);
 }
 /** The policy part of a helper request, copied. */
@@ -749,6 +780,190 @@ function policyPart(args) {
     }
     return out;
 }
+/**
+ * Tracks the most recent preview targets reached by policy-carrying helper ops,
+ * shared by the macOS and Windows surface drivers.
+ */
+class PreviewTargetTracker {
+    constructor(opts = {}) {
+        /** Preview targets by "<actor>\n<mode>\n<app>", insertion = recency. */
+        this.targets = new Map();
+        this.listeners = new Set();
+        this.now = opts.now ?? (() => Date.now());
+        this.normalizeAppId = opts.normalizeAppId ?? ((id) => id);
+        this.allowDisplay = opts.allowDisplay ?? true;
+    }
+    /** The preview targets, most recent first. */
+    list() {
+        return [...this.targets.values()].reverse();
+    }
+    /** Iterates stored targets in insertion order. */
+    values() {
+        return this.targets.values();
+    }
+    /** Called whenever the targets change. */
+    onChange(listener) {
+        this.listeners.add(listener);
+        return () => {
+            this.listeners.delete(listener);
+        };
+    }
+    /** Previews a just-bound app's window (recorded as a bind_app target). */
+    noteBoundApp(appId, o) {
+        this.record('bind_app', { app: appId, ...policyArgs(o.policy), ...actorArgs(o) }, { ok: true });
+    }
+    /** Forgets an agent's targets (its lease ended or it was stopped). */
+    forget(actorId) {
+        let changed = false;
+        for (const [k, t] of this.targets) {
+            if (t.actorId === actorId) {
+                this.targets.delete(k);
+                changed = true;
+            }
+        }
+        if (changed) {
+            this.emit();
+        }
+    }
+    /**
+     * Drops preview targets that reference any revoked bundle/exe ID (either as
+     * the window target's `appId` or in its stored `allowed_bundle_ids` policy
+     * args) so policy revocations immediately tear down active previews. When
+     * `options.excludeActorIds` is provided (for example on `Always -> Ask`
+     * downgrade, where live in-flight agents keep their active `app_lock` shield
+     * while non-live targets are revoked), targets belonging to those actors are
+     * left intact.
+     */
+    forgetForBundles(revokedBundles, options) {
+        if (revokedBundles.size === 0) {
+            return false;
+        }
+        const normalized = new Set();
+        for (const raw of revokedBundles) {
+            const lower = raw.trim().toLowerCase();
+            if (lower) {
+                normalized.add(lower);
+            }
+        }
+        if (normalized.size === 0) {
+            return false;
+        }
+        const excluded = options?.excludeActorIds;
+        let changed = false;
+        for (const [k, t] of [...this.targets]) {
+            if (excluded?.has(t.actorId)) {
+                continue;
+            }
+            if (t.mode === 'window' && normalized.has(t.appId.trim().toLowerCase())) {
+                this.targets.delete(k);
+                changed = true;
+                continue;
+            }
+            const allowed = t.policyArgs['allowed_bundle_ids'];
+            if (Array.isArray(allowed)) {
+                const filtered = allowed.filter((x) => typeof x === 'string' && !normalized.has(x.trim().toLowerCase()));
+                if (filtered.length !== allowed.length) {
+                    if (filtered.length === 0) {
+                        this.targets.delete(k);
+                    }
+                    else {
+                        this.targets.set(k, {
+                            ...t,
+                            policyArgs: { ...t.policyArgs, allowed_bundle_ids: filtered },
+                        });
+                    }
+                    changed = true;
+                }
+            }
+        }
+        if (changed) {
+            this.emit();
+        }
+        return changed;
+    }
+    /**
+     * Remembers what a successful policy-carrying call reached: the app of an
+     * AX / window op (its reply's bundle_id, else the requested app) or, for a
+     * foreground op when `allowDisplay` is enabled, the display.
+     */
+    record(op, args, r) {
+        if (!Array.isArray(args['allowed_bundle_ids'])) {
+            return;
+        }
+        const actor = args['actor'];
+        const actorId = typeof actor?.id === 'string' ? actor.id : '';
+        const askedWindowId = windowIdOf(args['window_id']);
+        let t;
+        if (exports.WINDOW_OPS.has(op) || (exports.FOREGROUND_OPS.has(op) && askedWindowId > 0)) {
+            const replied = r['bundle_id'];
+            const rawAppId = typeof replied === 'string' && replied
+                ? replied
+                : typeof args['app'] === 'string'
+                    ? args['app']
+                    : '';
+            let appId = rawAppId ? this.normalizeAppId(rawAppId) : '';
+            if (!appId && askedWindowId > 0) {
+                for (const prev of this.targets.values()) {
+                    if (prev.actorId === actorId &&
+                        prev.mode === 'window' &&
+                        prev.windowId === askedWindowId) {
+                        appId = prev.appId;
+                        break;
+                    }
+                }
+            }
+            if (!appId) {
+                return;
+            }
+            t = {
+                actorId,
+                mode: 'window',
+                appId,
+                policyArgs: policyPart(args),
+                atMs: 0,
+            };
+            const wid = targetWindowId(appId, r, args, this.targets.get(`${actorId}\nwindow\n${appId}`), this.normalizeAppId);
+            if (wid) {
+                t.windowId = wid;
+            }
+        }
+        else if (this.allowDisplay && exports.FOREGROUND_OPS.has(op)) {
+            t = {
+                actorId,
+                mode: 'display',
+                appId: '',
+                policyArgs: policyPart(args),
+                atMs: 0,
+            };
+        }
+        else {
+            return;
+        }
+        t.atMs = this.now();
+        const key = `${t.actorId}\n${t.mode}\n${t.appId}`;
+        this.targets.delete(key);
+        this.targets.set(key, t);
+        while (this.targets.size > exports.MAX_PREVIEW_TARGETS) {
+            const oldest = this.targets.keys().next().value;
+            if (oldest === undefined) {
+                break;
+            }
+            this.targets.delete(oldest);
+        }
+        this.emit();
+    }
+    emit() {
+        for (const l of [...this.listeners]) {
+            try {
+                l();
+            }
+            catch {
+                // A listener never affects the call.
+            }
+        }
+    }
+}
+exports.PreviewTargetTracker = PreviewTargetTracker;
 /** See the file overview. */
 class MacComputerSurfaceDriver {
     constructor(helper, 
@@ -776,11 +991,11 @@ class MacComputerSurfaceDriver {
         this.executorListeners = new Set();
         this.capabilityListeners = new Set();
         this.windowBoundsListeners = new Set();
-        /** Preview targets by "<actor>\n<mode>\n<app>", insertion = recency. */
-        this.targets = new Map();
-        this.targetListeners = new Set();
         /** Host clock (tests). */
         this.now = () => Date.now();
+        this.previewTracker = new PreviewTargetTracker({
+            now: () => this.now(),
+        });
         /** Set once the helper reported the bridge degraded (for this session). */
         this.bgInputDegraded = false;
         this.suppressedFinalCaptures = new Map();
@@ -1272,6 +1487,9 @@ class MacComputerSurfaceDriver {
         if (o.aliasRefs?.length) {
             args['alias_refs'] = o.aliasRefs.slice(0, 4096);
         }
+        if (o.pinBaseline) {
+            args['pin_baseline'] = true;
+        }
         Object.assign(args, this.bgPermissiveArgs());
         const r = await this.input('ax_snapshot', args, AX_SNAPSHOT_TIMEOUT_MS);
         const snap = {
@@ -1725,38 +1943,38 @@ class MacComputerSurfaceDriver {
             }
             throw new driver_1.ComputerGatedError(g);
         }
-        this.recordTarget(op, args, r);
+        this.previewTracker.record(op, args, r);
         return r;
     }
     // ---- preview targets (P3) ----
     /** The preview targets, most recent first. */
     previewTargets() {
-        return [...this.targets.values()].reverse();
+        return this.previewTracker.list();
     }
     /** Called whenever the targets change. */
     onPreviewTargets(listener) {
-        this.targetListeners.add(listener);
-        return () => {
-            this.targetListeners.delete(listener);
-        };
+        return this.previewTracker.onChange(listener);
     }
     /** Previews a just-bound app's window (recorded as a bind_app target). */
     notePreviewTarget(appId, o) {
-        this.recordTarget('bind_app', { app: appId, ...policyArgs(o.policy), ...actorArgs(o) }, { ok: true });
+        this.previewTracker.noteBoundApp(appId, o);
     }
     /** Forgets an agent's targets (its lease ended or it was stopped). */
     forgetPreviewTargets(actorId) {
         this.suppressedFinalCaptures.delete(actorId);
-        let changed = false;
-        for (const [k, t] of this.targets) {
-            if (t.actorId === actorId) {
-                this.targets.delete(k);
-                changed = true;
-            }
-        }
-        if (changed) {
-            this.emitTargets();
-        }
+        this.previewTracker.forget(actorId);
+    }
+    /**
+     * Immediately forgets any window preview targets whose bundle ID is in
+     * `revokedBundles` (matched case-insensitively) and prunes revoked bundle
+     * IDs from remaining target `allowed_bundle_ids` (dropping targets left with
+     * zero allowed apps). When `options.excludeActorIds` is supplied (for
+     * example on `Always -> Ask` downgrade, where live in-flight agents keep
+     * their active `app_lock` shield while non-live targets are revoked),
+     * targets belonging to those actors are left intact.
+     */
+    forgetPreviewTargetsForBundles(revokedBundles, options) {
+        return this.previewTracker.forgetForBundles(revokedBundles, options);
     }
     /** Cached capability state for `window_screenshot` with `passive: true`. */
     passiveWindowScreenshotState() {
@@ -1871,89 +2089,9 @@ class MacComputerSurfaceDriver {
         if (!actorId) {
             return;
         }
-        for (const t of this.targets.values()) {
+        for (const t of this.previewTracker.values()) {
             if (t.actorId === actorId && t.mode === 'window' && t.appId) {
                 this.suppressFinalCaptureForArgs(args, t.appId);
-            }
-        }
-    }
-    /**
-     * Remembers what a successful policy-carrying call reached: the app of an
-     * AX / window op (its reply's bundle_id, else the requested app) or, for a
-     * foreground op, the display.
-     */
-    recordTarget(op, args, r) {
-        if (!Array.isArray(args['allowed_bundle_ids'])) {
-            return;
-        }
-        const actor = args['actor'];
-        const actorId = typeof actor?.id === 'string' ? actor.id : '';
-        const askedWindowId = windowIdOf(args['window_id']);
-        let t;
-        if (WINDOW_OPS.has(op) || (FOREGROUND_OPS.has(op) && askedWindowId > 0)) {
-            const replied = r['bundle_id'];
-            let appId = typeof replied === 'string' && replied
-                ? replied
-                : typeof args['app'] === 'string'
-                    ? args['app']
-                    : '';
-            if (!appId && askedWindowId > 0) {
-                for (const prev of this.targets.values()) {
-                    if (prev.actorId === actorId &&
-                        prev.mode === 'window' &&
-                        prev.windowId === askedWindowId) {
-                        appId = prev.appId;
-                        break;
-                    }
-                }
-            }
-            if (!appId) {
-                return;
-            }
-            t = {
-                actorId,
-                mode: 'window',
-                appId,
-                policyArgs: policyPart(args),
-                atMs: 0,
-            };
-            const wid = targetWindowId(appId, r, args, this.targets.get(`${actorId}\nwindow\n${appId}`));
-            if (wid) {
-                t.windowId = wid;
-            }
-        }
-        else if (FOREGROUND_OPS.has(op)) {
-            t = {
-                actorId,
-                mode: 'display',
-                appId: '',
-                policyArgs: policyPart(args),
-                atMs: 0,
-            };
-        }
-        else {
-            return;
-        }
-        t.atMs = this.now();
-        const key = `${t.actorId}\n${t.mode}\n${t.appId}`;
-        this.targets.delete(key);
-        this.targets.set(key, t);
-        while (this.targets.size > exports.MAX_PREVIEW_TARGETS) {
-            const oldest = this.targets.keys().next().value;
-            if (oldest === undefined) {
-                break;
-            }
-            this.targets.delete(oldest);
-        }
-        this.emitTargets();
-    }
-    emitTargets() {
-        for (const l of [...this.targetListeners]) {
-            try {
-                l();
-            }
-            catch {
-                // A listener never affects the call.
             }
         }
     }

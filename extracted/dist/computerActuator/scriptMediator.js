@@ -811,11 +811,15 @@ class ScriptRpcMediator {
             if (approval) {
                 meta.requireApproval = approval;
             }
+            if (built.maxNodes !== undefined) {
+                meta.maxNodes = built.maxNodes;
+            }
             out = await this.opts.exec(built.action, meta.clickRef ||
                 meta.forceForeground !== undefined ||
                 meta.fromRef ||
                 meta.toRef ||
-                meta.requireApproval
+                meta.requireApproval ||
+                meta.maxNodes !== undefined
                 ? meta
                 : undefined);
         }
@@ -1053,6 +1057,9 @@ class ScriptRpcMediator {
                 const windowId = p['windowId'] === undefined
                     ? 0
                     : int(p['windowId'], 'windowId', 0, 0xffffffff);
+                const maxNodes = p['maxNodes'] === undefined
+                    ? undefined
+                    : int(p['maxNodes'], 'maxNodes', 1, 2000);
                 return {
                     action: mk({
                         type: T.AX_SNAPSHOT,
@@ -1062,6 +1069,7 @@ class ScriptRpcMediator {
                     }),
                     app,
                     target: app,
+                    ...(maxNodes !== undefined ? { maxNodes } : {}),
                 };
             }
             case 'axPress':

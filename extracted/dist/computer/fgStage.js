@@ -1,6 +1,6 @@
 "use strict";
 /**
- * Foreground Side-by-Side Stage Mode (`enable-agy-hub-cua-fg-stage-mode`).
+ * Foreground Side-by-Side Stage Mode.
  *
  * When enabled and an agent holds an active foreground session (`fg_stage`),
  * computes the non-overlapping 38% / 62% side-by-side stage layout on the

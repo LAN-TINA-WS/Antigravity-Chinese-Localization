@@ -1,9 +1,7 @@
 "use strict";
-// The Hub page can draw its own minimize / maximize / close buttons on Windows
-// and Linux instead of the native caption-button overlay, behind the Mendel
-// flag enable-custom-window-controls (isCustomWindowControlsEnabled in
-// utils.ts). macOS keeps its traffic lights, and SSH windows keep the native
-// buttons for now (see createWindow in utils.ts).
+// On Windows and Linux, Hub windows draw their own minimize / maximize / close
+// buttons in the page instead of using Electron's native caption-button
+// overlay. macOS keeps its traffic lights.
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.WINDOW_CONTROL_ACTIONS = exports.MAXIMIZED_CHANGED_CHANNEL = exports.CUSTOM_WINDOW_CONTROLS_ARG = void 0;
 exports.windowControlsHtml = windowControlsHtml;

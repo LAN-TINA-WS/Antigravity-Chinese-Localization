@@ -976,6 +976,38 @@ class RemoteManager {
             }
             throw err;
         }
+        const targetWin = win;
+        const contents = win.webContents;
+        contents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+            if (!isMainFrame ||
+                errorCode === -3 ||
+                validatedURL.startsWith('data:') ||
+                !current()?.session) {
+                return;
+            }
+            (0, disconnectedPage_1.showDisconnectedPage)(targetWin, {
+                state: 'disconnected',
+                label,
+                detail: `无法加载 ${label} (${errorDescription || errorCode})。`,
+                canStop: true,
+                dark: !(0, utils_1.isLightTheme)(),
+            });
+        });
+        contents.on('render-process-gone', (_event, { reason }) => {
+            if (reason === 'clean-exit' ||
+                reason === 'launch-failed' ||
+                contents.isDestroyed?.() ||
+                contents.getURL().startsWith('data:')) {
+                return;
+            }
+            (0, disconnectedPage_1.showDisconnectedPage)(targetWin, {
+                state: 'disconnected',
+                label,
+                detail: `窗口意外停止 (${reason})。`,
+                canStop: Boolean(current()?.session),
+                dark: !(0, utils_1.isLightTheme)(),
+            });
+        });
         win.on('closed', () => {
             const e = current();
             if (e && (0, windowBackends_1.windowsForHost)(hostId).length === 0) {

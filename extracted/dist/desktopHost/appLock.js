@@ -43,6 +43,7 @@ exports.MAX_APP_LOCKS = 16;
  * as taking an agent's app over.
  */
 exports.APP_LOCK_SYSTEM_UI = new Set([
+    // macOS (mirrors kAppLockSystemUI in AppLock.swift)
     'com.apple.dock',
     'com.apple.systemuiserver',
     'com.apple.controlcenter',
@@ -54,6 +55,26 @@ exports.APP_LOCK_SYSTEM_UI = new Set([
     'com.apple.coreservices.uiagent',
     'com.apple.screencaptureui',
     'com.apple.TextInputMenuAgent',
+    // Windows (mirrors IsOverlaySystemUiExe in overlay_pure.cc; explorer.exe
+    // stays allowed and is class-filtered to CabinetWClass by the helper)
+    'applicationframehost.exe',
+    'consent.exe',
+    'csrss.exe',
+    'ctfmon.exe',
+    'dwm.exe',
+    'lockapp.exe',
+    'logonui.exe',
+    'osk.exe',
+    'searchhost.exe',
+    'shellexperiencehost.exe',
+    'shellhost.exe',
+    'sihost.exe',
+    'startmenuexperiencehost.exe',
+    'tabtip.exe',
+    'textinputhost.exe',
+    'werfault.exe',
+    'wininit.exe',
+    'winlogon.exe',
 ].map((b) => b.toLowerCase()));
 function looksLikeBundleId(name, bundleId) {
     if (bundleId && name.toLowerCase() === bundleId.toLowerCase()) {

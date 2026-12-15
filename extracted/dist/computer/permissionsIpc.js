@@ -37,6 +37,8 @@ exports.ATTENTION_MAX_ACTORS = exports.PERMISSIONS_CHANNELS = void 0;
 exports.parkedConfirmationResponse = parkedConfirmationResponse;
 exports.parseAttentionSnapshot = parseAttentionSnapshot;
 exports.defaultPermissionGuide = defaultPermissionGuide;
+exports.unregisterComputerConfirmationIpc = unregisterComputerConfirmationIpc;
+exports.registerComputerConfirmationIpc = registerComputerConfirmationIpc;
 exports.unregisterComputerPermissionsIpc = unregisterComputerPermissionsIpc;
 exports.registerComputerPermissionsIpc = registerComputerPermissionsIpc;
 /**
@@ -143,6 +145,48 @@ function parseAttentionSnapshot(state) {
     }
     return out;
 }
+function makeHubUiCheck(isHubUi) {
+    return (e) => {
+        const wc = e.sender;
+        if (wc.isDestroyed() ||
+            wc.getType() !== 'window' ||
+            e.senderFrame !== wc.mainFrame ||
+            !isHubUi(wc)) {
+            throw new Error('computer permissions: not allowed from this frame');
+        }
+    };
+}
+function defaultIsFocused(wc) {
+    return !!(0, utils_1.resolveHubWindowFromWebContents)(wc)?.isFocused();
+}
+function registerConfirmationHandlers(check, isFocused, deps) {
+    // P0-1B: the confirmation card. Only the Hub UI's own top frame reads a
+    // parked op (receipt and crop; never its nonce) and records the user's
+    // choice; the op runs only once the LS also sends EXECUTE with its nonce.
+    const getParked = deps.getParked ?? index_1.getParkedConfirmation;
+    const confirmParked = deps.confirmParked ?? index_1.confirmParkedOp;
+    electron_1.ipcMain.handle(exports.PERMISSIONS_CHANNELS.getParkedConfirmation, (e, displayId) => {
+        check(e);
+        if (typeof displayId !== 'string' || !parkedOps_1.DISPLAY_ID_RE.test(displayId)) {
+            return null;
+        }
+        const v = getParked(displayId, e.sender.id);
+        return v ? parkedConfirmationResponse(v) : null;
+    });
+    electron_1.ipcMain.handle(exports.PERMISSIONS_CHANNELS.confirmParkedOp, (e, displayId, choice) => {
+        check(e);
+        if (typeof displayId !== 'string' ||
+            !parkedOps_1.DISPLAY_ID_RE.test(displayId) ||
+            typeof choice !== 'string' ||
+            !CONFIRM_CHOICES.has(choice)) {
+            return { ok: false, reason: 'unavailable' };
+        }
+        if (!isFocused(e.sender)) {
+            return { ok: false, reason: 'not_focused' };
+        }
+        return confirmParked(displayId, choice, e.sender.id);
+    });
+}
 function existingHelperPath() {
     const p = (0, index_1.desktopHelperPath)();
     return fs.existsSync(p) ? p : undefined;
@@ -181,6 +225,24 @@ function defaultRelaunch() {
     electron_1.app.quit();
 }
 let cleanupPermissionsIpc;
+/**
+ * Removes only the P0-1B confirmation IPC handlers (used on Windows, where
+ * macOS TCC and P0-1A app-policy handlers are not registered).
+ */
+function unregisterComputerConfirmationIpc() {
+    electron_1.ipcMain.removeHandler?.(exports.PERMISSIONS_CHANNELS.getParkedConfirmation);
+    electron_1.ipcMain.removeHandler?.(exports.PERMISSIONS_CHANNELS.confirmParkedOp);
+}
+/**
+ * Registers only the P0-1B sensitive-action confirmation IPC handlers without
+ * touching macOS-only TCC APIs, PermissionGuide, or P0-1A app policies.
+ */
+function registerComputerConfirmationIpc(deps = {}) {
+    unregisterComputerConfirmationIpc();
+    const check = makeHubUiCheck(deps.isHubUi ?? defaultIsHubUi);
+    const isFocused = deps.isFocused ?? defaultIsFocused;
+    registerConfirmationHandlers(check, isFocused, deps);
+}
 /** Removes all computer-permissions IPC handlers and tears down active state. */
 function unregisterComputerPermissionsIpc() {
     const cleanup = cleanupPermissionsIpc;
@@ -224,15 +286,7 @@ function registerComputerPermissionsIpc(deps = {}) {
             promptedThisSession: false,
         };
     };
-    const check = (e) => {
-        const wc = e.sender;
-        if (wc.isDestroyed() ||
-            wc.getType() !== 'window' ||
-            e.senderFrame !== wc.mainFrame ||
-            !isHubUi(wc)) {
-            throw new Error('computer permissions: not allowed from this frame');
-        }
-    };
+    const check = makeHubUiCheck(isHubUi);
     let last = tracker.track(cardGrants());
     electron_1.ipcMain.handle(exports.PERMISSIONS_CHANNELS.get, async (e) => {
         check(e);
@@ -359,34 +413,8 @@ function registerComputerPermissionsIpc(deps = {}) {
         }
         syncAttention(source, snapshot);
     });
-    // P0-1B: the confirmation card. Only the Hub UI's own top frame reads a
-    // parked op (receipt and crop; never its nonce) and records the user's
-    // choice; the op runs only once the LS also sends EXECUTE with its nonce.
-    const getParked = deps.getParked ?? index_1.getParkedConfirmation;
-    const confirmParked = deps.confirmParked ?? index_1.confirmParkedOp;
-    const isFocused = deps.isFocused ??
-        ((wc) => !!(0, utils_1.resolveHubWindowFromWebContents)(wc)?.isFocused());
-    electron_1.ipcMain.handle(exports.PERMISSIONS_CHANNELS.getParkedConfirmation, (e, displayId) => {
-        check(e);
-        if (typeof displayId !== 'string' || !parkedOps_1.DISPLAY_ID_RE.test(displayId)) {
-            return null;
-        }
-        const v = getParked(displayId, e.sender.id);
-        return v ? parkedConfirmationResponse(v) : null;
-    });
-    electron_1.ipcMain.handle(exports.PERMISSIONS_CHANNELS.confirmParkedOp, (e, displayId, choice) => {
-        check(e);
-        if (typeof displayId !== 'string' ||
-            !parkedOps_1.DISPLAY_ID_RE.test(displayId) ||
-            typeof choice !== 'string' ||
-            !CONFIRM_CHOICES.has(choice)) {
-            return { ok: false, reason: 'unavailable' };
-        }
-        if (!isFocused(e.sender)) {
-            return { ok: false, reason: 'not_focused' };
-        }
-        return confirmParked(displayId, choice, e.sender.id);
-    });
+    const isFocused = deps.isFocused ?? defaultIsFocused;
+    registerConfirmationHandlers(check, isFocused, deps);
     // P0-1A: persistent app permissions. Reads are passive (and never touch
     // the Keychain unless a policy file exists); writes come only from the
     // Hub UI's focused top frame with a user gesture (the preload checks the

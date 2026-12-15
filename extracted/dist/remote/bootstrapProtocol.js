@@ -151,8 +151,8 @@ function parseReady(payload) {
     const d = parsed;
     const fields = {
         pid: intInRange(d.pid, 1, 0x7fffffff),
-        httpsPort: intInRange(d.httpsPort, 1, 65535),
-        httpPort: intInRange(d.httpPort, 0, 65535),
+        httpsPort: intInRange(d.httpsPort, 0, 65535),
+        httpPort: intInRange(d.httpPort, 1, 65535),
         lspPort: intInRange(d.lspPort, 0, 65535),
         lsVersion: nonEmptyString(d.lsVersion),
         csrfToken: nonEmptyString(d.csrfToken),

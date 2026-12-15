@@ -87,6 +87,7 @@ const tests = [
   'ticket-72-file-picker-directory-name-skip.test.js',
   'ticket-73-v2390-features.test.js',
   'ticket-74-v2400-features.test.js',
+  'ticket-75-v2411-features.test.js',
   'check-injection-syntax.js',
   'verify-ready-asar.js',
   'lf-line-endings.test.js',

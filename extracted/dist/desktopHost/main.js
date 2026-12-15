@@ -137,26 +137,27 @@ async function runHeadless(cfg) {
         helperPath: cfg.helperPath,
         helperArgs: cfg.hubArgs,
         scriptPath: fs.existsSync(cfg.scriptPath) ? cfg.scriptPath : undefined,
+        // Headless host has no Hub window to tile alongside the controlled app.
         fgStage: {
-            enabled: () => process.env.AGY_CUA_FG_STAGE_MODE === '1',
+            enabled: () => false,
         },
         actuatorId: (0, config_1.persistedActuatorId)(path.join(cfg.stateDir, 'desktop_endpoint_id')),
         preview: cfg.preview
             ? { rtcPath: cfg.rtcPath, maxSlots: cfg.previewSlots }
             : undefined,
         fgScreenIndicator: {
-            enabled: () => process.env.AGY_CUA_FG_SCREEN_INDICATOR === '1',
+            enabled: () => true,
         },
         bgPassthrough: {
-            enabled: () => process.env.AGY_CUA_BG_PASSTHROUGH !== '0',
+            enabled: () => true,
         },
         ...(process.platform === 'darwin'
             ? {
                 bgInput: {
-                    enabled: () => process.env.AGY_CUA_BG_INPUT === '1',
+                    enabled: () => true,
                 },
                 bgPermissive: {
-                    enabled: () => process.env.AGY_CUA_BG_PERMISSIVE === '1',
+                    enabled: () => true,
                 },
             }
             : {}),

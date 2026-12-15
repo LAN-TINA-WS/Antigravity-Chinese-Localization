@@ -25,7 +25,6 @@ function createNodeActuatorClient(o) {
             return c.port;
         },
         getCsrfToken: () => o.connection()?.csrf ?? '',
-        log: (m) => console.warn(m),
     });
     const client = new actuator_1.ActuatorClient({
         clientName: o.clientName,

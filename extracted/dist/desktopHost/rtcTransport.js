@@ -4,7 +4,8 @@ exports.SidecarRtcTransport = void 0;
 /**
  * The WebRTC transport under RtcSender: the `agy-desktop-rtc` sidecar (pion,
  * a Go binary next to the helper; coordinator #1107, d1), driven over stdio
- * JSON with media on its fd 3 (scratch desktop_rtc_protocol.md).
+ * JSON with media on its fd 3 (POSIX) or token-authenticated named pipe
+ * (Windows; scratch desktop_rtc_protocol.md).
  *
  * The sidecar is a transport only. Every decision stays in RtcSender: slots,
  * the IDR gating, the session cap and TTL, the DataChannel allowlist, SDP
@@ -25,12 +26,15 @@ function str(v) {
 class SidecarRtcTransport {
     constructor(binaryPath, log = () => { }, 
     /** The sidecar's environment (default: this process's). */
-    env) {
+    env, 
+    /** Host platform override for tests (default: process.platform). */
+    platform) {
         this.log = log;
         this.proc = new desktopHelper_1.DesktopHelper(binaryPath, log, [], {
             mediaOut: true,
             name: 'DesktopRtc',
             ...(env ? { env } : {}),
+            ...(platform ? { platform } : {}),
         });
         this.proc.onEvent('state', (m) => {
             const state = str(m['state']);

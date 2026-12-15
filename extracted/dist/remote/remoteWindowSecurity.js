@@ -28,7 +28,6 @@ const electron_1 = require("electron");
 const externalUrl_1 = require("../externalUrl");
 const disconnectedPage_1 = require("./disconnectedPage");
 const localNetwork_1 = require("./localNetwork");
-const transport_1 = require("./transport");
 const windowBackends_1 = require("./windowBackends");
 /**
  * Whether a request in an SSH window's session must be blocked: local
@@ -60,6 +59,13 @@ function shouldBlockRemoteRequest(rawUrl, allowedOrigin) {
         case 'https:':
         case 'wss:':
             break;
+        case 'http:':
+        case 'ws:':
+            // Cleartext only for the remote LS's own loopback origin (through the SSH tunnel).
+            if (!(0, localNetwork_1.isLocalNetworkHost)(url.hostname)) {
+                return true;
+            }
+            break;
         default:
             return true;
     }
@@ -76,7 +82,11 @@ function shouldBlockRemoteRequest(rawUrl, allowedOrigin) {
     catch {
         return true;
     }
-    const protocol = url.protocol === 'wss:' ? 'https:' : url.protocol;
+    const protocol = url.protocol === 'wss:'
+        ? 'https:'
+        : url.protocol === 'ws:'
+            ? 'http:'
+            : url.protocol;
     return !(protocol === allowed.protocol &&
         url.hostname === allowed.hostname &&
         url.port === allowed.port);
@@ -196,7 +206,6 @@ function hardenRemoteSession(ses, policy) {
         }
         callback({ cancel });
     });
-    (0, transport_1.trustLoopbackCertificate)(ses);
     ses.setPermissionRequestHandler((contents, permission, callback, details) => {
         if (ALWAYS_ALLOWED_PERMISSIONS.has(permission)) {
             callback(true);

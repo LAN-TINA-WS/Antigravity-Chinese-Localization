@@ -112,8 +112,7 @@ function getLsCL() {
         });
     });
 }
-// Patterns: "listening on <proto> port at <N> for HTTPS (gRPC)" and "for HTTP"
-const HTTPS_PORT_PATTERN = /listening on \w+ port at (\d+) for HTTPS\b/i;
+// Pattern: "listening on <proto> port at <N> for HTTP" (not HTTPS)
 const HTTP_PORT_PATTERN = /listening on \w+ port at (\d+) for HTTP\b(?!S)/i;
 // Pattern: OAuth authorization URL
 const AUTH_URL_PATTERN = /https:\/\/accounts\.google\.com\/o\/oauth2\/auth\S+/;
@@ -260,7 +259,6 @@ async function startLanguageServer(port, csrf, options = {}) {
         const args = [
             ...(0, lsDefaults_1.baseLsArgs)({
                 ideVersion: electron_1.app.getVersion(),
-                // Keep an ephemeral HTTPS listener for main-process CUA until migrated to h2c.
                 httpsServerPort: 0,
                 httpServerPort: port,
                 appDataDir: (0, paths_1.getAppDataDirName)(),
@@ -367,8 +365,6 @@ async function startLanguageServer(port, csrf, options = {}) {
             }
         });
         let resolved = false;
-        let httpPort;
-        let httpsPort;
         let logStreamEnded = false;
         const timer = setTimeout(() => {
             if (!resolved) {
@@ -388,21 +384,14 @@ async function startLanguageServer(port, csrf, options = {}) {
                 logStream.write(line + '\n');
             }
             if (!resolved) {
-                const httpsMatch = HTTPS_PORT_PATTERN.exec(line);
-                if (httpsMatch) {
-                    httpsPort = parseInt(httpsMatch[1], 10);
-                }
                 const httpMatch = HTTP_PORT_PATTERN.exec(line);
                 if (httpMatch) {
-                    httpPort = parseInt(httpMatch[1], 10);
-                }
-                if (httpPort !== undefined && httpsPort !== undefined) {
                     resolved = true;
                     clearTimeout(timer);
-                    (0, authBootstrap_1.setActiveLanguageServerAuth)({ port: httpPort, csrfToken: csrf });
+                    const actualPort = parseInt(httpMatch[1], 10);
+                    (0, authBootstrap_1.setActiveLanguageServerAuth)({ port: actualPort, csrfToken: csrf });
                     resolve({
-                        port: httpPort,
-                        httpsPort,
+                        port: actualPort,
                         process: _lsProcess,
                         exitPromise,
                     });
@@ -460,12 +449,7 @@ async function startAndMonitorLanguageServer(port, csrf, options = {}) {
     const handle = await startLanguageServer(port, csrf, options);
     (0, authBootstrap_1.setActiveLanguageServerAuth)({ port: handle.port, csrfToken: csrf });
     if (options.onPortChanged) {
-        if (handle.httpsPort !== undefined) {
-            options.onPortChanged(handle.port, handle.httpsPort);
-        }
-        else {
-            options.onPortChanged(handle.port);
-        }
+        options.onPortChanged(handle.port);
     }
     monitorLsCrashInternal(handle, port, csrf, options);
     return handle;
@@ -518,12 +502,7 @@ function monitorLsCrashInternal(handle, port, csrf, options) {
             const newHandle = await startLanguageServer(port, csrf, options);
             (0, authBootstrap_1.setActiveLanguageServerAuth)({ port: newHandle.port, csrfToken: csrf });
             if (options.onPortChanged) {
-                if (newHandle.httpsPort !== undefined) {
-                    options.onPortChanged(newHandle.port, newHandle.httpsPort);
-                }
-                else {
-                    options.onPortChanged(newHandle.port);
-                }
+                options.onPortChanged(newHandle.port);
             }
             // Recurse
             monitorLsCrashInternal(newHandle, port, csrf, options);

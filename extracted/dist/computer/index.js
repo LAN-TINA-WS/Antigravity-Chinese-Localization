@@ -42,6 +42,8 @@ exports.hubTccGrants = hubTccGrants;
 exports.electronHelperProbe = electronHelperProbe;
 exports.windowsIdleProbe = windowsIdleProbe;
 exports.idleHelperProbe = idleHelperProbe;
+exports.isComputerTrayActive = isComputerTrayActive;
+exports.onComputerTrayActiveChanged = onComputerTrayActiveChanged;
 exports.desktopHelperPath = desktopHelperPath;
 exports.windowsHubHelperArgs = windowsHubHelperArgs;
 exports.desktopScriptPath = desktopScriptPath;
@@ -69,8 +71,6 @@ exports.syncComputerAgentAttention = syncComputerAgentAttention;
 exports.hubHelperArgs = hubHelperArgs;
 exports.registerComputerUse = registerComputerUse;
 exports.refreshComputerHello = refreshComputerHello;
-exports.refreshComputerAppLocks = refreshComputerAppLocks;
-exports.refreshComputerSubFlags = refreshComputerSubFlags;
 exports.onComputerUseTeardown = onComputerUseTeardown;
 exports.exitComputerFgStage = exitComputerFgStage;
 exports.unregisterComputerUse = unregisterComputerUse;
@@ -83,7 +83,6 @@ const appPolicyHooks_1 = require("./appPolicyHooks");
 const macComputerDriver_1 = require("./macComputerDriver");
 const windowsComputerDriver_1 = require("./windowsComputerDriver");
 const mainClient_1 = require("../actuator/mainClient");
-const appChannel_1 = require("../appChannel");
 const config_1 = require("../desktopHost/config");
 const paths_1 = require("../paths");
 const storage_1 = require("../storage");
@@ -250,12 +249,7 @@ const idleProbe = new idleProbe_1.IdleHelperProbe({
         // The generation this probe started in: if the helper starts (and
         // reports) while it runs, its grants are stale (actuatorGrants.ts).
         idleSince = exports.actuatorGrants.generation();
-        return (0, desktopHelper_1.probeHelperOnce)(desktopHelperPath(), (0, gate_1.helperEnv)(process.env, electron_1.app.isPackaged), undefined, {
-            noTcc: true,
-            ...((0, gate_1.isCuaBgInputEnabled)(appItems(), process.env, electron_1.app.isPackaged, (0, appChannel_1.isInsidersBuild)())
-                ? { bgInput: true }
-                : {}),
-        });
+        return (0, desktopHelper_1.probeHelperOnce)(desktopHelperPath(), (0, gate_1.helperEnv)(process.env, electron_1.app.isPackaged), undefined, { noTcc: true, bgInput: true });
     },
     hubGrants: () => idleGrants(idleSince),
     fallback: () => ({ ...electronHelperProbe(), grants: idleGrants(idleSince) }),
@@ -270,10 +264,10 @@ const idleProbe = new idleProbe_1.IdleHelperProbe({
  * - Both grants are true: Windows has no per-app permission to grant for UI
  *   Automation or window capture, so there is nothing to onboard. Whether UI
  *   Automation actually works is known once the helper runs (its own probe).
- * - Advertises WINDOWS_APP_CONFINEMENT_VERSION, window_coordinates, and
- *   fg_restore for the initial idle Hello; execution-time
- *   describe({live: true}) probes the real binary and fails closed if it
- *   reports lower, missing, or invalid capabilities.
+ * - Advertises WINDOWS_APP_CONFINEMENT_VERSION, sensitive_gate,
+ *   window_coordinates, and fg_restore for the initial idle Hello;
+ *   execution-time describe({live: true}) probes the real binary and fails
+ *   closed if it reports lower, missing, or invalid capabilities.
  */
 function windowsIdleProbe(d, systemVersion) {
     const scale = d.scaleFactor || 1;
@@ -284,8 +278,11 @@ function windowsIdleProbe(d, systemVersion) {
         protocol_version: exports.BUNDLED_HELPER_PROTOCOL,
         helper_version: 'not-started',
         confinement_version: windowsComputerDriver_1.WINDOWS_APP_CONFINEMENT_VERSION,
+        sensitive_gate: 1,
         window_coordinates: 1,
+        foreground_step: 1,
         fg_restore: 1,
+        drag_waypoints: 1,
         os_version: systemVersion ? `Windows ${systemVersion}` : 'Windows',
         geometry: {
             display_id: d.id,
@@ -325,24 +322,48 @@ let host;
 let unwatchScreenLock;
 /** The menu bar status item's computer-use section (P0-2), when on. */
 let computerTray;
-/** Latest actuator state reported by `host`, re-synced if the tray starts/recreates mid-session. */
-let lastHostState;
+/** Listeners notified whenever {@link computerTray} starts or is cleared. */
+const computerTrayActiveListeners = new Set();
+function setComputerTray(next) {
+    const prevActive = computerTray !== undefined;
+    computerTray = next;
+    const nextActive = next !== undefined;
+    if (prevActive === nextActive) {
+        return;
+    }
+    for (const cb of [...computerTrayActiveListeners]) {
+        try {
+            cb(nextActive);
+        }
+        catch (err) {
+            console.error('[ComputerUse] tray state listener failed:', err);
+        }
+    }
+}
+function clearComputerTray() {
+    const prev = computerTray;
+    try {
+        prev?.dispose();
+    }
+    finally {
+        setComputerTray(undefined);
+    }
+}
+/** Whether the computer-use tray section is currently active. */
+function isComputerTrayActive() {
+    return computerTray !== undefined;
+}
+/** Subscribes to transitions of {@link isComputerTrayActive}. */
+function onComputerTrayActiveChanged(cb) {
+    computerTrayActiveListeners.add(cb);
+    return () => {
+        computerTrayActiveListeners.delete(cb);
+    };
+}
 /** Monotonic host lifecycle generation; guards async callbacks once teardown starts. */
 let hostGeneration = 0;
 /** Generation currently draining inside `unregisterComputerUse` (purge-only). */
 let teardownGeneration = 0;
-/** Cached foreground stage mode flag; updated only on startup/storage change. */
-let cachedFgStageMode = false;
-/** Cached background AppLock pass-through flag; updated only on startup/storage change. */
-let cachedBgPassthrough = true;
-/** Cached permissive background CUA flag (default false); updated on startup/storage change. */
-let cachedBgPermissive = false;
-/** Cached foreground screen indicator flag; updated only on startup/storage change. */
-let cachedFgScreenIndicator = false;
-/** Cached background input flag; updated at startup and via refreshComputerSubFlags(). */
-let cachedBgInput = false;
-/** Cached AX diff flag; updated at startup and via refreshComputerSubFlags(). */
-let cachedAxDiff = false;
 /**
  * Path of the desktop helper next to the language server binary: the Swift
  * helper on macOS, `agy-desktop-helper.exe` on Windows.
@@ -374,13 +395,14 @@ function desktopScriptPath(exists = fs.existsSync) {
  * Path of the agy-desktop-rtc sidecar (pion WebRTC, P3 d1), next to the
  * helper; AGY_DESKTOP_RTC overrides it.
  */
-function desktopRtcPath(e = env()) {
+function desktopRtcPath(e = env(), platform = process.platform) {
     if (e.AGY_DESKTOP_RTC) {
         return e.AGY_DESKTOP_RTC;
     }
+    const name = platform === 'win32' ? 'agy-desktop-rtc.exe' : 'agy-desktop-rtc';
     return electron_1.app.isPackaged
-        ? path.join(process.resourcesPath, 'bin', 'agy-desktop-rtc')
-        : path.join(__dirname, '..', '..', 'bin', 'agy-desktop-rtc');
+        ? path.join(process.resourcesPath, 'bin', name)
+        : path.join(__dirname, '..', '..', 'bin', name);
 }
 /**
  * AGY_DESKTOP_PREVIEW=0 turns the live preview (P3) off; it is on by
@@ -409,9 +431,9 @@ function previewSidecarMissing() {
     return rtcMissing;
 }
 /**
- * Tracks local Hub UI windows (for Stop IPC on macOS and Windows) and, on
- * macOS with the preview on, lets them reach the desktop host over loopback
- * WebRTC; see previewViewers.ts. Call before the app is ready.
+ * Tracks local Hub UI windows (for Stop IPC on macOS and Windows) and, when
+ * the preview is on, lets them reach the desktop host over loopback WebRTC;
+ * see previewViewers.ts. Call before the app is ready.
  */
 function configurePreviewWebRtc(lsPort, e = env()) {
     (0, previewViewers_1.configurePreviewWebRtc)(previewEnabled(e), lsPort);
@@ -557,15 +579,30 @@ function setComputerAgentAttention(actorId, kind) {
 function syncComputerAgentAttention(source, snapshot) {
     computerTray?.controller.syncAttention(source, snapshot);
 }
+function notifyConfirmationAttention(actorId, waiting) {
+    // The menu bar status item (P0-2): the agent sorts first under
+    // needs_confirmation while its card is up (no-op when tray is off).
+    setComputerAgentAttention(actorId, waiting ? 'needs_confirmation' : null);
+    for (const l of confirmationAttention) {
+        try {
+            l(actorId, waiting);
+        }
+        catch (_e) {
+            // A listener's failure never affects the actuator.
+        }
+    }
+}
 /**
- * Computer use on Windows: the helper and Layer 2 only, with the reduced
- * surface of windowsComputerDriver.ts. Only with the helper .exe present.
+ * Computer use on Windows: the helper, Layer 2, system tray section, desktop
+ * visual indicators (AppLock, AgentCursor, FgIndicator, FgStage), P0-1B
+ * sensitive-action confirmation, and AX diffs (P0-3B) on top of
+ * windowsComputerDriver.ts. Only with the helper .exe present.
  *
- * None of the macOS features is passed to the host: no live preview (so no
- * RTC sidecar), remote view, script mode, status item, sensitive-action
- * confirmation, app policies, background input, AX diffs or screen-lock
- * watch. The Windows helper has none of them, and the host refuses to start
- * on Windows if given one.
+ * P0-1B sensitive-action confirmation, window-mode live preview (P3-1, with
+ * screen-lock watch), system tray section, desktop visual indicators, and AX
+ * diffs (P0-3B) are wired; still macOS-only (refused by startDesktopHost on
+ * Windows): remote view, script mode, app policies, passive final screenshots,
+ * and background input.
  */
 function registerWindowsComputerUse(opts) {
     if (!computerUseSupportedHere('win32')) {
@@ -576,7 +613,20 @@ function registerWindowsComputerUse(opts) {
         // No Stop outlives its turn: drop one an older Hub saved.
         (0, config_1.clearSavedPause)(path.join(userData, 'desktop_pause.json'));
         const e = env();
-        host = (0, host_1.startDesktopHost)({
+        const rtcPath = desktopRtcPath(e, 'win32');
+        // previewEnabled() alone still gates the viewer allowlist and the pane's
+        // agents-active pushes, so the pane auto-opens and can say why.
+        const preview = previewEnabled(e) && previewSidecarInstalled(rtcPath);
+        rtcMissing = previewEnabled(e) && !preview;
+        const items = appItems();
+        setComputerTray((0, computerTray_1.startComputerTray)({
+            host: () => host,
+            stopAllShortcut: (0, gate_1.stopAllShortcut)(items),
+            mainOwnsConfirmations: true,
+            log: (m) => console.log(m),
+        }));
+        const activeGeneration = ++hostGeneration;
+        const started = (0, host_1.startDesktopHost)({
             platform: 'win32',
             client: opts.client ?? (0, mainClient_1.getMainActuatorClient)(),
             clientName: opts.client ? 'custom' : 'hub-main',
@@ -590,12 +640,66 @@ function registerWindowsComputerUse(opts) {
             killSwitch: () => (0, config_1.killSwitchEngaged)(e),
             maxConfinementVersion: () => (0, config_1.confinementCap)(e),
             actuatorId: (0, config_1.persistedActuatorId)(path.join(userData, 'desktop_endpoint_id')),
-            // Live preview and `computer-preview:get-active*` IPC stay off on
-            // Windows, so do not push preview active-agent broadcasts here.
+            preview: preview
+                ? { rtcPath, maxSlots: previewSlotsAtStartup() }
+                : undefined,
+            // P0-1B: sensitive-action confirmation on Windows background AX ops;
+            // the Hub UI's card reads and answers it over confirmation-only IPC.
+            confirmation: {
+                onAttention: notifyConfirmationAttention,
+            },
+            onStopAll: (ev) => {
+                if (activeGeneration !== hostGeneration) {
+                    return;
+                }
+                (0, previewViewers_1.notifyPreviewStopAll)(ev);
+            },
+            // P0-3B: AX snapshot diffs (always on with computer use).
+            axDiff: {
+                enabled: () => true,
+            },
+            // Side-by-side foreground stage mode: held off on Windows until
+            // tiling/restore verification passes.
+            fgStage: {
+                enabled: () => false,
+                controller: (fgStageController = (0, fgStage_1.createHubFgStageController)({
+                    getTargetWindow: () => (0, utils_1.getLastFocusedLocalHubWindow)() ?? (0, utils_1.getHubWindows)()[0],
+                    getPrimaryWorkArea: () => electron_1.screen.getPrimaryDisplay().workArea,
+                    setTransientBounds: (win, active) => (0, windowState_1.setTransientWindowBoundsActive)(win, active),
+                })),
+            },
+            // Full-screen perimeter glow + HUD banner during foreground control.
+            fgScreenIndicator: {
+                enabled: () => true,
+            },
+            // Background AppLock pass-through.
+            bgPassthrough: {
+                enabled: () => true,
+            },
+            onState: (s) => {
+                if (activeGeneration !== hostGeneration) {
+                    return;
+                }
+                computerTray?.controller.update(s);
+                const active = s.agents.filter((a) => !a.stopped);
+                (0, previewViewers_1.setPreviewAgentsActive)(s.agentActive && !s.paused);
+                (0, previewViewers_1.setPreviewActiveAgents)(active.map((a) => a.actor.id));
+                (0, previewViewers_1.setPreviewActiveAgentScopes)(active.map((a) => ({
+                    actorId: a.actor.id,
+                    rootConversationId: a.rootConversationId,
+                })));
+            },
             log: (m) => console.log(m),
         });
+        host = started;
+        // The Agents pane says agents wait for an unlock instead of "idle".
+        unwatchScreenLock = (0, screenLock_1.watchScreenLock)(electron_1.powerMonitor, (l) => started.setScreenLocked(l), 'win32');
     }
     catch (err) {
+        if (!host) {
+            fgStageController = undefined;
+            clearComputerTray();
+        }
         // Never let computer use break Hub startup.
         console.error('[ComputerUse] failed to register:', err);
     }
@@ -640,24 +744,15 @@ function registerComputerUse(opts = {}) {
         // agents-active pushes, so the pane auto-opens and can say why.
         const preview = previewEnabled(e) && previewSidecarInstalled(rtcPath);
         rtcMissing = previewEnabled(e) && !preview;
-        // The status item (P0-2; default on for Insiders): created before the
-        // host so the first state (the lease starting) already reaches it.
+        // The status item (P0-2): created before the host so the first state
+        // (the lease starting) already reaches it.
         const items = appItems();
-        const insiders = (0, appChannel_1.isInsidersBuild)();
-        cachedFgStageMode = (0, gate_1.isCuaFgStageModeEnabled)(items, process.env, electron_1.app.isPackaged);
-        cachedBgPassthrough = (0, gate_1.isCuaBgPassthroughEnabled)(items, process.env, electron_1.app.isPackaged);
-        cachedBgPermissive = (0, gate_1.isCuaBgPermissiveEnabled)(items, process.env, electron_1.app.isPackaged);
-        cachedFgScreenIndicator = (0, gate_1.isCuaFgScreenIndicatorEnabled)(items, process.env, electron_1.app.isPackaged);
-        cachedBgInput = (0, gate_1.isCuaBgInputEnabled)(items, process.env, electron_1.app.isPackaged, insiders);
-        cachedAxDiff = (0, gate_1.isCuaAxDiffEnabled)(items, process.env, electron_1.app.isPackaged, insiders);
-        if ((0, gate_1.isCuaTrayEnabled)(items, process.env, electron_1.app.isPackaged, insiders)) {
-            computerTray = (0, computerTray_1.startComputerTray)({
-                host: () => host,
-                stopAllShortcut: (0, gate_1.stopAllShortcut)(items),
-                mainOwnsConfirmations: true,
-                log: (m) => console.log(m),
-            });
-        }
+        setComputerTray((0, computerTray_1.startComputerTray)({
+            host: () => host,
+            stopAllShortcut: (0, gate_1.stopAllShortcut)(items),
+            mainOwnsConfirmations: true,
+            log: (m) => console.log(m),
+        }));
         const activeGeneration = ++hostGeneration;
         const started = (0, host_1.startDesktopHost)({
             client: opts.client ?? (0, mainClient_1.getMainActuatorClient)(),
@@ -687,19 +782,7 @@ function registerComputerUse(opts = {}) {
             // P0-1B: sensitive-action confirmation, on with computer use (the CUA
             // flag); the Hub UI's card reads and answers it over the preload bridge.
             confirmation: {
-                onAttention: (actorId, waiting) => {
-                    // The menu bar status item (P0-2): the agent sorts first under
-                    // needs_confirmation while its card is up.
-                    setComputerAgentAttention(actorId, waiting ? 'needs_confirmation' : null);
-                    for (const l of confirmationAttention) {
-                        try {
-                            l(actorId, waiting);
-                        }
-                        catch (_e) {
-                            // A listener's failure never affects the actuator.
-                        }
-                    }
-                },
+                onAttention: notifyConfirmationAttention,
             },
             onStopAll: (ev) => {
                 if (activeGeneration !== hostGeneration) {
@@ -717,38 +800,34 @@ function registerComputerUse(opts = {}) {
                 }
                 (0, previewViewers_1.notifyPreviewFinalScreenshots)(update);
             },
-            // Background input (SkyLightBridge), default on for Insiders;
-            // Mendel / override toggles refresh cachedBgInput + re-send Hello.
+            // Background input (SkyLightBridge; always on with macOS computer use).
             bgInput: {
-                enabled: () => cachedBgInput,
+                enabled: () => true,
             },
-            // P0-3B: AX snapshot diffs, default on for Insiders;
-            // Mendel / override toggles refresh cachedAxDiff + re-send Hello.
+            // P0-3B: AX snapshot diffs (always on with computer use).
             axDiff: {
-                enabled: () => cachedAxDiff,
+                enabled: () => true,
             },
-            // Side-by-side foreground stage mode (default off; refreshed via refreshComputerAppLocks).
+            // Side-by-side foreground stage mode (always on with macOS computer use).
             fgStage: {
-                enabled: () => cachedFgStageMode,
+                enabled: () => true,
                 controller: (fgStageController = (0, fgStage_1.createHubFgStageController)({
                     getTargetWindow: () => (0, utils_1.getLastFocusedLocalHubWindow)() ?? (0, utils_1.getHubWindows)()[0],
                     getPrimaryWorkArea: () => electron_1.screen.getPrimaryDisplay().workArea,
                     setTransientBounds: (win, active) => (0, windowState_1.setTransientWindowBoundsActive)(win, active),
                 })),
             },
-            // Full-screen perimeter glow + HUD banner during foreground control
-            // (default off; refreshed via refreshComputerAppLocks).
+            // Full-screen perimeter glow + HUD banner during foreground control.
             fgScreenIndicator: {
-                enabled: () => cachedFgScreenIndicator,
+                enabled: () => true,
             },
-            // Background AppLock pass-through (default on; Mendel / override toggle
-            // re-syncs live locks via refreshComputerAppLocks, which refreshes cachedBgPassthrough).
+            // Background AppLock pass-through.
             bgPassthrough: {
-                enabled: () => cachedBgPassthrough,
+                enabled: () => true,
             },
-            // Permissive background CUA (default off; refreshed live on Mendel / override changes).
+            // Permissive background CUA.
             bgPermissive: {
-                enabled: () => cachedBgPermissive,
+                enabled: () => true,
             },
             // P0-1A: the user's persistent app policies. Read at the Hello only
             // while confirmation is on; a user with no policy file never touches
@@ -763,7 +842,6 @@ function registerComputerUse(opts = {}) {
                 if (activeGeneration !== hostGeneration) {
                     return;
                 }
-                lastHostState = s;
                 const active = s.agents.filter((a) => !a.stopped);
                 (0, previewViewers_1.setPreviewAgentsActive)(s.agentActive && !s.paused);
                 (0, previewViewers_1.setPreviewActiveAgents)(active.map((a) => a.actor.id));
@@ -793,8 +871,7 @@ function registerComputerUse(opts = {}) {
     }
     catch (err) {
         if (!host) {
-            computerTray?.dispose();
-            computerTray = undefined;
+            clearComputerTray();
         }
         // Never let computer use break Hub startup.
         console.error('[ComputerUse] failed to register:', err);
@@ -807,53 +884,6 @@ function registerComputerUse(opts = {}) {
  */
 async function refreshComputerHello() {
     await host?.registration.refreshHello();
-}
-/**
- * Re-syncs helper AppLock / stage / indicator state after a live Mendel flag
- * or custom flag override change. A no-op while computer use is off.
- */
-function refreshComputerAppLocks() {
-    const items = appItems();
-    cachedFgStageMode = (0, gate_1.isCuaFgStageModeEnabled)(items, process.env, electron_1.app.isPackaged);
-    cachedBgPassthrough = (0, gate_1.isCuaBgPassthroughEnabled)(items, process.env, electron_1.app.isPackaged);
-    cachedBgPermissive = (0, gate_1.isCuaBgPermissiveEnabled)(items, process.env, electron_1.app.isPackaged);
-    cachedFgScreenIndicator = (0, gate_1.isCuaFgScreenIndicatorEnabled)(items, process.env, electron_1.app.isPackaged);
-    host?.syncAppLocks();
-}
-/**
- * Re-reads CUA sub-flags (`enable-agy-hub-cua-tray`,
- * `enable-agy-hub-cua-bg-input`, and `enable-agy-hub-cua-ax-diff`) after Mendel
- * or Developer Settings storage changes: disposes/recreates the tray section and
- * re-sends `ComputerHello` when `bg-input` or `ax-diff` changed so server kill
- * switches apply live without waiting for a restart.
- */
-function refreshComputerSubFlags() {
-    const items = appItems();
-    const insiders = (0, appChannel_1.isInsidersBuild)();
-    const trayOn = (0, gate_1.isCuaTrayEnabled)(items, process.env, electron_1.app.isPackaged, insiders);
-    if (!trayOn && computerTray) {
-        computerTray.dispose();
-        computerTray = undefined;
-    }
-    else if (trayOn && !computerTray && host && process.platform === 'darwin') {
-        computerTray = (0, computerTray_1.startComputerTray)({
-            host: () => host,
-            stopAllShortcut: (0, gate_1.stopAllShortcut)(items),
-            mainOwnsConfirmations: true,
-            log: (m) => console.log(m),
-        });
-        if (lastHostState) {
-            computerTray.controller.update(lastHostState);
-        }
-    }
-    const nextBgInput = (0, gate_1.isCuaBgInputEnabled)(items, process.env, electron_1.app.isPackaged, insiders);
-    const nextAxDiff = (0, gate_1.isCuaAxDiffEnabled)(items, process.env, electron_1.app.isPackaged, insiders);
-    if (nextBgInput === cachedBgInput && nextAxDiff === cachedAxDiff) {
-        return;
-    }
-    cachedBgInput = nextBgInput;
-    cachedAxDiff = nextAxDiff;
-    void refreshComputerHello();
 }
 /** Callbacks run by {@link unregisterComputerUse}. */
 const teardownHooks = new Set();
@@ -911,17 +941,9 @@ async function unregisterComputerUse() {
     }
     unwatchScreenLock?.();
     unwatchScreenLock = undefined;
-    computerTray?.dispose();
-    computerTray = undefined;
-    lastHostState = undefined;
+    clearComputerTray();
     unwatchAppPolicies?.();
     unwatchAppPolicies = undefined;
-    cachedFgStageMode = false;
-    cachedBgPassthrough = true;
-    cachedBgPermissive = false;
-    cachedFgScreenIndicator = false;
-    cachedBgInput = false;
-    cachedAxDiff = false;
     rtcMissing = false;
     (0, previewViewers_1.setPreviewAgentsActive)(false);
     (0, previewViewers_1.setPreviewActiveAgents)([]);

@@ -14,9 +14,10 @@
  * another request of the actor).
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.ParkedOpStore = exports.NONCE_BYTES = exports.DISPLAY_ID_RE = exports.CONFIRM_MIN_DWELL_MS = exports.PARKED_OP_TTL_MS = void 0;
+exports.ApprovalCarryOverStore = exports.CARRY_OVER_TTL_MS = exports.ParkedOpStore = exports.NONCE_BYTES = exports.DISPLAY_ID_RE = exports.CONFIRM_MIN_DWELL_MS = exports.PARKED_OP_TTL_MS = void 0;
 exports.confirmCategory = confirmCategory;
 const crypto_1 = require("crypto");
+const driver_1 = require("./driver");
 /** How long a parked op waits for the LS's parked_op (contract v3). */
 exports.PARKED_OP_TTL_MS = 10 * 60000;
 /** The card may not record a choice sooner than this after it fetched it. */
@@ -236,3 +237,253 @@ function sameNonce(a, b) {
         b.length === exports.NONCE_BYTES &&
         (0, crypto_1.timingSafeEqual)(Buffer.from(a), Buffer.from(b)));
 }
+/** Monotonic lifetime of a single-use 1-hop approval carry-over lease (ms). */
+exports.CARRY_OVER_TTL_MS = 45000;
+/** Maximum length accepted for a canonical `http(s)://host[:port]` origin key. */
+const MAX_CARRY_WEB_ORIGIN_CHARS = 2048;
+const CARRY_OVER_CATEGORIES = new Set([
+    'delete',
+    'send',
+    'share',
+]);
+const DIALOG_CONFIRM_RULES = new Set([
+    'sheet.default',
+    'sheet.affirmative',
+    'bgkey.return.default_button',
+]);
+const CARRY_OVER_DENY_RULES = new Set([
+    '',
+    'secure_field',
+    'sheet.system',
+    'sheet.browser_upload',
+    'fg.step',
+    'unlabeled.button',
+]);
+function effectiveWindowId(windowId, ownerWindowId) {
+    const resolved = ownerWindowId !== undefined && ownerWindowId > 0 ? ownerWindowId : windowId;
+    return Number.isInteger(resolved) && resolved > 0 ? resolved : 0;
+}
+function normalizeProcessId(pid) {
+    return pid !== undefined && Number.isInteger(pid) && pid > 0 ? pid : 0;
+}
+const STRICT_HTTP_ORIGIN_RE = /^(https?):\/\/(\[[0-9a-f:]+\]|[^[\]:/?#@\\%\s]+)(?::([0-9]+))?$/;
+function hasControlChar(s) {
+    for (let i = 0; i < s.length; i++) {
+        const code = s.charCodeAt(i);
+        if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) {
+            return true;
+        }
+    }
+    return false;
+}
+/**
+ * Validates and canonicalizes an `http(s)://host[:port]` carry-over origin key
+ * (defense-in-depth parity with `canonicalHttpOrigin` in `BrowserPolicy.swift`),
+ * rejecting userinfo `@`, `\`, `%`, control/whitespace chars, empty hosts,
+ * paths/queries/fragments, trailing `:`, and ports outside `1..65535`.
+ */
+function canonicalCarryWebOrigin(raw) {
+    if (hasControlChar(raw)) {
+        return undefined;
+    }
+    const s = raw.trim().toLowerCase();
+    if (s.length === 0 ||
+        s.length > MAX_CARRY_WEB_ORIGIN_CHARS ||
+        s.includes(' ')) {
+        return undefined;
+    }
+    const m = STRICT_HTTP_ORIGIN_RE.exec(s);
+    if (!m) {
+        return undefined;
+    }
+    const [, scheme, rawHost, rawPort] = m;
+    if (!rawHost || rawHost === '[]') {
+        return undefined;
+    }
+    let explicitPort;
+    if (rawPort !== undefined) {
+        explicitPort = Number(rawPort);
+        if (!Number.isInteger(explicitPort) ||
+            explicitPort < 1 ||
+            explicitPort > 65535 ||
+            rawPort !== String(explicitPort)) {
+            return undefined;
+        }
+    }
+    let parsed;
+    try {
+        parsed = new URL(s);
+    }
+    catch {
+        return undefined;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol !== `${scheme}:` ||
+        parsed.username !== '' ||
+        parsed.password !== '' ||
+        parsed.pathname !== '/' ||
+        parsed.search !== '' ||
+        parsed.hash !== '' ||
+        host.length === 0 ||
+        host.includes('%')) {
+        return undefined;
+    }
+    const defaultPort = scheme === 'http' ? 80 : 443;
+    return explicitPort !== undefined && explicitPort !== defaultPort
+        ? `${scheme}://${host}:${explicitPort}`
+        : `${scheme}://${host}`;
+}
+function normalizeOriginKey(candidate) {
+    const rawOrigin = candidate.webOrigin ?? '';
+    if (rawOrigin.length > 0 && rawOrigin.trim().length > 0) {
+        return canonicalCarryWebOrigin(rawOrigin);
+    }
+    if (rawOrigin.length > 0 && hasControlChar(rawOrigin)) {
+        return undefined;
+    }
+    return candidate.host.trim().length === 0 ? '' : undefined;
+}
+function isEligibleForCarryOver(candidate, category, pid, windowId, originKey) {
+    return (pid > 0 &&
+        windowId > 0 &&
+        originKey !== undefined &&
+        candidate.canApprove !== false &&
+        !candidate.foreground &&
+        !candidate.explicitLayer2 &&
+        !candidate.secureField &&
+        !candidate.alwaysConfirmBundle &&
+        !candidate.hostUnreadable &&
+        CARRY_OVER_CATEGORIES.has(category) &&
+        !CARRY_OVER_DENY_RULES.has(candidate.ruleId) &&
+        !candidate.ruleId.startsWith('layer2.'));
+}
+/**
+ * Single-use 1-hop carry-over covering only an initial action's follow-up
+ * modal confirmation dialog in the same actor, bundle, process, window, origin,
+ * and category (with `step2.tier <= step1.tier`).
+ */
+class ApprovalCarryOverStore {
+    constructor(deps = {}) {
+        this.deps = deps;
+        this.leases = new Map();
+        this.monotonicNow = deps.now ?? (() => performance.now());
+    }
+    record(actorId, streamGen, receipt, context = {}) {
+        const bundleId = receipt.bundleId.trim().toLowerCase();
+        const pid = normalizeProcessId(receipt.pid);
+        const windowId = effectiveWindowId(receipt.windowId, receipt.ownerWindowId);
+        const category = confirmCategory(receipt.category);
+        const merged = { ...receipt, ...context };
+        const originKey = normalizeOriginKey(merged);
+        if (!actorId ||
+            !bundleId ||
+            (receipt.source !== undefined && receipt.source !== 'layer1') ||
+            DIALOG_CONFIRM_RULES.has(receipt.ruleId) ||
+            !isEligibleForCarryOver(merged, category, pid, windowId, originKey) ||
+            originKey === undefined) {
+            this.leases.delete(actorId);
+            return false;
+        }
+        this.leases.set(actorId, {
+            actorId,
+            streamGen,
+            bundleId,
+            pid,
+            windowId,
+            host: originKey,
+            category,
+            tier: (0, driver_1.normalizeConfirmTier)(receipt.tier),
+            hardOnly: Boolean(context.hardOnly),
+            wasLocked: Boolean(context.locked),
+            ruleId: receipt.ruleId,
+            expiresAtMs: this.monotonicNow() + (this.deps.ttlMs ?? exports.CARRY_OVER_TTL_MS),
+        });
+        return true;
+    }
+    consumeIfCovered(actorId, streamGen, candidate, source) {
+        const lease = this.leases.get(actorId);
+        if (!lease ||
+            lease.streamGen !== streamGen ||
+            lease.expiresAtMs <= this.monotonicNow() ||
+            (lease.hardOnly && !candidate.hardOnly) ||
+            (lease.wasLocked && candidate.locked === false)) {
+            if (lease) {
+                this.leases.delete(actorId);
+            }
+            return false;
+        }
+        const category = confirmCategory(candidate.category);
+        const tier = (0, driver_1.normalizeConfirmTier)(candidate.tier);
+        const windowId = effectiveWindowId(candidate.windowId, candidate.ownerWindowId);
+        const originKey = normalizeOriginKey(candidate);
+        const candidatePid = normalizeProcessId(candidate.pid);
+        if (source !== 'layer1' ||
+            !isEligibleForCarryOver(candidate, category, candidatePid, windowId, originKey) ||
+            !DIALOG_CONFIRM_RULES.has(candidate.ruleId) ||
+            category !== lease.category ||
+            (lease.tier === 'standard' && tier === 'hard') ||
+            candidate.bundleId.trim().toLowerCase() !== lease.bundleId ||
+            lease.pid <= 0 ||
+            candidatePid !== lease.pid ||
+            windowId !== lease.windowId ||
+            originKey !== lease.host) {
+            return false;
+        }
+        this.leases.delete(actorId);
+        this.deps.log?.(`[CarryOver] consumed 1-hop actor=${actorId} bundle=${lease.bundleId} pid=${lease.pid} win=${windowId} cat=${category} tier=${lease.tier}->${tier} rule=${lease.ruleId}->${candidate.ruleId}`);
+        return true;
+    }
+    of(actorId) {
+        const lease = this.leases.get(actorId);
+        if (lease && lease.expiresAtMs <= this.monotonicNow()) {
+            this.leases.delete(actorId);
+            return undefined;
+        }
+        return lease;
+    }
+    clear(actorId) {
+        this.leases.delete(actorId);
+    }
+    clearAll() {
+        this.leases.clear();
+    }
+    clearOthers(exceptActorId) {
+        for (const actorId of this.leases.keys()) {
+            if (actorId !== exceptActorId) {
+                this.leases.delete(actorId);
+            }
+        }
+    }
+    clearBundle(bundleId, exceptActorId) {
+        const normalized = bundleId.trim().toLowerCase();
+        if (!normalized) {
+            return false;
+        }
+        let cleared = false;
+        for (const [actorId, lease] of this.leases) {
+            if (actorId !== exceptActorId && lease.bundleId === normalized) {
+                this.leases.delete(actorId);
+                cleared = true;
+            }
+        }
+        return cleared;
+    }
+    clearOnShift(actorId, shift) {
+        const lease = this.leases.get(actorId);
+        if (!lease) {
+            return;
+        }
+        const bundleId = shift.bundleId?.trim().toLowerCase();
+        const switchedBundle = Boolean(bundleId && bundleId.includes('.') && bundleId !== lease.bundleId);
+        const switchedWindow = shift.windowId !== undefined &&
+            shift.windowId > 0 &&
+            shift.windowId !== lease.windowId;
+        const lostAppLock = Boolean(lease.wasLocked &&
+            shift.locked &&
+            !shift.locked.some((lockedId) => lockedId.trim().toLowerCase() === lease.bundleId));
+        if (switchedBundle || switchedWindow || lostAppLock) {
+            this.leases.delete(actorId);
+        }
+    }
+}
+exports.ApprovalCarryOverStore = ApprovalCarryOverStore;

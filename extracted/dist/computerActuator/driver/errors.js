@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ComputerGatedError = exports.ComputerDriverError = void 0;
+exports.normalizeConfirmTier = normalizeConfirmTier;
 /** A failed driver call. Its message reaches the model as is. */
 class ComputerDriverError extends Error {
     constructor(code, message, options) {
@@ -15,6 +16,10 @@ class ComputerDriverError extends Error {
     }
 }
 exports.ComputerDriverError = ComputerDriverError;
+/** Normalizes a wire confirmation tier, failing closed to `'hard'`. */
+function normalizeConfirmTier(raw) {
+    return raw === 'standard' ? 'standard' : 'hard';
+}
 /**
  * The surface's Layer 1 gate stopped the call (it was sent with `gate`): the
  * op did NOT run. Not a failure the model sees: the actuator parks the op.

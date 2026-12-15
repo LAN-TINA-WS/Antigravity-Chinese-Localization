@@ -57,7 +57,6 @@ const menu_1 = require("./menu");
 const scriptJail_1 = require("./scriptJail");
 const externalUrl_1 = require("./externalUrl");
 const utils_1 = require("./utils");
-const windowState_1 = require("./windowState");
 const hubZoom_1 = require("./hubZoom");
 const wcvBrowserRegistry_1 = require("./wcvBrowserRegistry");
 const chromeCookieImportIpc_1 = require("./chromeCookieImportIpc");
@@ -482,28 +481,10 @@ function registerIpcHandlers(storageManager, deps = {}) {
         (0, tray_1.updateTrayAgentCount)(count);
     });
     // Window
-    electron_1.ipcMain.handle('window:set-title-bar-overlay', async (event, options) => {
-        // The sender's own window: each window has its own overlay, and a theme
-        // change reaches every window's renderer, focused or not.
-        const win = windowForSender(event?.sender);
-        // Only SSH windows on Windows and Linux have a native caption-button
-        // overlay to keep in sync (see createWindow in utils.ts). macOS has
-        // none, and a window whose page draws its own buttons (every local
-        // Windows and Linux window) has none to update (Electron would throw).
-        if (win && !(0, utils_1.isMacOS)() && !(0, utils_1.hasCustomWindowControls)(win)) {
-            // Omit a missing height: Electron keeps the fields it isn't given, so
-            // a colors-only update must not reset a taller titlebar's buttons.
-            // The key is left out rather than set to `undefined`: Electron checks
-            // whether each field is present, and today an `undefined` one is only
-            // skipped because converting it to an int fails quietly.
-            const height = (0, windowState_1.titleBarOverlayHeight)(options.height);
-            win.setTitleBarOverlay({
-                color: options.color,
-                symbolColor: options.symbolColor,
-                ...(height !== undefined ? { height } : {}),
-            });
-        }
-    });
+    // Kept registered as a no-op for older renderers: every Hub window now
+    // either uses macOS traffic lights or draws its own window controls in the
+    // page, so no window has a native caption-button overlay.
+    electron_1.ipcMain.handle('window:set-title-bar-overlay', async () => { });
     // Window buttons act on the sender's own window, never the focused one: a
     // page-drawn button can be clicked, or isMaximized() asked, in a window
     // that isn't focused (e.g. one just opened in the background). A sender

@@ -866,6 +866,7 @@ class RtcSender {
                 clearInterval(this.statsTimer);
                 this.statsTimer = undefined;
             }
+            this.lastEmptyStatsKey = undefined;
         }
     }
     /** Closes every remote session a device opened (it was revoked). */
@@ -921,6 +922,9 @@ class RtcSender {
     /** The streams changed: slots, `streams` messages, keyframes. */
     setStreams(streams) {
         this.streams = [...streams];
+        if (this.streams.length > 0) {
+            this.lastEmptyStatsKey = undefined;
+        }
         for (const id of [...this.lastMeta.keys()]) {
             if (!streams.some((s) => s.streamId === id)) {
                 this.lastMeta.delete(id);
@@ -1337,6 +1341,21 @@ class RtcSender {
     armTimers() {
         if (!this.statsTimer) {
             this.statsTimer = setInterval(() => {
+                if (this.sessions.size === 0) {
+                    return;
+                }
+                if (this.streams.length === 0) {
+                    const emptyKey = [...this.sessions.values()]
+                        .map((s) => `${s.id}:${s.kind}`)
+                        .join(',');
+                    if (this.lastEmptyStatsKey === emptyKey) {
+                        return;
+                    }
+                    this.lastEmptyStatsKey = emptyKey;
+                }
+                else {
+                    this.lastEmptyStatsKey = undefined;
+                }
                 void this.transport
                     .stats()
                     .catch(() => [])

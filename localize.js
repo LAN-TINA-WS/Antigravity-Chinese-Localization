@@ -27,8 +27,8 @@ const {
   findAvailablePatch,
 } = require('./auto-restore');
 
-const CURRENT_VERSION = '2.40.0';
-const RELEASE_VERSION = '2.40.0'; // 补丁发版追踪号；CURRENT_VERSION 保持与目标客户端及 app.asar.ready 一致
+const CURRENT_VERSION = '2.41.1';
+const RELEASE_VERSION = '2.41.1'; // 补丁发版追踪号；CURRENT_VERSION 保持与目标客户端及 app.asar.ready 一致
 
 function compareVersions(v1, v2) {
   const parse = (v) => {
@@ -1857,6 +1857,16 @@ exports.updateActions = {
                 : \`\${label} 连接到了 \${here}。请仅在确认原服务端已停止运行（例如 \${host} 已关机或被替换）时才选择“接管”：若原服务端仍在运行，两个服务端将同时写入同一批文件。如需核实，请连接到 \${host}。\`,
     };
 }`
+    );
+    replaceInFile(
+      remoteManagerPath,
+      'detail: `Could not load ${label} (${errorDescription || errorCode}).`,',
+      'detail: `无法加载 ${label} (${errorDescription || errorCode})。`,'
+    );
+    replaceInFile(
+      remoteManagerPath,
+      'detail: `The window stopped unexpectedly (${reason}).`,',
+      'detail: `窗口意外停止 (${reason})。`,'
     );
   }
 

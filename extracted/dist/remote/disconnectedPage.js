@@ -54,8 +54,8 @@ const BODY_BUTTON_LABELS = {
     stop: '停止服务端',
     close: '关闭',
 };
-function hasWindowControls(page) {
-    return page.drawWindowControls === true;
+function hasWindowControls() {
+    return process.platform !== 'darwin';
 }
 /** The page's body buttons, in order. */
 function bodyActionsOf(page) {
@@ -67,7 +67,7 @@ function bodyActionsOf(page) {
 /** All actions allowed on the page (body buttons plus window controls). */
 function actionsOf(page) {
     const body = bodyActionsOf(page);
-    return hasWindowControls(page) ? [...body, 'minimize', 'maximize'] : body;
+    return hasWindowControls() ? [...body, 'minimize', 'maximize'] : body;
 }
 const HTML_ESCAPES = {
     '&': '&amp;',
@@ -115,7 +115,7 @@ function disconnectedPageUrl(page, token) {
     const buttons = bodyActionsOf(page)
         .map((name) => `<a class="button${name === 'reconnect' ? ' primary' : ''}" href="${action(name)}">${BODY_BUTTON_LABELS[name]}</a>`)
         .join('');
-    const { style: windowControlsStyle, markup: windowControlsMarkup } = hasWindowControls(page)
+    const { style: windowControlsStyle, markup: windowControlsMarkup } = hasWindowControls()
         ? (0, customWindowControls_1.windowControlsHtml)(fg, action)
         : { style: '', markup: '' };
     const html = `<!DOCTYPE html>
@@ -156,7 +156,7 @@ function disconnectedPageUrl(page, token) {
   <div class="buttons">${buttons}</div>
 </body>
 </html>`;
-    // eslint-disable-next-line no-restricted-syntax -- draws custom window controls via windowControlsHtml when drawWindowControls is set
+    // eslint-disable-next-line no-restricted-syntax -- draws custom window controls via windowControlsHtml on Windows/Linux
     return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
 /** The page last loaded into each window's contents: its token and buttons. */
