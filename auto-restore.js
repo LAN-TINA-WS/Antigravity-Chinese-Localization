@@ -192,7 +192,10 @@ async function executeAutoRestore({
   stopProcesses,
   forceStop = true,
   candidatePatch = null,
-  stopTimeoutMs = 3000
+  stopTimeoutMs = 3000,
+  fetchRemote = false,
+  maxRemotePages = 3,
+  ignoreWriteLock = false
 } = {}) {
   const wsDir = workspaceDir || path.resolve(__dirname);
   const status = await checkClientStatus({ appDir, getResourcesDir });
@@ -214,14 +217,87 @@ async function executeAutoRestore({
     };
   }
 
-  // 寻找或使用指定的补丁包
-  const patch = candidatePatch || await findAvailablePatch({
+  // 寻找或使用指定的本地补丁包
+  let patch = candidatePatch || await findAvailablePatch({
     workspaceDir: wsDir,
     targetVersion: status.appVersion,
     releaseManager
   });
 
+  const appNorm = normalizeVersion(status.appVersion);
+  // 候选元数据和缓存标签可能过期，写入前以实际归档中的版本为准。
+  let patchVersion = patch ? readAsarPackageVersion(patch.path) : null;
+  let patchNorm = normalizeVersion(patchVersion);
+
+  // 仅在显式开启 fetchRemote 且本地未命中严格匹配版本时，通过 releaseManager 安全拉取云端匹配 Release
+  let fetchedFromRemote = false;
+  let remoteTag = null;
+  let remoteAttempted = false;
+  let remoteStatus = null;
+  let remoteError = '';
+
+  if (fetchRemote && !candidatePatch && appNorm && (!patch || patchNorm !== appNorm)) {
+    remoteAttempted = true;
+    if (!releaseManager || typeof releaseManager.fetchReleaseForVersion !== 'function') {
+      remoteStatus = 'FETCH_FAILED';
+      remoteError = '未提供可用的云端发布管理器';
+    } else {
+      try {
+        const fetched = await releaseManager.fetchReleaseForVersion(status.appVersion, {
+          maxPages: maxRemotePages,
+          ignoreWriteLock: Boolean(ignoreWriteLock)
+        });
+        if (fetched && fetched.downloaded && fetched.path) {
+          fetchedFromRemote = true;
+          remoteTag = fetched.tag || null;
+          remoteStatus = 'DOWNLOADED';
+          patch = {
+            source: 'download-cache',
+            cacheId: fetched.cacheId,
+            tag: fetched.tag,
+            path: fetched.path,
+            size: fetched.size,
+            sha256: fetched.sha256
+          };
+          patchVersion = readAsarPackageVersion(patch.path);
+          patchNorm = normalizeVersion(patchVersion);
+        } else if (fetched && fetched.reason === 'REMOTE_NOT_FOUND') {
+          remoteStatus = 'NOT_FOUND';
+        } else {
+          remoteStatus = 'FETCH_FAILED';
+          remoteError = (fetched && fetched.error) || '云端拉取匹配补丁失败';
+        }
+      } catch (err) {
+        remoteStatus = 'FETCH_FAILED';
+        remoteError = err && err.message ? err.message : String(err);
+      }
+    }
+  }
+
   if (!patch) {
+    if (remoteAttempted && remoteStatus === 'NOT_FOUND') {
+      return {
+        success: false,
+        code: 'VERSION_MISMATCH',
+        appVersion: status.appVersion,
+        patchVersion: null,
+        remoteAttempted: true,
+        remoteStatus,
+        message: `[安全拦截] 本地未找到可用补丁，且云端 GitHub Releases 暂未发布适配 v${status.appVersion} 的汉化包。为防止跨版本覆盖导致异常，已安全拦截。`
+      };
+    }
+    if (remoteAttempted && remoteStatus === 'FETCH_FAILED') {
+      return {
+        success: false,
+        code: 'REMOTE_FETCH_FAILED',
+        appVersion: status.appVersion,
+        patchVersion: null,
+        remoteAttempted: true,
+        remoteStatus,
+        remoteError,
+        message: `[安全拦截] 本地未找到可用补丁，且云端拉取适配 v${status.appVersion} 的汉化包失败（${remoteError}），已安全拦截。`
+      };
+    }
     return {
       success: false,
       code: 'NO_PATCH_FOUND',
@@ -230,12 +306,20 @@ async function executeAutoRestore({
     };
   }
 
-  const appNorm = normalizeVersion(status.appVersion);
-  // 候选元数据和缓存标签可能过期，写入前以实际归档中的版本为准。
-  const patchVersion = readAsarPackageVersion(patch.path);
-  const patchNorm = normalizeVersion(patchVersion);
-
   if (!appNorm || !patchNorm) {
+    if (fetchedFromRemote && appNorm && !patchNorm) {
+      return {
+        success: false,
+        code: 'REMOTE_FETCH_FAILED',
+        appVersion: status.appVersion,
+        patchVersion: null,
+        patchPath: patch.path,
+        remoteAttempted: true,
+        remoteStatus: 'VERIFY_FAILED',
+        remoteError: '下载的云端汉化包无法读取有效版本号',
+        message: `[安全拦截] 从云端 Release (${remoteTag || '未知'}) 拉取的汉化包无法读取有效版本号，已阻止覆盖。`
+      };
+    }
     return {
       success: false,
       code: 'VERSION_UNKNOWN',
@@ -249,13 +333,22 @@ async function executeAutoRestore({
   // 核心安全拦截：版本兼容性校验
   // 仅允许已确认版本相同的客户端与补丁，避免覆盖官方更新。
   if (appNorm !== patchNorm) {
+    let message = `[安全拦截] 客户端已由官方更新为 v${status.appVersion}，但本地补丁版本为 v${patchVersion}。为防止界面崩溃或白屏，已阻止覆盖。请通过控制中心下载对应 v${status.appVersion} 的汉化包。`;
+    if (fetchedFromRemote) {
+      message = `[安全拦截] 云端 Release (${remoteTag || '未知'}) 归档内实际版本为 v${patchVersion}，与当前客户端 v${status.appVersion} 不一致。为防止界面崩溃或白屏，已阻止覆盖。`;
+    } else if (remoteAttempted && remoteStatus === 'NOT_FOUND') {
+      message = `[安全拦截] 客户端已由官方更新为 v${status.appVersion}，本地补丁版本为 v${patchVersion}，且云端 GitHub Releases 暂未发布适配 v${status.appVersion} 的汉化包。为防止界面崩溃或白屏，已阻止覆盖。`;
+    } else if (remoteAttempted && remoteStatus === 'FETCH_FAILED') {
+      message = `[安全拦截] 客户端已由官方更新为 v${status.appVersion}，本地补丁版本为 v${patchVersion}，且云端拉取失败（${remoteError}）。为防止界面崩溃或白屏，已阻止覆盖。`;
+    }
     return {
       success: false,
       code: 'VERSION_MISMATCH',
       appVersion: status.appVersion,
       patchVersion,
       patchPath: patch.path,
-      message: `[安全拦截] 客户端已由官方更新为 v${status.appVersion}，但本地补丁版本为 v${patchVersion}。为防止界面崩溃或白屏，已阻止覆盖。请通过控制中心下载对应 v${status.appVersion} 的汉化包。`
+      ...(remoteAttempted ? { remoteAttempted: true, remoteStatus, ...(remoteError ? { remoteError } : {}) } : {}),
+      message
     };
   }
 
@@ -434,7 +527,10 @@ async function executeAutoRestore({
         patchVersion,
         patchPath: sourcePatchPath,
         backupPath: createdBackupPath || standardBackup,
-        message: `汉化补丁 (v${patchVersion}) 已成功安全恢复！`
+        ...(fetchedFromRemote ? { fetchedFromRemote: true, releaseTag: remoteTag } : {}),
+        message: fetchedFromRemote
+          ? `汉化补丁 (v${patchVersion}，已从云端 Release ${remoteTag} 拉取并校验) 已成功安全恢复！`
+          : `汉化补丁 (v${patchVersion}) 已成功安全恢复！`
       };
     } catch (err) {
       // 清理暂存文件

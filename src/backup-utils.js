@@ -450,6 +450,7 @@ function findValidOfficialBackup({ resourcesDir, targetVersion, isLocalizedAsar 
 module.exports = {
   normalizeVersion,
   baseClientVersion,
+  compareNormalizedVersionsDesc,
   isBackupFilename,
   listBackupCandidates,
   findValidOfficialBackup,

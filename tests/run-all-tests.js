@@ -28,6 +28,7 @@ const tests = [
   'ticket-20-v2230-features.test.js',
   'ticket-21-v2231-features.test.js',
   'ticket-22-auto-restore-on-update.test.js',
+  'auto-restore-fetch-remote.test.js',
   'macos-auto-restore-launcher.test.js',
   'macos-signed-launch.test.js',
   'ticket-23-v2240-features.test.js',

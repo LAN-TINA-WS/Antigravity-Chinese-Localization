@@ -11,6 +11,7 @@ const { Transform, pipeline: streamPipeline } = require('stream');
 const { promisify } = require('util');
 const { verifySameOriginAndToken, readJsonBody } = require('./src/http-security');
 const { proxyHttpsRequest } = require('./src/proxy-https');
+const { normalizeVersion, baseClientVersion, compareNormalizedVersionsDesc } = require('./src/backup-utils');
 const pipeline = promisify(streamPipeline);
 
 const REPOSITORY = 'antigravity-cn-community/Antigravity-Chinese-Localization';
@@ -600,6 +601,21 @@ function makeCacheId(tag, releaseId, sha256) {
   // Prefix avoids Windows reserved device names. Full hashes retain replaced
   // release assets without overwriting an older, completed download.
   return `release-${safeTag}-${releaseId}-${sha256}`;
+}
+
+function matchesTargetVersion(release, targetVersion) {
+  const normTarget = normalizeVersion(targetVersion);
+  if (!normTarget || !release || typeof release.tag !== 'string') return false;
+  const normTag = normalizeVersion(release.tag);
+  if (!normTag) return false;
+  if (normTarget.includes('-')) {
+    return normTag === normTarget;
+  }
+  if (release.prerelease || normTag.includes('-') || !/^\d+(?:\.\d+)*$/.test(normTag)) return false;
+  if (normTag === normTarget) return true;
+  const targetBase = baseClientVersion(normTarget);
+  const tagBase = baseClientVersion(normTag);
+  return Boolean(targetBase && tagBase === targetBase && normTag.startsWith(`${normTarget}.`));
 }
 
 function createReleaseManager({
@@ -1360,7 +1376,83 @@ function createReleaseManager({
     return true;
   }
 
-  return { handleRequest, withCachedFile, listFiles, checkLatestRelease };
+  async function listReleasesPage(page = 1) {
+    const pageNum = Number(page);
+    if (!Number.isSafeInteger(pageNum) || pageNum < 1 || pageNum > 1000) {
+      throw fail('page 必须是 1 到 1000 的整数', 400);
+    }
+    return listReleases(pageNum);
+  }
+
+  async function downloadReleaseById(releaseId, { ignoreWriteLock = false } = {}) {
+    if (!Number.isSafeInteger(releaseId) || releaseId <= 0) {
+      throw fail('releaseId 必须是正整数', 400);
+    }
+    if (download.status === 'downloading' || writeBusy || (!ignoreWriteLock && writeLock && writeLock.isLocked())) {
+      throw fail('已有下载、安装或缓存操作正在进行，请等待完成', 409);
+    }
+    download = {
+      status: 'downloading', releaseId, tag: '', filename: FILE_NAME, cacheId: '',
+      receivedBytes: 0, totalBytes: 0, percent: 0, path: '', error: '', sha256: '', verified: false
+    };
+    await downloadRelease(releaseId);
+    if (download.status !== 'completed' || !download.verified || !download.cacheId || !download.path) {
+      throw fail(download.error || '下载失败');
+    }
+    return {
+      cacheId: download.cacheId,
+      releaseId: download.releaseId,
+      tag: download.tag,
+      filename: download.filename,
+      path: download.path,
+      size: download.receivedBytes,
+      sha256: download.sha256,
+      verified: true
+    };
+  }
+
+  async function fetchReleaseForVersion(targetVersion, { maxPages = 3, ignoreWriteLock = false } = {}) {
+    const normTarget = normalizeVersion(targetVersion);
+    if (!normTarget) {
+      return { found: false, downloaded: false, reason: 'VERSION_UNKNOWN', error: '无法识别客户端版本号' };
+    }
+    const pageLimit = Math.max(1, Math.min(5, Number.isSafeInteger(maxPages) ? maxPages : 3));
+    let matched = null;
+    let source = 'api';
+    for (let page = 1; page <= pageLimit; page++) {
+      const listing = await listReleasesPage(page);
+      if (listing && listing.source) source = listing.source;
+      const releases = Array.isArray(listing && listing.releases) ? listing.releases : [];
+      const pageMatches = releases.filter(release => matchesTargetVersion(release, normTarget));
+      if (pageMatches.length > 0) {
+        pageMatches.sort((a, b) => compareNormalizedVersionsDesc(normalizeVersion(a.tag), normalizeVersion(b.tag)));
+        matched = pageMatches[0];
+        break;
+      }
+      if (!listing || !listing.hasMore) break;
+    }
+    if (!matched) {
+      return { found: false, downloaded: false, reason: 'REMOTE_NOT_FOUND', source };
+    }
+    const cached = await downloadReleaseById(matched.id, { ignoreWriteLock });
+    return {
+      found: true,
+      downloaded: true,
+      source,
+      release: matched,
+      ...cached
+    };
+  }
+
+  return {
+    handleRequest,
+    withCachedFile,
+    listFiles,
+    listReleases: listReleasesPage,
+    downloadReleaseById,
+    fetchReleaseForVersion,
+    checkLatestRelease
+  };
 }
 
 module.exports = { createReleaseManager };

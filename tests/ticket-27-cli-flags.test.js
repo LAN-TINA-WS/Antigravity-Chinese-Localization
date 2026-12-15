@@ -36,8 +36,8 @@ check('localize.js 声明了 KNOWN_CLI_FLAGS 白名单', Boolean(flagsMatch), tr
 const declaredFlags = flagsMatch
   ? flagsMatch[1].split(',').map((s) => s.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean).sort()
   : [];
-const expectedFlags = ['--apply-only', '--auto-restore', '--check-status', '--now', '--launch-signed'].sort();
-check('白名单恰好是真实存在的五个参数', declaredFlags.join(' '), expectedFlags.join(' '));
+const expectedFlags = ['--apply-only', '--auto-restore', '--check-status', '--fetch-remote', '--now', '--launch-signed'].sort();
+check('白名单恰好是真实存在的六个参数', declaredFlags.join(' '), expectedFlags.join(' '));
 
 // 白名单里的每个参数都必须真的被 process.argv.includes 分支处理
 const unhandled = declaredFlags.filter(
@@ -91,7 +91,12 @@ for (const badArgs of [
   check(`非法参数组合 [${badArgs.join(' ')}] 被拒绝（不启动面板）`, rejected, true);
 }
 
-for (const conflictArgs of [['--apply-only', '--now'], ['--check-status', '--auto-restore']]) {
+for (const conflictArgs of [
+  ['--apply-only', '--now'],
+  ['--check-status', '--auto-restore'],
+  ['--check-status', '--auto-restore', '--fetch-remote'],
+  ['--auto-restore', '--fetch-remote', '--fetch-remote']
+]) {
   const r = spawnSync(process.execPath, ['localize.js', ...conflictArgs], {
     cwd: root,
     encoding: 'utf-8',
@@ -101,6 +106,19 @@ for (const conflictArgs of [['--apply-only', '--now'], ['--check-status', '--aut
   const out = (r.stderr || '') + (r.stdout || '');
   const rejected = r.status === 1 && out.includes('不能同时组合多个运行模式参数') && !out.includes('汉化服务已在后台运行');
   check(`互斥模式组合 [${conflictArgs.join(' ')}] 被拒绝`, rejected, true);
+}
+
+// 单独运行 --fetch-remote 或与其他非 --auto-restore 模式组合必须报错退出码 1，不得启动 Web 面板
+for (const invalidFetchArgs of [['--fetch-remote'], ['--apply-only', '--fetch-remote']]) {
+  const r = spawnSync(process.execPath, ['localize.js', ...invalidFetchArgs], {
+    cwd: root,
+    encoding: 'utf-8',
+    env: { ...process.env, PORT: '39484' },
+    timeout: 30000
+  });
+  const output = (r.stderr || '') + (r.stdout || '');
+  const rejected = r.status === 1 && output.includes('--fetch-remote') && output.includes('--auto-restore') && !output.includes('汉化服务已在后台运行');
+  check(`非法 --fetch-remote 组合 [${invalidFetchArgs.join(' ')}] 被拒绝（退出码 1，不启动面板）`, rejected, true);
 }
 
 // ---------------------------------------------------------------------------
@@ -312,8 +330,11 @@ for (const phantom of phantomCommands) {
 }
 
 for (const realFlag of expectedFlags) {
-  check(`README.md 记录了真实参数 ${realFlag}`, readmeSource.includes(`localize.js ${realFlag}`), true);
-  check(`README.en.md 记录了真实参数 ${realFlag}`, readmeEnSource.includes(`localize.js ${realFlag}`), true);
+  const expectedInvocation = realFlag === '--fetch-remote'
+    ? 'localize.js --auto-restore --fetch-remote'
+    : `localize.js ${realFlag}`;
+  check(`README.md 记录了真实参数 ${realFlag}`, readmeSource.includes(expectedInvocation), true);
+  check(`README.en.md 记录了真实参数 ${realFlag}`, readmeEnSource.includes(expectedInvocation), true);
 }
 
 check('README.md 声明了参数白名单约束', readmeSource.includes('参数白名单'), true);
