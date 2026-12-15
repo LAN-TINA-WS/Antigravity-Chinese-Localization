@@ -294,7 +294,7 @@ function assertNotSymlinkOrJunction(targetPath, label = '目标路径') {
   try {
     st = fs.lstatSync(targetPath);
   } catch (err) {
-    if (err && err.code === 'ENOENT') return;
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return;
     throw err;
   }
   if (st.isSymbolicLink()) {
