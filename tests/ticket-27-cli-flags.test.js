@@ -152,18 +152,25 @@ for (const mixedUnc of ['\\/127.0.0.1/c$', '/\\127.0.0.1/c$']) {
 
 // /api/launch 遇到目录或无效可执行文件返回 404 且不崩溃主进程
 {
-  const tmpLaunch = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-t27-launch-'));
+  const tmpLaunch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agy-t27-launch-')));
   try {
-    const exeName = process.platform === 'win32' ? 'Antigravity.exe' : 'antigravity';
-    fs.mkdirSync(path.join(tmpLaunch, exeName));
-    fs.mkdirSync(path.join(tmpLaunch, 'resources'));
-    fs.writeFileSync(path.join(tmpLaunch, 'resources', 'app.asar'), 'stub');
+    let launchTarget = tmpLaunch;
+    if (process.platform === 'darwin') {
+      // macOS /api/launch 要求路径指向 .app 应用包；传入同名普通文件应返回 404
+      launchTarget = path.join(tmpLaunch, 'Antigravity.app');
+      fs.writeFileSync(launchTarget, 'not-a-bundle-dir');
+    } else {
+      const exeName = process.platform === 'win32' ? 'Antigravity.exe' : 'antigravity';
+      fs.mkdirSync(path.join(tmpLaunch, exeName));
+      fs.mkdirSync(path.join(tmpLaunch, 'resources'));
+      fs.writeFileSync(path.join(tmpLaunch, 'resources', 'app.asar'), 'stub');
+    }
     const launchHelper = `
       const http = require('http');
       const loc = require('./localize');
       loc.server.listen(0, '127.0.0.1', () => {
         const port = loc.server.address().port;
-        const body = JSON.stringify({ useDefault: false, customPath: ${JSON.stringify(tmpLaunch)} });
+        const body = JSON.stringify({ useDefault: false, customPath: ${JSON.stringify(launchTarget)} });
         const req = http.request({
           hostname: '127.0.0.1', port, path: '/api/launch', method: 'POST',
           headers: {

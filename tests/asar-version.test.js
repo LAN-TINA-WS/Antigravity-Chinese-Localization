@@ -170,7 +170,8 @@ test('backup-utils ranks stable > prerelease, handles unpacked dist entries, and
   // 3. getAsarSha256Cached: cache hit, mid-read mutation retry (no torn hash), and postStat symlink -> null
   const shaFile = path.join(directory, 'hash-target.asar');
   const oldBuf = Buffer.alloc(128 * 1024, 0x41);
-  const newBuf = Buffer.alloc(128 * 1024, 0x42);
+  // Use a distinct byte length so mid-read mutation changes size even within the same Windows NTFS timestamp tick.
+  const newBuf = Buffer.alloc(128 * 1024 + 17, 0x42);
   const expectedOld = crypto.createHash('sha256').update(oldBuf).digest('hex');
   const expectedNew = crypto.createHash('sha256').update(newBuf).digest('hex');
   await fs.writeFile(shaFile, oldBuf);
