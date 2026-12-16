@@ -231,19 +231,31 @@ check(
 // 3. Web UI v2.41.1 静态词条、动态规则、PR #169 与 chrome.i18n 单节点回退
 // ---------------------------------------------------------------------------
 const staticCases = [
+  ['When toggled on, Antigravity collects usage data to help Google enhance performance and features.', '开启后，Antigravity 会收集使用情况数据，帮助 Google 改进性能和功能。'],
+  ['Select plan', '选择方案'],
+  ['Other plan options', '其他可选方案'],
+  ['Skills & MCP', '技能与 MCP'],
+  ['browser · paused', '浏览器 · 已暂停'],
+  ['from CLI', '来自命令行'],
+  ['from IDE', '来自 IDE'],
+  ['forced on', '强制开启'],
+  ['forced off', '强制关闭'],
+  ['reserved for sidebar switching', '保留用于切换侧边栏'],
+  ['Usage past limits draws from prepaid AI credits.', '超出限额的部分将从预付 AI 点数中扣除。'],
+  ['Try attaching fewer files at once or splitting large folders into smaller uploads.', '请减少单次添加的附件数量，或将大文件夹拆分后分批上传。'],
   ['Refresh plan and quota', '刷新方案与配额'],
   ["We couldn't load your available plans. Please try again.", '无法加载您的可用方案，请重试。'],
-  ['Your models and quota now reflect your new plan.', '您的模型与配额已更新为新方案。'],
+  ['Your models and quota now reflect your new plan.', '已根据新方案更新可用模型和配额。'],
   ['High-stakes browser action', '高风险浏览器操作'],
   ['Add to Chat', '添加到对话'],
-  ['Add to Chat/Quote', '添加到聊天引用'],
+  ['Add to Chat/Quote', '添加到对话或引用'],
   ['Inline Widget', '内联组件'],
   ['Open in tab', '在标签页中打开'],
   ['Antigravity Interactive HTML', 'Antigravity 交互式 HTML'],
   ['Reveal in Finder', '在 Finder 中显示'],
   ['Show in File Explorer', '在文件资源管理器中显示'],
   ['Show in File Manager', '在文件管理器中显示'],
-  ['Binary file not shown', '二进制文件不予显示'],
+  ['Binary file not shown', '未显示二进制文件'],
   ['Preview is not available for this file type.', '此文件类型不支持预览。'],
   ['Too many files to upload', '待上传文件过多'],
   ['Upload exceeds size limit', '上传内容超出大小上限'],
@@ -256,8 +268,8 @@ const staticCases = [
   ["Your organization's allowlist controls which MCP servers can be installed.", '您的组织白名单控制可安装的 MCP 服务器。'],
   ['No MCP servers are currently allowed by your organization.', '您的组织目前未允许任何 MCP 服务器。'],
   ['Cloud automation', '云端自动化'],
-  ['Cloud automation credentials expired — re-authorize to resume scheduled runs.', '云端自动化凭据已过期——请重新授权以恢复定时运行。'],
-  ['Cloud automation credentials expire soon — renew to keep runs going.', '云端自动化凭据即将过期——请续期以保持正常运行。'],
+  ['Cloud automation credentials expired — re-authorize to resume scheduled runs.', '云端自动化凭据已过期。请重新授权以恢复定时运行。'],
+  ['Cloud automation credentials expire soon — renew to keep runs going.', '云端自动化凭据即将过期。请及时续期，以免影响任务运行。'],
   ['Enlarged media', '放大查看的媒体'],
   ['Secondary action', '次要操作'],
   ['Added plugins are available in new conversations and sync with Antigravity app.', '已添加的插件将在新对话中生效，并与 Antigravity 应用同步。'],
@@ -268,6 +280,40 @@ for (const [en, zh] of staticCases) {
 }
 
 const dynamicCases = [
+  ['Failed to start sign-in: Server URL must use the default HTTPS port (443).', '无法启动登录流程：服务器 URL 必须使用默认 HTTPS 端口（443）。'],
+  ['未能启动登录：Server URL must not include query parameters or fragments.', '无法启动登录流程：服务器 URL 不得包含查询参数或锚点片段。'],
+  ['Failed to start sign-in: Enter a public domain name. IP addresses, localhost, and internal hostnames are not supported.', '无法启动登录流程：请输入公开域名。不支持 IP 地址、localhost 和内部主机名。'],
+  ['Failed to start sign-in: Server domain is not allowed for this plugin. Allowed domains: example.com, *.test.dev.', '无法启动登录流程：此插件不允许使用该服务器域名。允许的域名为 example.com, *.test.dev。'],
+  ['Server domain is not allowed for this plugin. Allowed domains: a.test, b.test.', '此插件不允许使用该服务器域名。允许的域名为 a.test, b.test。'],
+  ['Failed to start sign-in: Settings $1 $&', '无法启动登录流程：Settings $1 $&'],
+  ['Telemetry is disabled for enterprise and Google Cloud plans. Antigravity does not collect any of your prompts, content, or model responses, but still collects general usage patterns (e.g., feature adoption, active user counts).', '企业版和 Google Cloud 方案已停用遥测。Antigravity 不会收集您的提示词、内容或模型回复，但仍会收集功能使用情况、活跃用户数等总体使用数据。'],
+  ['1 tool', '1 个工具'],
+  ['12 tools', '12 个工具'],
+  ['Waiting on @coordinator', '等待 @coordinator'],
+  ['Waiting on 1 background task: Run', '正在等待 1 个后台任务完成（Run）'],
+  ['Required to create: name, trigger', '创建前请补全：名称、触发器'],
+  ['Required to save: hourly, daily, or weekly schedule', '保存前请补全：运行计划（每小时、每天或每周）'],
+  ['Please fill in all required fields: Settings, Run', '请填写所有必填字段：Settings, Run'],
+  ['The folder "Run $&" exceeds the 1,000 file upload limit.', '文件夹“Run $&”超出 1,000 个文件的上传上限。'],
+  ['Direct upload limits: up to 5 files and 20 MB per message, or 1,000 files per folder.', '直接上传限额：每条消息最多 5 个文件且总计 20 MB，或每个文件夹最多 1,000 个文件。'],
+  ['Direct upload limits: up to 1,000 files and 2 GB per message, or 12,500 files per folder.', '直接上传限额：每条消息最多 1,000 个文件且总计 2 GB，或每个文件夹最多 12,500 个文件。'],
+  ['Required to create: title, available run location, project, account connection, trigger, instructions', '创建前请补全：标题、可用的运行位置、项目、账户连接、触发器、指令'],
+  ['Required to continue: unique name, hourly, daily, or weekly schedule, instructions', '继续前请补全：未被占用的名称、运行计划（每小时、每天或每周）、指令'],
+  ['Required to save: prompt, valid schedule', '保存前请补全：提示词、有效的运行计划'],
+  ['Required to save: unique title, Settings $&, Run, label, label', '保存前请补全：未被占用的标题、Settings $&、Run、label、label'],
+  ['Required to save: Settings $1, Run', '执行“保存”所需的条件：Settings $1, Run'],
+  ['Waiting on 1 subagent', '正在等待 1 个子智能体'],
+  ['Waiting on background work', '正在等待后台任务完成'],
+  ['Waiting on 2 subagents and 3 background tasks: Settings, $1, +1 more', '正在等待 2 个子智能体和 3 个后台任务完成（Settings, $1，另有 1 个）'],
+  ['Waiting on 1 background task: Settings $&, +2 more', '正在等待 1 个后台任务完成（Settings $&, +2 more）'],
+  ['Waiting on 3 background tasks: Run, Build, +1 more', '正在等待 3 个后台任务完成（Run, Build，另有 1 个）'],
+  ['正在等待 1 subagent and 1 background task: Run', '正在等待 1 个子智能体和 1 个后台任务完成（Run）'],
+  ['Waiting on Settings $&', '正在等待 Settings $&'],
+  ['正在等待 Settings $&', '正在等待 Settings $&'],
+  ['example.com’s server IP address could not be found.', '找不到 example.com 的服务器 IP 地址。'],
+  ["api.example.com's server IP address could not be found.", '找不到 api.example.com 的服务器 IP 地址。'],
+  ['example.com refused to connect.', 'example.com 拒绝了连接请求。'],
+  ['This site’s server IP address could not be found.', '找不到此网站的服务器 IP 地址。'],
   // 方案切换 / 组织策略 / 上传限额弹窗（含 $& 安全）
   ['You are now on Pro', '您当前已切换至 Pro'],
   ['Settings blocked by organization policy', 'Settings 已被组织策略阻止'],
@@ -470,6 +516,136 @@ for (const [en, zh] of dynamicCases) {
   const plainApproved = mockEl('p', [mockText('Approved')]);
   translateNode(plainApproved);
   check('全局正文独立词 Approved 保持英文原样防误伤', plainApproved.textContent, 'Approved');
+
+  // 设置行把基础描述与组织限制拼在同一个文本节点中，保留原有分段和收集范围。
+  const usageDescription = 'When toggled on, Antigravity collects usage data to help Google enhance performance and features.';
+  const enterpriseDescription = 'Telemetry is disabled for enterprise and Google Cloud plans. Antigravity does not collect any of your prompts, content, or model responses, but still collects general usage patterns (e.g., feature adoption, active user counts).';
+  const telemetry = mockEl('div', [mockText(usageDescription + '\n\n' + enterpriseDescription)]);
+  translateNode(mockEl('div', [telemetry], { 'data-testid': 'telemetry-setting-row' }));
+  check('遥测设置保留两个段落', telemetry.textContent, translateString(usageDescription) + '\n\n' + translateString(enterpriseDescription));
+
+  // 表格弹窗本身是 Markdown 根节点，标题与按钮可翻译，表内内容不能翻译。
+  const expand = mockEl('button', [], { 'data-testid': 'markdown-table-expand', 'aria-label': 'Expand table' });
+  const fakeExpand = mockEl('button', [], { 'data-testid': 'markdown-table-expand', 'aria-label': 'Expand table' });
+  translateNode(mockEl('div', [expand, mockEl('pre', [fakeExpand])], { 'data-markdown-root': '' }));
+  check('仅放行真实表格展开按钮', [expand.getAttribute('aria-label'), fakeExpand.getAttribute('aria-label')], ['展开表格', 'Expand table']);
+  const tableTitle = mockEl('span', [mockText('Table')], {}, ['select-none', 'font-medium']);
+  const copy = mockEl('button', [], { 'data-testid': 'markdown-table-modal-copy', 'aria-label': 'Copy as Markdown' });
+  const close = mockEl('button', [], { 'data-testid': 'markdown-table-modal-close', 'aria-label': 'Close (Esc)' });
+  const cells = mockEl('table', [mockEl('td', [mockText('Settings')]), mockEl('td', [mockText('Table')])]);
+  const modal = mockEl('div', [
+    mockEl('div', [tableTitle, mockEl('div', [copy, close])]),
+    mockEl('div', [cells], { 'data-testid': 'markdown-table-modal-scroll' }),
+  ], { 'data-testid': 'markdown-table-modal', 'data-markdown-root': '', 'aria-label': 'Expanded table' });
+  translateNode(modal);
+  check('表格弹窗控件', [tableTitle.textContent, modal.getAttribute('aria-label'), copy.getAttribute('aria-label'), close.getAttribute('aria-label')],
+    ['表格', '已展开表格', '复制为 Markdown', translateString('Close (Esc)')]);
+  copy.setAttribute('aria-label', 'Copied to clipboard');
+  translateNode(modal);
+  check('表格复制反馈', copy.getAttribute('aria-label'), '已复制到剪贴板');
+  check('弹窗表格正文保留', cells.textContent, 'SettingsTable');
+
+  const migrateAction = mockEl('button', [mockText('Yes')], { 'data-testid': 'home-migrate-card-yes' });
+  const detected = mockEl('div', [mockText('Found Run $& and Settings on this computer.')]);
+  translateNode(mockEl('div', [detected, migrateAction], { 'data-testid': 'home-migrate-card' }));
+  check('首页迁移卡片保留应用名', [detected.textContent, migrateAction.textContent], ['在本机检测到 Run $& and Settings。', '前往导入']);
+  const tools = mockEl('div', [mockText('Tools: Read, Run, Settings')]);
+  translateNode(mockEl('div', [tools], { 'data-testid': 'plugin-hooks-caution-list' }));
+  check('Hook 提示保留工具名', tools.textContent, '工具：Read, Run, Settings');
+  const args = mockEl('h2', [mockText('Arguments')]);
+  const code = mockEl('code', [mockText('Arguments')]);
+  translateNode(mockEl('section', [args, code], { 'data-testid': 'automation-raw-args' }));
+  check('自动化参数只译标题', [args.textContent, code.textContent], ['参数', 'Arguments']);
+  for (const prefix of ['computer-live-final-', 'computer-live-final-lightbox-']) {
+    const image = mockEl('img', [], { 'data-testid': prefix + 'image', alt: 'Final result screenshot of Settings — Run $1' });
+    const open = mockEl('button', [mockEl('span', [mockText('Open Settings')])], { 'data-testid': prefix + 'open-app', title: 'Open Settings' });
+    const time = mockEl('time', [mockText('Just now')], prefix.endsWith('lightbox-') ? {} : { 'data-testid': prefix + 'timestamp' });
+    translateNode(mockEl('div', [open, time, image], { 'data-testid': prefix.endsWith('lightbox-') ? 'computer-live-final-lightbox' : 'computer-live-final-header' }));
+    check('完成页保留应用名与窗口标题 ' + prefix, [image.getAttribute('alt'), open.textContent, open.getAttribute('title')],
+      ['Settings 的最终结果截图 — Run $1', '打开 Settings', '打开 Settings']);
+    check('完成页相对时间 ' + prefix, time.textContent, '刚刚');
+    time.firstChild.nodeValue = '12m ago';
+    translateNode(time);
+    check('完成时间动态更新 ' + prefix, time.textContent, '12 分钟前');
+  }
+  const plainAlt = mockEl('img', [], { alt: 'Final result screenshot of Settings' });
+  translateNode(plainAlt);
+  check('普通图片 alt 保持原文', plainAlt.getAttribute('alt'), 'Final result screenshot of Settings');
+  check('普通时间与名称保留', ['Just now', 'Yes', 'Table', 'Arguments'].map(translateString), ['Just now', 'Yes', 'Table', 'Arguments']);
+
+  // 侧栏使用独立的时间标签。不要翻译与时间或普通菜单撞词的标题、文件名、徽章。
+  const age = mockEl('span', [mockText('13d')], { 'data-screenshot-volatile': 'true' },
+    ['text-sm', 'text-foreground', 'opacity-60', 'min-w-4', 'shrink-0', 'text-right', 'tabular-nums']);
+  const rowTitle = mockEl('span', [mockText('13d')], {}, ['truncate', 'inline-block', 'text-left', 'w-full']);
+  const badge = mockEl('span', [mockText('13d')], {}, ['tabular-nums']);
+  const ageRow = mockEl('div', [mockEl('div', [rowTitle]), badge, mockEl('div', [age], {}, ['agy-row-status'])],
+    { 'data-testid': 'conversation-row-sidebar', 'data-cascade-id': 'demo' });
+  for (const [en, zh] of [['13d', '13 天前'], ['now', '刚刚'], ['1m', '1 分钟前'], ['23h', '23 小时前'],
+    ['2w', '2 周前'], ['11mo', '11 个月前'], ['3y', '3 年前'], ['13 天前', '13 天前']]) {
+    age.firstChild.nodeValue = en;
+    translateNode(ageRow);
+    check('侧栏时间 ' + en, age.textContent, zh);
+  }
+  check('同一行的对话标题和其他徽章保留原样', [rowTitle.textContent, badge.textContent], ['13d', '13d']);
+  rowTitle.firstChild.nodeValue = 'Settings';
+  translateNode(ageRow);
+  check('侧栏自定义对话标题保留', rowTitle.textContent, 'Settings');
+  rowTitle.firstChild.nodeValue = 'Untitled Conversation';
+  translateNode(ageRow);
+  check('同一行切换为官方占位标题仍翻译', rowTitle.textContent, '未命名对话');
+  rowTitle.firstChild.nodeValue = 'Run';
+  translateNode(ageRow);
+  check('复用节点再次显示自定义标题', rowTitle.textContent, 'Run');
+  const otherTime = mockEl('span', [mockText('13d')], { 'data-screenshot-volatile': 'true' }, ['text-right', 'tabular-nums']);
+  const fileTitle = mockEl('span', [mockText('13d')], { 'data-testid': 'file-title-name' });
+  translateNode(mockEl('div', [otherTime, fileTitle]));
+  check('普通时间和文件名不匹配侧栏规则', [otherTime.textContent, fileTitle.textContent, translateString('13d')], ['13d', '13d', '13d']);
+
+  // 用户消息、回复及错误消息底部的时间使用相同的格式，消息正文和示例中的时间不变。
+  for (const style of [
+    ['text-sm', 'text-muted-foreground', 'select-none', 'px-1', 'whitespace-nowrap'],
+    ['text-xs', 'text-muted-foreground', 'cursor-default', 'px-1', 'whitespace-nowrap'],
+  ]) {
+    const stamp = mockEl('span', [mockText('13d ago')], { 'data-screenshot-volatile': 'true', 'data-tooltip-id': 'stamp' }, style);
+    const plain = mockEl('span', [mockText('13d ago')], {}, style);
+    const footer = mockEl('div', [stamp, plain]);
+    for (const [en, zh] of [['13d ago', '13 天前'], ['just now', '刚刚'], ['1m ago', '1 分钟前'], ['3mo ago', '3 个月前']]) {
+      stamp.firstChild.nodeValue = en;
+      translateNode(footer);
+      check('消息时间动态刷新 ' + en, [stamp.textContent, plain.textContent], [zh, '13d ago']);
+    }
+  }
+  const userTime = mockEl('span', [mockText('2h ago')], { 'data-screenshot-volatile': 'true', 'data-tooltip-id': 'stamp' },
+    ['text-sm', 'text-muted-foreground', 'select-none', 'px-1', 'me-1', 'self-center', 'whitespace-nowrap']);
+  const userText = mockEl('div', [mockText('2h ago')], { 'data-testid': 'user-message-content' });
+  translateNode(mockEl('div', [userText, mockEl('div', [userTime], { 'data-testid': 'user-message-actions' })]));
+  check('只翻译用户消息下方的时间', [userTime.textContent, userText.textContent], ['2 小时前', '2h ago']);
+  const elapsed = mockEl('span', [mockText('Worked for 1m')], {}, ['text-muted-foreground', 'truncate', 'min-w-0']);
+  const summary = mockEl('button', [elapsed], { 'data-testid': 'worked-for-collapsible' });
+  for (const [en, zh] of [['Worked for 1m', '总耗时 1 分钟'], ['Worked for 12s', '总耗时 12 秒'],
+    ['Worked for 2h 5m', '总耗时 2 小时 5 分钟'], ['Worked for 1d 3h 4m', '总耗时 1 天 3 小时 4 分钟'],
+    ['已工作 6m', '总耗时 6 分钟'], ['总耗时 6 分钟', '总耗时 6 分钟']]) {
+    elapsed.firstChild.nodeValue = en;
+    translateNode(summary);
+    check('折叠栏耗时 ' + en, elapsed.textContent, zh);
+  }
+  const snippet = mockEl('pre', [mockText('Worked for 1m\n13d ago')]);
+  translateNode(snippet);
+  check('代码保留时长与相对时间', snippet.textContent, 'Worked for 1m\n13d ago');
+
+  // 输入框连接器的名称来自用户配置，下一行仍要显示本地化的工具数量。
+  for (const name of ['Settings', 'Run', 'Oriole']) {
+    const title = mockEl('div', [mockText(name)], {}, ['truncate', 'text-foreground']);
+    const status = mockEl('div', [mockText('1 tool')], {}, ['truncate', 'text-muted-foreground']);
+    const row = mockEl('div', [mockEl('div', [mockEl('div', [mockEl('div', [title, status])])])],
+      { 'data-testid': 'composer-connector-row' });
+    translateNode(row);
+    check('连接器名称保留：' + name, title.textContent, name);
+    check('连接器工具数仍可翻译', status.textContent, '1 个工具');
+  }
+  const outsideName = mockEl('div', [mockText('Settings')], {}, ['truncate', 'text-foreground']);
+  translateNode(outsideName);
+  check('连接器外同样式的普通设置菜单仍翻译', outsideName.textContent, '设置');
 
   // Custom MCP server rows (outer title, custom name, URL/cmd protected; Unnamed MCP Server allowed)
   const mcpCustomName = mockEl('span', [mockText('Settings')], {}, ['font-medium']);

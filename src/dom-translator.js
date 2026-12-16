@@ -148,6 +148,35 @@
     return m ? m[1] + ' · ' + EFFORT_SUFFIX_MAP[m[2]] : label;
   }
 
+  // 自动化表单把缺项用逗号拼成一段。仅翻译内置项，保留自定义触发器的字段名。
+  const AUTOMATION_FIELDS = new Map([
+    ['title', '标题'], ['unique title', '未被占用的标题'], ['name', '名称'], ['unique name', '未被占用的名称'],
+    ['available run location', '可用的运行位置'], ['project', '项目'], ['account connection', '账户连接'],
+    ['trigger', '触发器'], ['instructions', '指令'], ['prompt', '提示词'], ['valid schedule', '有效的运行计划']
+  ]);
+
+  function formatAutomationFields(items) {
+    // 该选项自身含有两个逗号，必须在拆分字段前识别完整短语。
+    const expanded = items.replace(/(^|, )hourly, daily, or weekly schedule(?=, |$)/g, '$1运行计划（每小时、每天或每周）');
+    const fields = expanded.split(', ');
+    if (expanded === items && !fields.some(field => AUTOMATION_FIELDS.has(field))) return null;
+    return fields.map(field => AUTOMATION_FIELDS.get(field) || field).join('、');
+  }
+
+  // 消息队列的等待原因可能包含自定义任务标题。只翻译数量，保留标题和其中的标点。
+  function formatQueueBlockers(value) {
+    if (value === 'background work') return '后台任务完成';
+    const agents = /^(\d+) subagents?$/.exec(value);
+    if (agents) return agents[1] + ' 个子智能体';
+    const tasks = /^(?:(\d+) subagents? and )?(\d+) background tasks?: (.+)$/.exec(value);
+    if (!tasks) return null;
+    const [, count, total, titles] = tasks;
+    // 客户端最多展示两个标题，只有与总数相符的 +N more 才是界面后缀。
+    const detail = titles.replace(/, \+(\d+) more$/, (part, more) =>
+      Number(total) > 2 && Number(total) === Number(more) + 2 ? '，另有 ' + more + ' 个' : part);
+    return (count ? count + ' 个子智能体和 ' : '') + total + ' 个后台任务完成（' + detail + '）';
+  }
+
   function formatScheduleDays(value) {
     const days = value.toLowerCase();
     if (days === 'daily') return '每天';
@@ -2433,6 +2462,12 @@
           }
     }],
     [["__digit__"], (trimmed, text) => {
+      const tools = /^(\d+) tools?$/.exec(trimmed);
+      if (tools) {
+        const fixed = tools[1] + ' 个工具';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
       if (/^\d+ turns?$/i.test(trimmed)) {
             const fixed = trimmed.replace(/^(\d+) turns?$/i, '$1 轮次');
             cacheSet(trimmed, fixed);
@@ -3060,6 +3095,11 @@
     }],
     [["telemetry"], (trimmed, text) => {
       let _rx;
+      if ((_rx = /^Telemetry is disabled for enterprise and Google Cloud plans\. ([^\r\n]{1,80}) does not collect any of your prompts, content, or model responses, but still collects general usage patterns \(e\.g\., feature adoption, active user counts\)\.$/.exec(trimmed))) {
+        const fixed = '企业版和 Google Cloud 方案已停用遥测。' + _rx[1] + ' 不会收集您的提示词、内容或模型回复，但仍会收集功能使用情况、活跃用户数等总体使用数据。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
       // ===== Antigravity v2.34.0 动态规则：遥测说明 / Computer Use 权限与预览 / 内联卡片 / 分页 / 侧栏与倒计时 =====
           if ((_rx = /^Telemetry is turned off for your account\.\s+This means\s+(.+?)\s+does not collect any of your prompts,\s*content,\s*or model responses,\s*but will still collect general usage patterns\s*\(e\.g\.,\s*feature adoption,\s*active user counts\)\.?$/i.exec(trimmed))) {
             const fixed = applyAnchoredMatch(_rx, '您的账户已关闭遥测功能。这意味着 $1 不会收集您的任何提示词、内容或模型回复，但仍会收集常规使用模式（例如功能采用率、活跃用户数）。');
@@ -4213,7 +4253,12 @@
               continue: '继续', submit: '提交', activate: '激活', start: '启动',
             };
             const fixed = trimmed.replace(/^Required to ([^:\r\n]{1,40}):\s*(.+)$/, (_m, act, items) => {
-              const actCn = reqActMap[act.trim().toLowerCase()] || act;
+              const action = act.trim().toLowerCase();
+              const actCn = Object.prototype.hasOwnProperty.call(reqActMap, action) ? reqActMap[action] : act;
+              if (action === 'save' || action === 'continue' || action === 'create') {
+                const fields = formatAutomationFields(items);
+                if (fields) return actCn + '前请补全：' + fields;
+              }
               return '执行“' + actCn + '”所需的条件：' + items;
             });
             cacheSet(trimmed, fixed);
@@ -6681,6 +6726,22 @@
         return replaceTrimmed(text, trimmed, fixed);
       }
     }],
+    [["failed", "server", "__other__"], (trimmed, text) => {
+      // MCP 登录弹窗把错误前缀和校验提示拼成一个节点。官方中文也可能仅翻译了前缀。
+      const prefix = /^(?:Failed to start sign-in: |未能启动登录：)([^\r\n]{1,1024})$/.exec(trimmed);
+      const reason = prefix ? prefix[1] : trimmed;
+      const domains = /^Server domain is not allowed for this plugin\. Allowed domains: ([^\r\n]{1,900})\.$/.exec(reason);
+      if (!prefix && !domains) return;
+      let detail = reason;
+      if (domains) {
+        detail = '此插件不允许使用该服务器域名。允许的域名为 ' + domains[1] + '。';
+      } else if (/^(?:Server URL |Enter )/.test(reason) && Object.prototype.hasOwnProperty.call(dictionary, reason)) {
+        detail = dictionary[reason];
+      }
+      const fixed = (prefix ? '无法启动登录流程：' : '') + detail;
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
+    }],
     [["failed"], (trimmed, text) => {
       if (/^Failed to (start sign-in to|remove|turn on|turn off) ([^\r\n:]{1,100}):\s*([^\r\n]{1,200})$/.test(trimmed)) {
         const opMap = { 'start sign-in to': '启动登录', remove: '移除', 'turn on': '开启', 'turn off': '关闭' };
@@ -7778,7 +7839,7 @@
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
-      if ((_rx = /^The folder "([^"\r\n]{1,160})" exceeds the (\d+) file upload limit\.$/.exec(trimmed))) {
+      if ((_rx = /^The folder "([^"\r\n]{1,160})" exceeds the (\d{1,3}(?:,\d{3})+|\d+) file upload limit\.$/.exec(trimmed))) {
         const fixed = '文件夹“' + _rx[1] + '”超出 ' + _rx[2] + ' 个文件的上传上限。';
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
@@ -7841,15 +7902,17 @@
         return replaceTrimmed(text, trimmed, fixed);
       }
     }],
-    [["waiting"], (trimmed, text) => {
+    [["waiting", "__other__"], (trimmed, text) => {
       let _rx;
       if ((_rx = /^Waiting for (\d+) timers?$/.exec(trimmed))) {
         const fixed = '正在等待 ' + _rx[1] + ' 个定时器';
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
-      if ((_rx = /^Waiting on ([^\r\n]{1,120})$/.exec(trimmed))) {
-        const fixed = '正在等待 ' + _rx[1];
+      if ((_rx = /^(Waiting on|正在等待) ([^\r\n]{1,512})$/.exec(trimmed))) {
+        const blockers = formatQueueBlockers(_rx[2]);
+        if (!blockers && (_rx[1] !== 'Waiting on' || _rx[2].length > 120)) return;
+        const fixed = blockers ? padCjk('正在等待', blockers, '') : '正在等待 ' + _rx[2];
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
@@ -8004,7 +8067,7 @@
     }],
     [["direct"], (trimmed, text) => {
       let _rx;
-      if ((_rx = /^Direct upload limits: up to (\d+) files? and ([^\r\n]{1,30}) per message, or (\d+) files per folder\.$/.exec(trimmed))) {
+      if ((_rx = /^Direct upload limits: up to (\d{1,3}(?:,\d{3})+|\d+) files? and ([^\r\n]{1,30}) per message, or (\d{1,3}(?:,\d{3})+|\d+) files? per folder\.$/.exec(trimmed))) {
         const fixed = '直接上传限额：每条消息最多 ' + _rx[1] + ' 个文件且总计 ' + _rx[2] + '，或每个文件夹最多 ' + _rx[3] + ' 个文件。';
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
@@ -8758,13 +8821,18 @@
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
-      if ((_rx = /^([^\s\r\n]{1,120}) (could not find the requested page|refused to connect|took too long to respond|is currently unable to handle this request|’s server IP address could not be found)\.$/.exec(trimmed))) {
+      if (trimmed.endsWith('server IP address could not be found.') &&
+          (_rx = /^(\S{1,253}) ?['’]s server IP address could not be found\.$/.exec(trimmed))) {
+        const fixed = '找不到 ' + _rx[1] + ' 的服务器 IP 地址。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^([^\s\r\n]{1,120}) (could not find the requested page|refused to connect|took too long to respond|is currently unable to handle this request)\.$/.exec(trimmed))) {
         const errMap = {
           'could not find the requested page': ' 无法找到请求的网页。',
           'refused to connect': ' 拒绝了连接请求。',
           'took too long to respond': ' 响应时间过长。',
-          'is currently unable to handle this request': ' 目前无法处理此请求。',
-          '’s server IP address could not be found': ' 的服务器 IP 地址无法找到。'
+          'is currently unable to handle this request': ' 目前无法处理此请求。'
         };
         const fixed = _rx[1] + errMap[_rx[2]];
         cacheSet(trimmed, fixed);
@@ -10296,6 +10364,9 @@
     'agent-embed-open-button',
     'code-block-preview-toggle',
     'markdown-table-menu',
+    'markdown-table-expand',
+    'markdown-table-modal-copy',
+    'markdown-table-modal-close',
     'plugin-card-fallback',
     'chat-credential-card-action',
     'chat-credential-card-scope'
@@ -10332,6 +10403,17 @@
     const tid = cur.getAttribute ? (cur.getAttribute('data-testid') || '') : '';
 
     if (tid && V241_PROTECTED_USER_TESTIDS.has(tid)) {
+      return true;
+    }
+    // 对话行复用可编辑标题。只放行客户端为无标题对话生成的占位文字。
+    if (tag === 'SPAN' && cur.classList?.contains('inline-block') && cur.classList.contains('truncate') &&
+        cur.classList.contains('text-left') && hasAncestorTestIdWithin(cur, t => t === 'conversation-row-sidebar', 8)) {
+      return readDirectSingleText(cur).trim() !== 'Untitled Conversation';
+    }
+    // 输入框连接器的名称来自配置，只保护标题，让相邻状态和工具数正常翻译。
+    if (tag === 'DIV' && cur.classList && cur.classList.contains('truncate') &&
+        cur.classList.contains('text-foreground') &&
+        hasAncestorTestIdWithin(cur, t => t === 'composer-connector-row', 4)) {
       return true;
     }
     if (tid === 'coordinator-hover-card-title') {
@@ -11669,6 +11751,66 @@
     return hasAncestorTestIdWithin(el, t => t === 'mcp-store-row', 5);
   }
 
+  const RELATIVE_TIME_UNITS = { m: '分钟', h: '小时', d: '天', w: '周', mo: '个月', y: '年' };
+
+  function formatRelativeTime(value, compact) {
+    if (value === (compact ? 'now' : 'just now')) return '刚刚';
+    const pattern = compact ? /^(\d{1,4})(mo|[mhdwy])$/ : /^(\d{1,4})(mo|[mhdwy]) ago$/;
+    const age = pattern.exec(value);
+    return age ? age[1] + ' ' + RELATIVE_TIME_UNITS[age[2]] + '前' : null;
+  }
+
+  function isFinalAppButton(el) {
+    if (el?.tagName !== 'BUTTON') return false;
+    const id = el.getAttribute?.('data-testid');
+    return id === 'computer-live-final-open-app' || id === 'computer-live-final-lightbox-open-app';
+  }
+
+  // 仅处理有明确界面标识的短词和名称插值，避免将用户的应用名、工具名等再次查词。
+  function translateScopedText(el, value) {
+    if (!el) return null;
+    // 侧栏时间省略 ago，消息时间带日期提示。两者均限定到各自的时间标签。
+    if (el.tagName === 'SPAN' && el.hasAttribute?.('data-screenshot-volatile')) {
+      if (el.classList?.contains('tabular-nums') && el.classList.contains('text-right') &&
+          hasAncestorTestIdWithin(el, t => t === 'conversation-row-sidebar', 8)) {
+        return formatRelativeTime(value, true);
+      }
+      if (el.hasAttribute('data-tooltip-id') && el.classList?.contains('text-muted-foreground') &&
+          el.classList.contains('whitespace-nowrap') && el.classList.contains('px-1')) {
+        return formatRelativeTime(value, false);
+      }
+    }
+    if (el.tagName === 'SPAN' && el.parentElement?.getAttribute?.('data-testid') === 'worked-for-collapsible') {
+      const elapsed = /^(?:Worked for|已工作|处理用时) (\d+[dhms](?: \d+[hms]){0,2})$/.exec(value);
+      if (elapsed) return '总耗时 ' + formatDurationCn(elapsed[1]);
+    }
+    if (value === 'Yes' && (el.getAttribute?.('data-testid') === 'home-migrate-card-yes' ||
+        hasAncestorTestIdWithin(el, t => t === 'home-migrate-card-yes', 2))) return '前往导入';
+    if (value.startsWith('Found ') && hasAncestorTestIdWithin(el, t => t === 'home-migrate-card', 4)) {
+      const apps = /^Found (.+) on this computer\.$/.exec(value);
+      if (apps) return '在本机检测到 ' + apps[1] + '。';
+    }
+    if (value.startsWith('Tools: ') && hasAncestorTestIdWithin(el, t => t === 'plugin-hooks-caution-list', 4)) {
+      return '工具：' + value.slice(7);
+    }
+    if (value === 'Arguments' && el.tagName === 'H2' && hasAncestorTestIdWithin(el, t => t === 'automation-raw-args', 3)) {
+      return '参数';
+    }
+    if (el.tagName === 'TIME' && (el.getAttribute?.('data-testid') === 'computer-live-final-timestamp' ||
+        hasAncestorTestIdWithin(el, t => t === 'computer-live-final-lightbox', 8))) {
+      if (value === 'Just now') return '刚刚';
+      const minutes = /^([1-9]|[1-5]\d)m ago$/.exec(value);
+      if (minutes) return minutes[1] + ' 分钟前';
+    }
+    if (value.startsWith('Open ') && value !== 'Open app' && (isFinalAppButton(el) || isFinalAppButton(el.parentElement))) {
+      return '打开 ' + value.slice(5);
+    }
+    if (value.includes('\n\n') && hasAncestorTestIdWithin(el, t => t === 'telemetry-setting-row', 6)) {
+      return value.split('\n\n').map(translateString).join('\n\n');
+    }
+    return null;
+  }
+
   function translateTextNode(node) {
     const original = node.nodeValue;
     if (node.parentElement && node.parentElement.tagName === 'P' && trySettingsSearchEmptyTranslation(node.parentElement)) return;
@@ -11676,7 +11818,9 @@
     if (translatedNodes.get(node) === original) return;
     if (tryMcpSearchEmptyTranslation(node.parentElement)) return;
     const trimmed = original.trim();
-    const translated = (trimmed === 'New' && isSwarmUnreadDividerTextNode(node))
+    const scoped = translateScopedText(node.parentElement, trimmed);
+    const translated = scoped !== null ? replaceTrimmed(original, trimmed, scoped)
+      : (trimmed === 'New' && isSwarmUnreadDividerTextNode(node))
       ? replaceTrimmed(original, trimmed, '新消息')
       : (trimmed === 'New' && isNewBadgeTextNode(node))
         ? replaceTrimmed(original, trimmed, '新')
@@ -12071,7 +12215,10 @@
       }
     }
     if (attrName === 'alt') {
-      if (original === 'Artifact image' && el.matches(ARTIFACT_IMAGE)) {
+      if (original.startsWith('Final result screenshot') && el.tagName === 'IMG' &&
+          /^computer-live-final-(?:lightbox-)?image$/.test(el.getAttribute('data-testid') || '')) {
+        translated = translateString(original);
+      } else if (original === 'Artifact image' && el.matches(ARTIFACT_IMAGE)) {
         translated = '产物图片';
       } else if ((original === 'Generated media' || original === 'Generated image preview') && el.matches(GENERATED_IMAGE)) {
         translated = original === 'Generated media' ? '生成的媒体' : '生成的图片预览';
@@ -12200,7 +12347,8 @@
         rowCur = rowCur.parentElement;
       }
     }
-    let translated = translateString(original);
+    const scoped = attrName === 'title' && isFinalAppButton(el) ? translateScopedText(el, original) : null;
+    let translated = scoped ?? translateString(original);
     if (translated === original && attrName === 'aria-label') {
       translated = translateAriaActionLabel(original);
     }
@@ -12244,6 +12392,16 @@
     if (!rootEl || rootEl.nodeType !== Node.ELEMENT_NODE) return;
     if (isProtectedFromComposerLabel(rootEl.parentElement)) return;
     const rootTid = rootEl.getAttribute ? (rootEl.getAttribute('data-testid') || '') : '';
+    // 限定表格弹窗自身及标题。绝不把整个弹窗加入放行列表，否则表格正文也会被改写。
+    if (rootTid === 'markdown-table-modal') {
+      if (rootEl.getAttribute('aria-label') === 'Expanded table') translateElementAttr(rootEl, 'aria-label');
+      const header = rootEl.firstElementChild || rootEl.firstChild;
+      const title = header?.firstElementChild || header?.firstChild;
+      if (title?.tagName === 'SPAN' && title.classList?.contains('select-none') &&
+          title.firstChild?.nodeType === Node.TEXT_NODE && title.firstChild.nodeValue === 'Table') {
+        setTextNodeValueIfChanged(title.firstChild, '表格');
+      }
+    }
     if (rootTid && MARKDOWN_CARVED_OUT_TESTIDS.has(rootTid)) {
       if (findMarkdownCarvedOutAncestor(rootEl) === rootEl) {
         translateNode(rootEl);
