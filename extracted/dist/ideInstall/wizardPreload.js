@@ -16048,7 +16048,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
 
   function hasAttr(el, name) {
     if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
-    if (el.hasAttribute && el.hasAttribute(name)) return true;
+    if (typeof el.hasAttribute === 'function') return el.hasAttribute(name);
     const val = el.getAttribute ? el.getAttribute(name) : null;
     return val !== null && val !== undefined;
   }
@@ -16067,13 +16067,21 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
 
   // 受保护区强校验缓存（记录 { anchor, terminal }，命中时 O(1) 校验锚点依然受保护且包含当前节点，彻底杜绝 React 复用节点导致的永久缓存毒化）
   const skipTrueCache = new WeakMap();
-  // 仅在单次同步扫描/批处理周期内有效的非跳过记忆化（扫描结束即销毁，杜绝跨 tick React 复用 DOM 写入 data-markdown-root / user-message 后的 false 毒化）
+  // 仅在单次同步扫描/批处理周期内有效的跳过结果与祖先上下文记忆化（扫描结束即销毁，杜绝跨 tick React 复用 DOM 导致的缓存毒化）
   let syncPassDepth = 0;
   let syncPassFalseCache = null;
+  let syncPassSkipCache = null;
+  let syncPassAncCache = null;
+  let syncPassNonComposerSelfCache = null;
+  let syncPassNonComposerTreeCache = null;
 
   function beginSyncPass() {
     if (syncPassDepth === 0) {
       syncPassFalseCache = new WeakMap();
+      syncPassSkipCache = new WeakMap();
+      syncPassAncCache = new WeakMap();
+      syncPassNonComposerSelfCache = new WeakMap();
+      syncPassNonComposerTreeCache = new WeakMap();
     }
     syncPassDepth++;
   }
@@ -16083,6 +16091,10 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
       syncPassDepth--;
       if (syncPassDepth === 0) {
         syncPassFalseCache = null;
+        syncPassSkipCache = null;
+        syncPassAncCache = null;
+        syncPassNonComposerSelfCache = null;
+        syncPassNonComposerTreeCache = null;
       }
     }
   }
@@ -17028,33 +17040,35 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     return first && first.nodeType === Node.TEXT_NODE ? (first.nodeValue || '') : '';
   }
 
-  function isTerminalCwdSelf(cur) {
+  const BUILTIN_AUX_TAB_NAMES = new Set([
+    'files', '文件', 'review', '审核', 'overview', '概览', 'changes', '变更',
+    'browser', '浏览器', 'preview', '预览', 'computer', '桌面控制', 'swarm',
+    'artifacts', '产物', 'console', '控制台', 'output', '输出', 'problems', '问题',
+    'new tab', '新标签页', 'side question', '侧边提问', 'virtual file viewer', '虚拟文件查看器'
+  ]);
+
+  function isTerminalCwdSelf(cur, preTid, ancMask) {
     if (!cur || cur.nodeType !== Node.ELEMENT_NODE) return false;
-    const tid = cur.getAttribute ? (cur.getAttribute('data-testid') || '') : '';
-    if (tid.startsWith('terminal-cwd-')) {
-      return true;
-    }
-    if (
-      tid.startsWith('bottom-terminal-panel-row-') ||
-      tid === 'bottom-terminal-panel-active-shell' ||
-      tid.startsWith('aux-terminal-row-')
-    ) {
-      const txt = readElementLabelWithoutIcons(cur).trim();
-      return Boolean(txt) && !TERMINAL_FALLBACK_TITLE_RE.test(txt);
+    const tid = preTid !== undefined ? preTid : (cur.getAttribute ? (cur.getAttribute('data-testid') || '') : '');
+    if (tid) {
+      if (tid.startsWith('terminal-cwd-')) {
+        return true;
+      }
+      if (
+        tid.startsWith('bottom-terminal-panel-row-') ||
+        tid === 'bottom-terminal-panel-active-shell' ||
+        tid.startsWith('aux-terminal-row-')
+      ) {
+        const txt = readElementLabelWithoutIcons(cur).trim();
+        return Boolean(txt) && !TERMINAL_FALLBACK_TITLE_RE.test(txt);
+      }
     }
     if (cur.classList && cur.classList.contains('agy-aux-tab-title')) {
       const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim();
       if (!txt || TERMINAL_FALLBACK_TITLE_RE.test(txt)) return false;
-      // 保留内置标签页固定名可翻译，其余动态终端标题/文件名/任务名/侧边提问标题全部保护
-      const builtinAuxTabNames = new Set([
-        'files', '文件', 'review', '审核', 'overview', '概览', 'changes', '变更',
-        'browser', '浏览器', 'preview', '预览', 'computer', '桌面控制', 'swarm',
-        'artifacts', '产物', 'console', '控制台', 'output', '输出', 'problems', '问题',
-        'new tab', '新标签页', 'side question', '侧边提问', 'virtual file viewer', '虚拟文件查看器'
-      ]);
-      return !builtinAuxTabNames.has(txt.toLowerCase());
+      return !BUILTIN_AUX_TAB_NAMES.has(txt.toLowerCase());
     }
-    if (isNtbTruncatedPathDiv(cur)) {
+    if ((ancMask === undefined || (ancMask & ANC_BIT_RUNNING_ROW) !== 0) && isNtbTruncatedPathDiv(cur)) {
       const row = cur.parentElement && cur.parentElement.parentElement;
       return Boolean(row && row.getAttribute && row.getAttribute('data-testid') === 'running-row');
     }
@@ -17062,29 +17076,33 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
   }
 
   // 11) v2.39.0 新增用户内容防误译（HTML 产物评论卡片与划词锚点、自定义会话分组、分支/工作树、Fork 原对话标题、Diff 对应轮次原始提问、远程搜索高亮片段）
-  function isProtectedV239UserContentSelf(cur) {
+  function isProtectedV239UserContentSelf(cur, preTid, preTag) {
     if (!cur || cur.nodeType !== Node.ELEMENT_NODE) return false;
-    const tid = cur.getAttribute ? (cur.getAttribute('data-testid') || '') : '';
-    if (tid && V239_PROTECTED_USER_TESTIDS.has(tid)) {
-      return true;
-    }
-    if (tid === 'jj-worktree-selector-label') {
-      const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim().toLowerCase();
-      return Boolean(txt) && !WORKTREE_LABEL_WHITELIST.has(txt);
+    const tid = preTid !== undefined ? preTid : (cur.getAttribute ? (cur.getAttribute('data-testid') || '') : '');
+    if (tid) {
+      if (V239_PROTECTED_USER_TESTIDS.has(tid)) {
+        return true;
+      }
+      if (tid === 'jj-worktree-selector-label') {
+        const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim().toLowerCase();
+        return Boolean(txt) && !WORKTREE_LABEL_WHITELIST.has(txt);
+      }
     }
     // 仅对直接紧邻单文本标题节点（DIV / BUTTON）零开销直读 firstChild.nodeValue，严禁在热路径调用 textContent
-    const tag = (cur.tagName || '').toUpperCase();
+    const tag = preTag !== undefined ? preTag : (cur.tagName || '').toUpperCase();
     if (tag === 'DIV' || tag === 'BUTTON') {
       const prev = getPreviousElementSibling(cur);
       if (prev && prev.nodeType === Node.ELEMENT_NODE) {
         const prevTxt = readDirectSingleText(prev).trim();
-        if (tag === 'DIV' && (prevTxt === 'For Turn' || prevTxt === '对应轮次' || prevTxt === '按轮次')) {
-          return true;
-        }
-        // Fork 横幅 "Forked from" 紧邻的父对话标题按钮（放行通用占位文案）
-        if (tag === 'BUTTON' && FORK_PARENT_PREFIXES.has(prevTxt)) {
-          const btnTxt = readElementLabelWithoutIcons(cur).trim().toLowerCase();
-          return Boolean(btnTxt) && !FORK_PARENT_WHITELIST.has(btnTxt);
+        if (prevTxt) {
+          if (tag === 'DIV' && (prevTxt === 'For Turn' || prevTxt === '对应轮次' || prevTxt === '按轮次')) {
+            return true;
+          }
+          // Fork 横幅 "Forked from" 紧邻的父对话标题按钮（放行通用占位文案）
+          if (tag === 'BUTTON' && FORK_PARENT_PREFIXES.has(prevTxt)) {
+            const btnTxt = readElementLabelWithoutIcons(cur).trim().toLowerCase();
+            return Boolean(btnTxt) && !FORK_PARENT_WHITELIST.has(btnTxt);
+          }
         }
       }
     }
@@ -17117,58 +17135,98 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     return false;
   }
 
-  function isProtectedV240UserContentSelf(cur) {
+  // 单周期祖先特征位图（用于 O(1) 剪枝所有嵌套 hasAncestorTestIdWithin / closest 爬树，零行为变化）
+  const ANC_BIT_UPDATE_MODAL = 1 << 0;
+  const ANC_BIT_MODEL_CUSTOM = 1 << 1;
+  const ANC_BIT_QUEUED_MSG = 1 << 2;
+  const ANC_BIT_REWIND_STEP = 1 << 3;
+  const ANC_BIT_PROJECT_INVITE = 1 << 4;
+  const ANC_BIT_AGENTS_SHOW = 1 << 5;
+  const ANC_BIT_AGENT_ROW = 1 << 6;
+  const ANC_BIT_CONVO_ROW = 1 << 7;
+  const ANC_BIT_CONNECTOR_ROW = 1 << 8;
+  const ANC_BIT_AGENT_THREAD = 1 << 9;
+  const ANC_BIT_PERM_CMD = 1 << 10;
+  const ANC_BIT_MCP_STORE = 1 << 11;
+  const ANC_BIT_MCP_SERVER = 1 << 12;
+  const ANC_BIT_BREADCRUMB = 1 << 13;
+  const ANC_BIT_PROJ_SELECTOR = 1 << 14;
+  const ANC_BIT_FILE_URI = 1 << 15;
+  const ANC_BIT_FILE_BREADCRUMB_NAV = 1 << 16;
+  const ANC_BIT_RUNNING_ROW = 1 << 17;
+  const ANC_BIT_FASTPICK = 1 << 18;
+  const ANC_BIT_REVERT_SUMMARY = 1 << 19;
+  const ANC_BIT_NO_PREVIEW = 1 << 20;
+
+  function isProtectedV240UserContentSelf(cur, preTid, preTag, ancMask) {
     if (!cur || cur.nodeType !== Node.ELEMENT_NODE) return false;
-    const tag = (cur.tagName || '').toUpperCase();
-    const tid = cur.getAttribute ? (cur.getAttribute('data-testid') || '') : '';
+    const tag = preTag !== undefined ? preTag : (cur.tagName || '').toUpperCase();
+    const tid = preTid !== undefined ? preTid : (cur.getAttribute ? (cur.getAttribute('data-testid') || '') : '');
 
-    // 1) 模型选择器模型基名（放行 "Default (Gemini Pro)" 等官方带括号说明项）与自定义模型名
-    if (tid === 'model-selector-row-label-text') {
-      const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim().toLowerCase();
-      return Boolean(txt) && !MODEL_SELECTOR_LABEL_WHITELIST.has(txt);
-    }
-    if (tid === 'model-selector-row-label' && hasAncestorTestIdWithin(cur, t => t === 'model-selector-custom-item', 2)) {
-      return true;
-    }
-
-    // 2) 更新确认弹窗中正在进行的对话标题列表 <ul><li>{g.title}</li></ul>（含 dH Modal 多层容器，实际深度 7 层）
-    if (tag === 'LI' && cur.parentElement && (cur.parentElement.tagName || '').toUpperCase() === 'UL') {
-      if (hasAncestorTestIdWithin(cur, t => t === 'update-confirm-modal', 10)) {
+    if (tid) {
+      // 1) 模型选择器模型基名（放行 "Default (Gemini Pro)" 等官方带括号说明项）与自定义模型名
+      if (tid === 'model-selector-row-label-text') {
+        const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim().toLowerCase();
+        return Boolean(txt) && !MODEL_SELECTOR_LABEL_WHITELIST.has(txt);
+      }
+      if (
+        tid === 'model-selector-row-label' &&
+        (ancMask === undefined || (ancMask & ANC_BIT_MODEL_CUSTOM) !== 0) &&
+        hasAncestorTestIdWithin(cur, t => t === 'model-selector-custom-item', 2)
+      ) {
         return true;
+      }
+      // 3) 协调器菜单显示项（放行兜底文案 "Coordinator"）
+      if (tid === 'coordinators-show-item') {
+        const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim().toLowerCase();
+        return Boolean(txt) && !COORDINATOR_LABEL_WHITELIST.has(txt);
       }
     }
 
-    // 3) 协调器菜单显示项（放行兜底文案 "Coordinator"）
-    if (tid === 'coordinators-show-item') {
-      const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim().toLowerCase();
-      return Boolean(txt) && !COORDINATOR_LABEL_WHITELIST.has(txt);
+    // 2) 更新确认弹窗中正在进行的对话标题列表 <ul><li>{g.title}</li></ul>（含 dH Modal 多层容器，实际深度 7 层）
+    if (
+      tag === 'LI' &&
+      (ancMask === undefined || (ancMask & ANC_BIT_UPDATE_MODAL) !== 0) &&
+      cur.parentElement &&
+      (cur.parentElement.tagName || '').toUpperCase() === 'UL'
+    ) {
+      if (hasAncestorTestIdWithin(cur, t => t === 'update-confirm-modal', 10)) {
+        return true;
+      }
     }
 
     // 4) 排队消息剪裁容器与拖拽浮层正文（仅放行 Empty message / N comments / Rewind 与操作栏）
     if (hasAttr(cur, 'data-queued-text-clip')) {
       return true;
     }
-    if (tag === 'DIV' && cur.parentElement && cur.parentElement.getAttribute && cur.parentElement.getAttribute('data-testid') === 'queued-message-drag-overlay') {
-      return !hasAttr(cur, 'data-no-drag') && tid !== 'queued-decorators';
-    }
-    if (
-      tag === 'DIV' &&
-      ((cur.classList && cur.classList.contains('line-clamp-2')) || (cur.getAttribute && cur.getAttribute('data-quotable') === 'true'))
-    ) {
-      if (hasAncestorAttrWithin(cur, 'data-queued-msg-id', 4) || hasAncestorTestIdWithin(cur, t => t === 'queued-message-drag-overlay', 3)) {
-        return true;
+    if (ancMask === undefined || (ancMask & ANC_BIT_QUEUED_MSG) !== 0) {
+      if (tag === 'DIV' && cur.parentElement && cur.parentElement.getAttribute && cur.parentElement.getAttribute('data-testid') === 'queued-message-drag-overlay') {
+        return !hasAttr(cur, 'data-no-drag') && tid !== 'queued-decorators';
       }
-    }
-    if (tag === 'SPAN' && cur.classList && cur.classList.contains('line-clamp-2')) {
-      if (cur.parentElement && cur.parentElement.getAttribute && cur.parentElement.getAttribute('data-testid') === 'queued-message-drag-overlay') {
-        const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim();
-        return Boolean(txt) && !QUEUED_PLACEHOLDER_RE.test(txt);
+      if (
+        tag === 'DIV' &&
+        ((cur.classList && cur.classList.contains('line-clamp-2')) || (cur.getAttribute && cur.getAttribute('data-quotable') === 'true'))
+      ) {
+        if (hasAncestorAttrWithin(cur, 'data-queued-msg-id', 4) || hasAncestorTestIdWithin(cur, t => t === 'queued-message-drag-overlay', 3)) {
+          return true;
+        }
+      }
+      if (tag === 'SPAN' && cur.classList && cur.classList.contains('line-clamp-2')) {
+        if (cur.parentElement && cur.parentElement.getAttribute && cur.parentElement.getAttribute('data-testid') === 'queued-message-drag-overlay') {
+          const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim();
+          return Boolean(txt) && !QUEUED_PLACEHOLDER_RE.test(txt);
+        }
       }
     }
 
-    if (tag === 'SPAN' && cur.classList && cur.classList.contains('truncate')) {
+    if (
+      tag === 'SPAN' &&
+      cur.classList &&
+      cur.classList.contains('truncate') &&
+      (ancMask === undefined || (ancMask & (ANC_BIT_REWIND_STEP | ANC_BIT_PROJECT_INVITE | ANC_BIT_AGENTS_SHOW | ANC_BIT_AGENT_ROW)) !== 0)
+    ) {
       // 5) 回退步骤中的用户消息摘要 <span class="truncate" title={a}>{a}</span>（同时保护其 title 属性）
-      if (hasAncestorTestIdWithin(cur, t => t === 'rewind-request-step', 4)) {
+      if ((ancMask === undefined || (ancMask & ANC_BIT_REWIND_STEP) !== 0) && hasAncestorTestIdWithin(cur, t => t === 'rewind-request-step', 4)) {
         const prev = getPreviousElementSibling(cur);
         const prevTxt = prev ? readDirectSingleText(prev).trim() : '';
         if (prevTxt === 'Rewind to before' || prevTxt === '回退至此前' || prevTxt === '回溯到以下消息之前：' || hasAttr(cur, 'title')) {
@@ -17177,17 +17235,19 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
       }
       // 6) 项目邀请列表中的项目名（font-medium）与执行身份（font-mono），放行 Admin/Member 与 Invited by @
       if (
+        (ancMask === undefined || (ancMask & ANC_BIT_PROJECT_INVITE) !== 0) &&
         (cur.classList.contains('font-medium') || cur.classList.contains('font-mono')) &&
         hasAncestorTestIdWithin(cur, t => t === 'project-invites-list' || t.startsWith('project-invite-row-'), 6)
       ) {
         return true;
       }
       // 7) 侧栏智能体菜单中的智能体名称与身份（放行同级 Non-admin 徽章）
-      if (hasAncestorTestIdWithin(cur, t => t === 'sidebar-agents-show-item', 4)) {
+      if ((ancMask === undefined || (ancMask & ANC_BIT_AGENTS_SHOW) !== 0) && hasAncestorTestIdWithin(cur, t => t === 'sidebar-agents-show-item', 4)) {
         return true;
       }
       // 8) 侧栏智能体行中的智能体名称（放行 provisioning-status / shared-icon / trailing / status-dot）
       if (
+        (ancMask === undefined || (ancMask & ANC_BIT_AGENT_ROW) !== 0) &&
         tid !== 'sidebar-agent-row-provisioning-status' &&
         hasAncestorTestIdWithin(cur, t => t.startsWith('sidebar-agent-row-'), 5)
       ) {
@@ -17278,40 +17338,63 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     );
   }
 
-  function isProtectedV241UserContentSelf(cur) {
+  function isProtectedV241UserContentSelf(cur, preTid, preTag, ancMask) {
     if (!cur || cur.nodeType !== Node.ELEMENT_NODE) return false;
-    const tag = (cur.tagName || '').toUpperCase();
-    const tid = cur.getAttribute ? (cur.getAttribute('data-testid') || '') : '';
+    const tag = preTag !== undefined ? preTag : (cur.tagName || '').toUpperCase();
+    const tid = preTid !== undefined ? preTid : (cur.getAttribute ? (cur.getAttribute('data-testid') || '') : '');
 
-    if (tid && V241_PROTECTED_USER_TESTIDS.has(tid)) {
-      return true;
+    if (tid) {
+      if (V241_PROTECTED_USER_TESTIDS.has(tid)) {
+        return true;
+      }
+      if (tid === 'coordinator-hover-card-title') {
+        const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim().toLowerCase();
+        return Boolean(txt) && !COORDINATOR_LABEL_WHITELIST.has(txt);
+      }
+      if (tid === 'subagent-tab-header-title') {
+        const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim().toLowerCase();
+        return Boolean(txt) && !SUBAGENT_LABEL_WHITELIST.has(txt);
+      }
+      if (tid === 'ssh-config-file-name') {
+        const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim();
+        return Boolean(txt) && !/(?:\(default\)|（默认）)$/i.test(txt);
+      }
     }
-    // 对话行复用可编辑标题。只放行客户端为无标题对话生成的占位文字。
-    if (tag === 'SPAN' && cur.classList?.contains('inline-block') && cur.classList.contains('truncate') &&
-        cur.classList.contains('text-left') && hasAncestorTestIdWithin(cur, t => t === 'conversation-row-sidebar', 8)) {
-      return readDirectSingleText(cur).trim() !== 'Untitled Conversation';
-    }
+
     // 输入框连接器的名称来自配置，只保护标题，让相邻状态和工具数正常翻译。
-    if (tag === 'DIV' && cur.classList && cur.classList.contains('truncate') &&
-        cur.classList.contains('text-foreground') &&
-        hasAncestorTestIdWithin(cur, t => t === 'composer-connector-row', 4)) {
+    if (
+      tag === 'DIV' &&
+      (ancMask === undefined || (ancMask & ANC_BIT_CONNECTOR_ROW) !== 0) &&
+      cur.classList &&
+      cur.classList.contains('truncate') &&
+      cur.classList.contains('text-foreground') &&
+      hasAncestorTestIdWithin(cur, t => t === 'composer-connector-row', 4)
+    ) {
       return true;
     }
-    if (tid === 'coordinator-hover-card-title') {
-      const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim().toLowerCase();
-      return Boolean(txt) && !COORDINATOR_LABEL_WHITELIST.has(txt);
+
+    // MCP 商店行：保护服务器标题 a.font-medium / span.font-medium（其内嵌 by Google / by Organization 徽章在 shouldSkipNode 与 translateNode 放行）
+    if ((ancMask === undefined || (ancMask & ANC_BIT_MCP_STORE) !== 0) && isMcpStoreRowTitleSelf(cur)) {
+      return true;
     }
-    if (tid === 'subagent-tab-header-title') {
-      const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim().toLowerCase();
-      return Boolean(txt) && !SUBAGENT_LABEL_WHITELIST.has(txt);
-    }
-    if (tid === 'ssh-config-file-name') {
-      const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim();
-      return Boolean(txt) && !/(?:\(default\)|（默认）)$/i.test(txt);
+
+    if (tag !== 'SPAN') return false;
+
+    const cls = cur.classList;
+    // 对话行复用可编辑标题。只放行客户端为无标题对话生成的占位文字。
+    if (
+      (ancMask === undefined || (ancMask & ANC_BIT_CONVO_ROW) !== 0) &&
+      cls &&
+      cls.contains('inline-block') &&
+      cls.contains('truncate') &&
+      cls.contains('text-left') &&
+      hasAncestorTestIdWithin(cur, t => t === 'conversation-row-sidebar', 8)
+    ) {
+      return readDirectSingleText(cur).trim() !== 'Untitled Conversation';
     }
     // 选中智能体芯片：保护 aria-hidden="true" 显示名，放行 sr-only 无障碍标签
     if (
-      tag === 'SPAN' &&
+      hasAttr(cur, 'aria-hidden') &&
       cur.getAttribute &&
       cur.getAttribute('aria-hidden') === 'true' &&
       cur.parentElement &&
@@ -17322,9 +17405,9 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     }
     // 侧栏智能体话题行：保护 span.truncate 话题标题，放行尾部徽章与图标
     if (
-      tag === 'SPAN' &&
-      cur.classList &&
-      cur.classList.contains('truncate') &&
+      (ancMask === undefined || (ancMask & ANC_BIT_AGENT_THREAD) !== 0) &&
+      cls &&
+      cls.contains('truncate') &&
       (
         hasAncestorTestIdWithin(cur, t => t.startsWith('sidebar-agent-thread-'), 5) ||
         hasAncestorAttrWithin(cur, 'data-sidebar-agent-thread-id', 5)
@@ -17334,17 +17417,17 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     }
     // 权限触发命令：保护内嵌 span.font-mono 原始命令文本（父容器 Command: 前缀仍正常汉化）
     if (
-      tag === 'SPAN' &&
-      cur.classList &&
-      cur.classList.contains('font-mono') &&
+      (ancMask === undefined || (ancMask & ANC_BIT_PERM_CMD) !== 0) &&
+      cls &&
+      cls.contains('font-mono') &&
       hasAncestorTestIdWithin(cur, t => t === 'permission-trigger-command', 3)
     ) {
       return true;
     }
     // 无预览二进制/Office/PDF 回退卡片（cyd）：仅保护内层 div > span 裸文件名，放行顶层提示消息、Download 与 -reveal 按钮
     if (
-      tag === 'SPAN' &&
       !tid &&
+      (ancMask === undefined || (ancMask & ANC_BIT_NO_PREVIEW) !== 0) &&
       cur.parentElement &&
       (cur.parentElement.tagName || '').toUpperCase() === 'DIV' &&
       cur.parentElement.parentElement &&
@@ -17353,21 +17436,21 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     ) {
       return true;
     }
-    // MCP 商店行：保护服务器标题 a.font-medium / span.font-medium（其内嵌 by Google / by Organization 徽章在 shouldSkipNode 与 translateNode 放行）
-    if (isMcpStoreRowTitleSelf(cur)) {
-      return true;
-    }
-    // 自定义 MCP 服务器行：保护服务器名称 span.font-medium（放行默认占位）与 URL/命令 span.text-muted-foreground.truncate
+    // 自定义 MCP 服务器行：先检查类名再上溯祖先，杜绝对全页普通 <span> 的无效爬树
     if (
-      tag === 'SPAN' &&
-      cur.classList &&
-      hasAncestorTestIdWithin(cur, t => t === 'mcp-server-row' || t.startsWith('user-mcp-server-'), 5)
+      cls &&
+      (ancMask === undefined || (ancMask & ANC_BIT_MCP_SERVER) !== 0)
     ) {
-      if (cur.classList.contains('font-medium')) {
-        const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim().toLowerCase();
-        return Boolean(txt) && !UNNAMED_MCP_SERVER_WHITELIST.has(txt);
-      }
-      if (cur.classList.contains('text-muted-foreground') && cur.classList.contains('truncate')) {
+      const isNameCandidate = cls.contains('font-medium');
+      const isCmdCandidate = !isNameCandidate && cls.contains('text-muted-foreground') && cls.contains('truncate');
+      if (
+        (isNameCandidate || isCmdCandidate) &&
+        hasAncestorTestIdWithin(cur, t => t === 'mcp-server-row' || t.startsWith('user-mcp-server-'), 5)
+      ) {
+        if (isNameCandidate) {
+          const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim().toLowerCase();
+          return Boolean(txt) && !UNNAMED_MCP_SERVER_WHITELIST.has(txt);
+        }
         return true;
       }
     }
@@ -17447,21 +17530,35 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     return false;
   }
 
-  function isProtectedFileOrDirectorySelf(cur) {
+  function isProtectedFileOrDirectorySelf(cur, preTid, preTag, ancMask) {
+    if (!cur || cur.nodeType !== Node.ELEMENT_NODE) return false;
+    const tag = preTag !== undefined ? preTag : (cur.tagName || '').toUpperCase();
+    const tid = preTid !== undefined ? preTid : (cur.getAttribute ? (cur.getAttribute('data-testid') || '') : '');
+    if (tid === 'workspace-trust-folder') return true;
+    if (tag === 'DIV' && cur.classList && cur.classList.contains('whitespace-nowrap') && cur.classList.contains('truncate')) {
+      if (isFileTreeNodeLabelSelf(cur) || isDirectoryViewItemLabelSelf(cur)) return true;
+    }
+    if ((ancMask === undefined || (ancMask & ANC_BIT_FILE_BREADCRUMB_NAV) !== 0) && isFilePathBreadcrumbSegmentSelf(cur)) {
+      return true;
+    }
+    if ((ancMask === undefined || (ancMask & ANC_BIT_FILE_URI) !== 0 || tid === 'file-title-name') && isFileTitlePathOrNameSelf(cur)) {
+      return true;
+    }
+    if (tag === 'BUTTON' && isFileOrDirectoryTabButtonSelf(cur)) return true;
+    if (tag === 'SPAN' && (ancMask === undefined || (ancMask & ANC_BIT_REVERT_SUMMARY) !== 0) && isRevertFileSummaryNameSelf(cur)) {
+      return true;
+    }
+    if (tag === 'DIV' && (ancMask === undefined || (ancMask & ANC_BIT_FASTPICK) !== 0) && isFastPickFileOrFolderContentSelf(cur)) {
+      return true;
+    }
+    if (hasAttr(cur, 'data-quotable-inline') && isLocalFileOrDirectoryInlinePillSelf(cur)) {
+      return true;
+    }
     return (
-      isFileTreeNodeLabelSelf(cur) ||
-      isDirectoryViewItemLabelSelf(cur) ||
-      isFilePathBreadcrumbSegmentSelf(cur) ||
-      isFileTitlePathOrNameSelf(cur) ||
-      isFileOrDirectoryTabButtonSelf(cur) ||
-      isRevertFileSummaryNameSelf(cur) ||
-      isFastPickFileOrFolderContentSelf(cur) ||
-      isLocalFileOrDirectoryInlinePillSelf(cur) ||
-      isWorkspaceTrustFolderSelf(cur) ||
-      isTerminalCwdSelf(cur) ||
-      isProtectedV239UserContentSelf(cur) ||
-      isProtectedV240UserContentSelf(cur) ||
-      isProtectedV241UserContentSelf(cur)
+      isTerminalCwdSelf(cur, tid, ancMask) ||
+      isProtectedV239UserContentSelf(cur, tid, tag) ||
+      isProtectedV240UserContentSelf(cur, tid, tag, ancMask) ||
+      isProtectedV241UserContentSelf(cur, tid, tag, ancMask)
     );
   }
 
@@ -17481,16 +17578,23 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
   }
 
   // 仅判断当前元素自身（供 isNonComposerProtectedSelf 在外层祖先遍历中 O(1) 调用，避免 O(D^2) 嵌套爬树）
-  function isProtectedProjectNameSelf(el) {
-    return (
-      isProjectGlyphLabelSelf(el) ||
-      isSettingsProjectNavButton(el) ||
-      isSettingsProjectTitleSelf(el) ||
-      isProjectBreadcrumbSegmentSelf(el) ||
-      isProjectSelectorTriggerSelf(el) ||
-      isProjectSelectorItemLabelSelf(el) ||
-      isConversationProjectMenuItemSelf(el)
-    );
+  function isProtectedProjectNameSelf(el, preTid, preTag, ancMask) {
+    const tag = preTag !== undefined ? preTag : (el && el.tagName ? el.tagName.toUpperCase() : '');
+    const tid = preTid !== undefined ? preTid : (el && el.getAttribute ? (el.getAttribute('data-testid') || '') : '');
+    if (isProjectGlyphLabelSelf(el)) return true;
+    if (tag === 'BUTTON' && tid.startsWith('settings-nav-item-') && isSettingsProjectNavButton(el)) return true;
+    if (tag === 'SPAN' && isSettingsProjectTitleSelf(el)) return true;
+    if ((ancMask === undefined || (ancMask & ANC_BIT_BREADCRUMB) !== 0) && isProjectBreadcrumbSegmentSelf(el)) return true;
+    if (ancMask === undefined || (ancMask & ANC_BIT_PROJ_SELECTOR) !== 0) {
+      if (
+        isProjectSelectorTriggerSelf(el) ||
+        isProjectSelectorItemLabelSelf(el) ||
+        isConversationProjectMenuItemSelf(el)
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   function isProtectedProjectNameElement(el) {
@@ -17503,11 +17607,33 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     );
   }
 
+  // 零 CSS 引擎开销查找直接子级思考过程触发按钮（替代每次 querySelector(':scope > ...')）
+  function findDirectThinkingTriggerChild(parent) {
+    if (!parent || parent === document.body || parent === document.documentElement || !parent.childNodes || parent.childNodes.length < 2) return null;
+    const pTid = parent.getAttribute ? (parent.getAttribute('data-testid') || '') : '';
+    if (pTid === 'agent-response' || pTid === 'conversation-view') return null;
+    const kids = parent.childNodes;
+    for (let i = 0; i < kids.length; i++) {
+      const ch = kids[i];
+      if (
+        ch &&
+        ch.nodeType === Node.ELEMENT_NODE &&
+        (ch.tagName || '').toUpperCase() === 'BUTTON' &&
+        ch.getAttribute &&
+        ch.getAttribute('data-testid') === 'thinking-collapsible-trigger'
+      ) {
+        return ch;
+      }
+    }
+    return null;
+  }
+
   // 统一受保护元素自身判定（供 shouldSkipNode 主循环、isActionPill/isQuoteOrBtwBubble 与缓存强校验共享，彻底消除保护列表漂移）
-  function isProtectedElementSelf(cur) {
+  function isProtectedElementSelf(cur, parentDirectTrigger, preTid, preTag, preIsMarkdown) {
     if (!cur || cur.nodeType !== Node.ELEMENT_NODE) return false;
-    const curTag = (cur.tagName || '').toUpperCase();
-    if (CODE_OR_LITERAL_TAGS.has(curTag) || curTag === 'SCRIPT' || curTag === 'STYLE' || curTag === 'NOSCRIPT' || curTag === 'INPUT' || curTag === 'TEXTAREA' || isFontIconElement(cur) || isProtectedMarkdownElement(cur) || isSwarmProtectedElement(cur)) {
+    const curTag = preTag !== undefined ? preTag : (cur.tagName || '').toUpperCase();
+    const isMd = preIsMarkdown !== undefined ? preIsMarkdown : isProtectedMarkdownElement(cur);
+    if (CODE_OR_LITERAL_TAGS.has(curTag) || curTag === 'SCRIPT' || curTag === 'STYLE' || curTag === 'NOSCRIPT' || curTag === 'INPUT' || curTag === 'TEXTAREA' || isFontIconElement(cur) || isMd || isSwarmProtectedElement(cur)) {
       return true;
     }
     if (cur.isContentEditable) return true;
@@ -17530,18 +17656,21 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     )) {
       return true;
     }
-    if (cur.getAttribute && (
-      cur.getAttribute('data-testid') === 'user-message-content' ||
-      cur.getAttribute('contenteditable') === 'true' ||
-      cur.getAttribute('role') === 'textbox' ||
-      cur.getAttribute('data-lexical-editor') === 'true' ||
-      cur.getAttribute('data-language') ||
-      cur.getAttribute('data-code') ||
-      cur.getAttribute('data-line') ||
-      cur.getAttribute('data-line-number') ||
-      cur.getAttribute('role') === 'code'
-    )) {
-      return true;
+    if (cur.getAttribute) {
+      const tid = preTid !== undefined ? preTid : (cur.getAttribute('data-testid') || '');
+      if (tid === 'user-message-content') return true;
+      const role = cur.getAttribute('role');
+      if (role === 'textbox' || role === 'code') return true;
+      if (
+        cur.getAttribute('contenteditable') === 'true' ||
+        cur.getAttribute('data-lexical-editor') === 'true' ||
+        cur.getAttribute('data-language') ||
+        cur.getAttribute('data-code') ||
+        cur.getAttribute('data-line') ||
+        cur.getAttribute('data-line-number')
+      ) {
+        return true;
+      }
     }
     if (cur.className && typeof cur.className === 'string') {
       const lowerClass = cur.className.toLowerCase();
@@ -17553,11 +17682,11 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
         return true;
       }
     }
-    if (cur.parentElement && cur.parentElement.querySelector) {
-      const trigger = cur.parentElement.querySelector(':scope > button[data-testid="thinking-collapsible-trigger"]');
-      if (trigger && cur !== trigger && !trigger.contains(cur)) {
-        return true;
-      }
+    const trigger = parentDirectTrigger !== undefined
+      ? parentDirectTrigger
+      : findDirectThinkingTriggerChild(cur.parentElement);
+    if (trigger && cur !== trigger && (!trigger.contains || !trigger.contains(cur))) {
+      return true;
     }
     return false;
   }
@@ -17592,11 +17721,287 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     return false;
   }
 
+  const SKIP_TAGS_SET = new Set([
+    'SCRIPT', 'STYLE', 'NOSCRIPT', 'KBD', 'SAMP', 'VAR', 'SVG', 'MATH', 'CODE', 'PRE', 'INPUT', 'TEXTAREA'
+  ]);
+
+  const EMPTY_ANC_CTX = Object.freeze({
+    projectHeader: null,
+    projectHeaderOffline: false,
+    menuOptionLabel: null,
+    thinkingTrigger: null,
+    userActionDecorator: null,
+    inUserMsgContent: false,
+    inUiMarkdownChrome: false,
+    inMarkdown: false,
+    swarmTitleEl: null,
+    swarmTitleDepth: 0,
+    protectedAnchor: null,
+    directThinkingTrigger: undefined,
+    ancMask: 0,
+    projGlyphDepth: -1,
+    settingsNavProjDepth: -1,
+    settingsTitleDepth: -1,
+    fileDirDepth: -1
+  });
+
+  function computeOwnAncBits(el, tid, tag) {
+    let bits = 0;
+    if (tid) {
+      if (tid === 'update-confirm-modal') bits |= ANC_BIT_UPDATE_MODAL;
+      else if (tid === 'model-selector-custom-item') bits |= ANC_BIT_MODEL_CUSTOM;
+      else if (tid === 'queued-message-drag-overlay') bits |= ANC_BIT_QUEUED_MSG;
+      else if (tid === 'rewind-request-step') bits |= ANC_BIT_REWIND_STEP;
+      else if (tid === 'project-invites-list' || tid.startsWith('project-invite-row-')) bits |= ANC_BIT_PROJECT_INVITE;
+      else if (tid === 'sidebar-agents-show-item') bits |= ANC_BIT_AGENTS_SHOW;
+      else if (tid.startsWith('sidebar-agent-row-')) bits |= ANC_BIT_AGENT_ROW;
+      else if (tid === 'conversation-row-sidebar') bits |= ANC_BIT_CONVO_ROW;
+      else if (tid === 'composer-connector-row') bits |= ANC_BIT_CONNECTOR_ROW;
+      else if (tid.startsWith('sidebar-agent-thread-')) bits |= ANC_BIT_AGENT_THREAD;
+      else if (tid === 'permission-trigger-command') bits |= ANC_BIT_PERM_CMD;
+      else if (tid === 'mcp-store-row') bits |= ANC_BIT_MCP_STORE;
+      else if (tid === 'mcp-server-row' || tid.startsWith('user-mcp-server-')) bits |= ANC_BIT_MCP_SERVER;
+      else if (tid === 'breadcrumb-segment') bits |= ANC_BIT_BREADCRUMB;
+      else if (tid === 'running-row') bits |= ANC_BIT_RUNNING_ROW;
+      else if (tid.startsWith('fastpick-item-')) bits |= ANC_BIT_FASTPICK;
+      else if (NO_PREVIEW_FALLBACK_TESTIDS.has(tid)) bits |= ANC_BIT_NO_PREVIEW;
+      if (tid === 'project-selector-trigger' || tid.startsWith('conversation-project-') || PROJECT_SELECTOR_ITEM_TESTIDS.has(tid)) {
+        bits |= ANC_BIT_PROJ_SELECTOR;
+      }
+    }
+    if (tag === 'NAV' && isFilePathBreadcrumbNav(el)) bits |= ANC_BIT_FILE_BREADCRUMB_NAV;
+    if (el.classList && el.classList.contains('group/file-summary')) bits |= ANC_BIT_REVERT_SUMMARY;
+    if (hasAttr(el, 'data-file-uri')) bits |= ANC_BIT_FILE_URI;
+    if (hasAttr(el, 'data-queued-msg-id')) bits |= ANC_BIT_QUEUED_MSG;
+    if (hasAttr(el, 'data-sidebar-agent-thread-id')) bits |= ANC_BIT_AGENT_THREAD;
+    return bits;
+  }
+
+  function getPassAncContext(el) {
+    if (!el || el.nodeType !== Node.ELEMENT_NODE || el === document.body || el === document.documentElement) {
+      return EMPTY_ANC_CTX;
+    }
+    const existing = syncPassAncCache.get(el);
+    if (existing) return existing;
+
+    const p = el.parentElement;
+    const pCtx = (p && p !== document.body && p !== document.documentElement)
+      ? getPassAncContext(p)
+      : EMPTY_ANC_CTX;
+
+    const tag = (el.tagName || '').toUpperCase();
+    const tid = el.getAttribute ? (el.getAttribute('data-testid') || '') : '';
+    const pAncMask = pCtx.ancMask;
+    const ancMask = pAncMask | computeOwnAncBits(el, tid, tag);
+
+    const projectHeader = (tid === 'project-header' || (tag === 'BUTTON' && el.getAttribute && el.getAttribute('data-project-card') === 'true'))
+      ? el
+      : pCtx.projectHeader;
+    const projectHeaderOffline = tid === 'project-header-offline' || pCtx.projectHeaderOffline;
+    const menuOptionLabel = tid === 'menu-option-label' ? el : pCtx.menuOptionLabel;
+    const thinkingTrigger = (tag === 'BUTTON' && tid === 'thinking-collapsible-trigger') ? el : pCtx.thinkingTrigger;
+    const userActionDecorator = (tid === 'queued-decorators' || tid === 'user-message-actions') ? el : pCtx.userActionDecorator;
+    const inUserMsgContent = tid === 'user-message-content' || pCtx.inUserMsgContent;
+
+    const inUiMarkdownChrome = Boolean(pCtx.inUiMarkdownChrome || (tid && UI_MARKDOWN_CHROME_TESTIDS.has(tid)));
+    const isSelfMarkdown = Boolean(
+      (tid && PROTECTED_MARKDOWN_TESTIDS.has(tid)) ||
+      (hasAttr(el, 'data-markdown-root') && !inUiMarkdownChrome)
+    );
+    const inMarkdown = pCtx.inMarkdown || isSelfMarkdown;
+
+    let swarmTitleEl = null;
+    let swarmTitleDepth = 0;
+    if (el.classList && el.classList.contains('swarm-title')) {
+      swarmTitleEl = el;
+      swarmTitleDepth = 1;
+    } else if (pCtx.swarmTitleDepth > 0 && pCtx.swarmTitleDepth < 4) {
+      swarmTitleEl = pCtx.swarmTitleEl;
+      swarmTitleDepth = pCtx.swarmTitleDepth + 1;
+    }
+
+    let parentTrigger = null;
+    if (p && p !== document.body && p !== document.documentElement) {
+      if (pCtx.directThinkingTrigger === undefined) {
+        pCtx.directThinkingTrigger = findDirectThinkingTriggerChild(p);
+      }
+      parentTrigger = pCtx.directThinkingTrigger;
+    } else if (p) {
+      parentTrigger = findDirectThinkingTriggerChild(p);
+    }
+
+    const selfProtected = isProtectedElementSelf(el, parentTrigger, tid, tag, isSelfMarkdown);
+    const protectedAnchor = selfProtected ? el : pCtx.protectedAnchor;
+
+    const projGlyphDepth = isProjectGlyphLabelSelf(el)
+      ? 0
+      : (pCtx.projGlyphDepth >= 0 && pCtx.projGlyphDepth < 2 ? pCtx.projGlyphDepth + 1 : -1);
+    const settingsNavProjDepth = (tag === 'BUTTON' && tid.startsWith('settings-nav-item-') && isSettingsProjectNavButton(el))
+      ? 0
+      : (pCtx.settingsNavProjDepth >= 0 && pCtx.settingsNavProjDepth < 3 ? pCtx.settingsNavProjDepth + 1 : -1);
+    const settingsTitleDepth = (tag === 'SPAN' && isSettingsProjectTitleSelf(el))
+      ? 0
+      : (pCtx.settingsTitleDepth >= 0 && pCtx.settingsTitleDepth < 2 ? pCtx.settingsTitleDepth + 1 : -1);
+    const fileDirDepth = isProtectedFileOrDirectorySelf(el, tid, tag, ancMask)
+      ? 0
+      : (pCtx.fileDirDepth >= 0 && pCtx.fileDirDepth < 6 ? pCtx.fileDirDepth + 1 : -1);
+
+    const ctx = {
+      projectHeader,
+      projectHeaderOffline,
+      menuOptionLabel,
+      thinkingTrigger,
+      userActionDecorator,
+      inUserMsgContent,
+      inUiMarkdownChrome,
+      inMarkdown,
+      swarmTitleEl,
+      swarmTitleDepth,
+      protectedAnchor,
+      directThinkingTrigger: undefined,
+      ancMask,
+      projGlyphDepth,
+      settingsNavProjDepth,
+      settingsTitleDepth,
+      fileDirDepth
+    };
+    syncPassAncCache.set(el, ctx);
+    return ctx;
+  }
+
+  function shouldSkipElementInSyncPass(element) {
+    if (element === document.body || element === document.documentElement) {
+      return false;
+    }
+    if (element.isContentEditable || (element.getAttribute && (
+      element.getAttribute('contenteditable') === 'true' ||
+      element.getAttribute('role') === 'textbox' ||
+      element.getAttribute('data-lexical-editor') === 'true'
+    ))) {
+      return true;
+    }
+
+    const upperTag = (element.tagName || '').toUpperCase();
+    if (SKIP_TAGS_SET.has(upperTag) || isFontIconElement(element)) {
+      skipTrueCache.set(element, { anchor: element, terminal: true });
+      return true;
+    }
+
+    const cachedSkip = skipTrueCache.get(element);
+    if (cachedSkip && cachedSkip.terminal) {
+      const anc = cachedSkip.anchor;
+      if (anc && isProtectedElementSelf(anc) && isSameOrDescendantOf(element, anc)) {
+        return true;
+      }
+      skipTrueCache.delete(element);
+    }
+
+    const ctx = getPassAncContext(element);
+
+    if (ctx.projectHeader && !isSystemGroupProjectHeader(ctx.projectHeader)) {
+      if (!ctx.projectHeaderOffline) {
+        return true;
+      }
+    }
+
+    if (
+      ctx.projGlyphDepth >= 0 ||
+      ctx.settingsNavProjDepth >= 0 ||
+      ctx.settingsTitleDepth >= 0 ||
+      ((ctx.ancMask & ANC_BIT_BREADCRUMB) !== 0 && isProjectBreadcrumbSegment(element)) ||
+      ((ctx.ancMask & ANC_BIT_PROJ_SELECTOR) !== 0 && isProtectedSelectorOrMenuProjectElement(element))
+    ) {
+      return true;
+    }
+
+    if (ctx.fileDirDepth >= 0) {
+      const isTrustBadgeInStoreTitle =
+        (ctx.ancMask & ANC_BIT_MCP_STORE) !== 0 &&
+        isMcpStoreTrustBadgeSpan(element) &&
+        element.parentElement &&
+        isMcpStoreRowTitleSelf(element.parentElement);
+      if (!isTrustBadgeInStoreTitle) {
+        return true;
+      }
+    }
+
+    if (ctx.swarmTitleEl) {
+      return !isUntitledSwarmTitle(ctx.swarmTitleEl);
+    }
+
+    if (ctx.menuOptionLabel) {
+      const labelText = readElementTextNoReflow(ctx.menuOptionLabel).trim();
+      return !MENTION_CATEGORIES.has(labelText);
+    }
+
+    if (ctx.thinkingTrigger) {
+      return false;
+    }
+
+    if (ctx.userActionDecorator && !ctx.inUserMsgContent) {
+      let innerProtected = false;
+      let dCur = element;
+      while (dCur && dCur !== ctx.userActionDecorator && dCur !== document.body) {
+        if (isProtectedElementSelf(dCur) && isTerminalProtectedSelf(dCur)) {
+          innerProtected = true;
+          break;
+        }
+        dCur = dCur.parentElement;
+      }
+      if (!innerProtected) {
+        return false;
+      }
+    }
+
+    if (ctx.inMarkdown || ctx.protectedAnchor) {
+      const mdCarvedOut = findMarkdownCarvedOutAncestor(element);
+      if (mdCarvedOut) {
+        let innerMdProtected = false;
+        let mCur = element;
+        while (mCur && mCur !== mdCarvedOut && mCur !== document.body) {
+          if (isProtectedElementSelf(mCur) && isTerminalProtectedSelf(mCur)) {
+            innerMdProtected = true;
+            break;
+          }
+          mCur = mCur.parentElement;
+        }
+        if (!innerMdProtected && !ctx.inUserMsgContent) {
+          return false;
+        }
+      }
+    }
+
+    if (cachedSkip && !cachedSkip.terminal) {
+      const anc = cachedSkip.anchor;
+      if (anc && isProtectedElementSelf(anc) && isSameOrDescendantOf(element, anc)) {
+        return true;
+      }
+      skipTrueCache.delete(element);
+    }
+
+    if (ctx.protectedAnchor) {
+      skipTrueCache.set(element, { anchor: ctx.protectedAnchor, terminal: isTerminalProtectedSelf(ctx.protectedAnchor) });
+      return true;
+    }
+    return false;
+  }
+
   function shouldSkipNode(node) {
     if (!node) return true;
 
     const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
     if (!element) return false;
+
+    // 单周期同步扫描内 O(1) 缓存短路（消除同元素及其子文本节点、合句检测的 3~4 倍重复判定）
+    if (syncPassSkipCache) {
+      const passHit = syncPassSkipCache.get(element);
+      if (passHit !== undefined) {
+        return passHit;
+      }
+      const res = shouldSkipElementInSyncPass(element);
+      syncPassSkipCache.set(element, res);
+      return res;
+    }
 
     // 动态编辑态瞬时拦截（防止动态挂载 contenteditable 后命中旧缓存）
     if (element.isContentEditable || (element.getAttribute && (
@@ -17610,8 +18015,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     const upperTag = (element.tagName || '').toUpperCase();
 
     // 绝对禁止翻译的脚本/样式/矢量图/公式/行内代码/预格式化代码块标签
-    const skipTags = ['SCRIPT', 'STYLE', 'NOSCRIPT', 'KBD', 'SAMP', 'VAR', 'SVG', 'MATH', 'CODE', 'PRE', 'INPUT', 'TEXTAREA'];
-    if (skipTags.includes(upperTag) || isFontIconElement(element)) {
+    if (SKIP_TAGS_SET.has(upperTag) || isFontIconElement(element)) {
       skipTrueCache.set(element, { anchor: element, terminal: true });
       return true;
     }
@@ -18723,15 +19127,57 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
 
   function isNonComposerProtectedSelf(cur, ignoreCursorText = false) {
     if (!cur || cur.nodeType !== Node.ELEMENT_NODE) return false;
+    if (!ignoreCursorText && syncPassNonComposerSelfCache) {
+      const hit = syncPassNonComposerSelfCache.get(cur);
+      if (hit !== undefined) return hit;
+    }
+    const res = computeNonComposerProtectedSelf(cur, ignoreCursorText);
+    if (!ignoreCursorText && syncPassNonComposerSelfCache) {
+      syncPassNonComposerSelfCache.set(cur, res);
+    }
+    return res;
+  }
+
+  function computeNonComposerProtectedSelf(cur, ignoreCursorText) {
     const curTag = (cur.tagName || '').toUpperCase();
-    if (CODE_OR_LITERAL_TAGS.has(curTag) || curTag === 'SCRIPT' || curTag === 'STYLE' || curTag === 'NOSCRIPT' || isFontIconElement(cur) || isSwarmProtectedElement(cur) || isProtectedMarkdownElement(cur)) {
+    const tid = cur.getAttribute ? (cur.getAttribute('data-testid') || '') : '';
+    let ancMask;
+    let isSelfMd;
+    let parentTrigger;
+    if (syncPassAncCache && cur !== document.body && cur !== document.documentElement) {
+      const ctx = getPassAncContext(cur);
+      ancMask = ctx.ancMask;
+      const p = cur.parentElement;
+      const pCtx = (p && p !== document.body && p !== document.documentElement)
+        ? getPassAncContext(p)
+        : EMPTY_ANC_CTX;
+      isSelfMd = Boolean(
+        (tid && PROTECTED_MARKDOWN_TESTIDS.has(tid)) ||
+        (hasAttr(cur, 'data-markdown-root') && !ctx.inUiMarkdownChrome)
+      );
+      if (p && p !== document.body && p !== document.documentElement) {
+        if (pCtx.directThinkingTrigger === undefined) {
+          pCtx.directThinkingTrigger = findDirectThinkingTriggerChild(p);
+        }
+        parentTrigger = pCtx.directThinkingTrigger;
+      } else {
+        parentTrigger = null;
+      }
+    } else {
+      isSelfMd = isProtectedMarkdownElement(cur);
+    }
+    if (CODE_OR_LITERAL_TAGS.has(curTag) || curTag === 'SCRIPT' || curTag === 'STYLE' || curTag === 'NOSCRIPT' || isFontIconElement(cur) || isSwarmProtectedElement(cur) || isSelfMd) {
       return true;
     }
-    if (isUserProjectHeader(cur) || isProtectedProjectNameSelf(cur) || isProtectedFileOrDirectorySelf(cur)) {
+    if (
+      ((tid === 'project-header' || (curTag === 'BUTTON' && cur.getAttribute && cur.getAttribute('data-project-card') === 'true')) && !isSystemGroupProjectHeader(cur)) ||
+      isProtectedProjectNameSelf(cur, tid, curTag, ancMask) ||
+      isProtectedFileOrDirectorySelf(cur, tid, curTag, ancMask)
+    ) {
       return true;
     }
+    if (tid === 'user-message-content') return true;
     if (cur.getAttribute && (
-      cur.getAttribute('data-testid') === 'user-message-content' ||
       cur.getAttribute('role') === 'code' ||
       cur.getAttribute('data-language') ||
       cur.getAttribute('data-code') ||
@@ -18763,17 +19209,23 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
         return true;
       }
     }
-    if (cur.parentElement && cur.parentElement.querySelector) {
-      const trigger = cur.parentElement.querySelector(':scope > button[data-testid="thinking-collapsible-trigger"]');
-      if (trigger && cur !== trigger && !trigger.contains(cur)) {
-        return true;
-      }
+    const trigger = parentTrigger !== undefined ? parentTrigger : findDirectThinkingTriggerChild(cur.parentElement);
+    if (trigger && cur !== trigger && (!trigger.contains || !trigger.contains(cur))) {
+      return true;
     }
     return false;
   }
 
   function isProtectedFromComposerLabel(node) {
     let cur = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    if (syncPassNonComposerTreeCache) {
+      if (!cur || cur === document.body || cur === document.documentElement) return false;
+      const hit = syncPassNonComposerTreeCache.get(cur);
+      if (hit !== undefined) return hit;
+      const res = isNonComposerProtectedSelf(cur) || isProtectedFromComposerLabel(cur.parentElement);
+      syncPassNonComposerTreeCache.set(cur, res);
+      return res;
+    }
     while (cur && cur !== document.body) {
       if (isNonComposerProtectedSelf(cur)) return true;
       cur = cur.parentElement;
@@ -19344,6 +19796,15 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
 
   function translateNode(node) {
     if (!node) return;
+    if (syncPassDepth === 0) {
+      beginSyncPass();
+      try {
+        translateNode(node);
+      } finally {
+        endSyncPass();
+      }
+      return;
+    }
 
     // 针对 INPUT / TEXTAREA：在确认其父容器不处于受保护代码区/用户消息区后，仅翻译其静态提示属性并立即返回
     if (node.nodeType === Node.ELEMENT_NODE) {
@@ -19387,8 +19848,11 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
       translateElementBasicAttrs(node);
       if (node.tagName === 'IMG') translateElementAttr(node, 'alt');
 
-      // 空状态提示收敛（纯叶子 TEXT_NODE 改写，严禁赋值 ELEMENT_NODE.textContent，保留 <svg> 与全部 React Fiber 子元素引用）
-      if (node !== document.body && node !== document.documentElement && !(node.childElementCount > 12)) {
+      const childNodes = node.childNodes;
+      const childLen = childNodes ? childNodes.length : 0;
+
+      // 空状态提示收敛（仅多子节点拆分形态才收集叶子文本，单文本节点直接由下方 translateTextNode O(1) 命中词典）
+      if (childLen >= 2 && node !== document.body && node !== document.documentElement && !(node.childElementCount > 12)) {
         const leafTexts = [];
         collectSafeLeafTextNodes(node, leafTexts, 9);
         if (leafTexts.length >= 1 && leafTexts.length <= 8) {
@@ -19418,18 +19882,20 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
         }
       }
 
-      // 引导页分段文案优先，命中后不再走组合句兜底
-      if (!tryOnboardingCopyTranslation(node)) {
-        tryCombinedSentenceTranslation(node);
+      // 引导页分段文案优先，命中后不再走组合句兜底（仅 2~16 个子节点时才存在多段合句场景）
+      if (childLen >= 2 && childLen <= 16) {
+        if (!tryOnboardingCopyTranslation(node)) {
+          tryCombinedSentenceTranslation(node);
+        }
       }
 
       if (node.shadowRoot) {
         observeRoot(node.shadowRoot);
         translateNode(node.shadowRoot);
       }
-      if (node.childNodes) {
-        for (let i = 0; i < node.childNodes.length; i++) {
-          translateNode(node.childNodes[i]);
+      if (childNodes) {
+        for (let i = 0; i < childNodes.length; i++) {
+          translateNode(childNodes[i]);
         }
       }
     } else if (node.nodeType === Node.DOCUMENT_FRAGMENT_NODE) {
@@ -19711,6 +20177,21 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     }
   }
 
+  let deferredSafeScanTimer = null;
+  function scheduleDeferredSafeScan(delayMs = 120) {
+    if (deferredSafeScanTimer !== null) {
+      clearTimeout(deferredSafeScanTimer);
+    }
+    deferredSafeScanTimer = setTimeout(() => {
+      deferredSafeScanTimer = null;
+      if (typeof requestIdleCallback === 'function') {
+        requestIdleCallback(() => safeScan(), { timeout: 250 });
+      } else {
+        safeScan();
+      }
+    }, delayMs);
+  }
+
   function startObserver() {
     safeScan();
 
@@ -19718,14 +20199,14 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
       setTimeout(safeScan, delay);
     });
 
-    window.addEventListener('focus', safeScan);
+    window.addEventListener('focus', () => scheduleDeferredSafeScan(80));
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
-        safeScan();
+        scheduleDeferredSafeScan(80);
       }
     });
 
-    window.addEventListener('__agy_route_change__', () => setTimeout(safeScan, 50));
+    window.addEventListener('__agy_route_change__', () => scheduleDeferredSafeScan(120));
     document.addEventListener('__agy_shadow_attached__', (e) => {
       const host = e && e.target;
       if (host && host.shadowRoot) {
@@ -19738,16 +20219,16 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
       const origPushState = history.pushState;
       history.pushState = function() {
         const ret = origPushState.apply(this, arguments);
-        setTimeout(safeScan, 50);
+        scheduleDeferredSafeScan(120);
         return ret;
       };
       const origReplaceState = history.replaceState;
       history.replaceState = function() {
         const ret = origReplaceState.apply(this, arguments);
-        setTimeout(safeScan, 50);
+        scheduleDeferredSafeScan(120);
         return ret;
       };
-      window.addEventListener('popstate', () => setTimeout(safeScan, 50));
+      window.addEventListener('popstate', () => scheduleDeferredSafeScan(120));
     } catch (_) {}
 
     const wf = getElectronWebFrame();

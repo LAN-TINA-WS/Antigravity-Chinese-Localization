@@ -21,9 +21,9 @@
         ┌───────────┴───────────┐
         ▼                       ▼
   [ 算力层: 分桶哈希与多级缓存 ]   [ 调度层: 微任务与剪枝 ]
-  • Map O(1) + 806 规则首词分桶    • 联合词边界流式正则 (CORE_WORDS_UNION_REGEX)
-  • ASCII 短路 + LRU / longMiss    • DOM 树祖先剪枝 (消灭 O(N^2) 嵌套递归)
-  • WeakMap 文本/属性双记忆化      • queueMicrotask 高保真帧聚合调度
+  • Map O(1) + 807 规则首词分桶    • 联合词边界流式正则 (CORE_WORDS_UNION_REGEX)
+  • ASCII 短路 + LRU / longMiss    • 单周期 O(1) 祖先位图剪枝 + 零 querySelector
+  • WeakMap 文本/属性双记忆化      • queueMicrotask 帧聚合 + 路由空闲防抖
         │                       │
         └───────────┬───────────┘
                     │
@@ -42,7 +42,7 @@
 在复杂的 AI 工作台交互中，单次页面重绘可能涉及数千个 DOM 文本节点。若汉化引擎开销过大，将直接抢占浏览器渲染主线程，造成掉帧与卡顿。
 
 ### 1. 预编译 Map 哈希索引
-- **传统实现痛点**：社区旧版在主字典未直接命中时，通过 `for...in` 循环遍历全字典（早期 1,300+ 项，现已扩充至 `6,728` 项）进行小写不区分大小写匹配，导致单次查表算法复杂度退化为 $O(N)$；
+- **传统实现痛点**：社区旧版在主字典未直接命中时，通过 `for...in` 循环遍历全字典（早期 1,300+ 项，现已扩充至 `6,737` 项）进行小写不区分大小写匹配，导致单次查表算法复杂度退化为 $O(N)$；
 - **重构方案**：在引擎初始化阶段建立 `lowerDictionary = new Map()`，将全量零重复词典预编译入哈希表。查找时通过 `dictionary[core] || lowerDictionary.get(core.toLowerCase())` 瞬间获取译文，算法复杂度强制收敛为标准的 $O(1)$。
 
 ### 2. ASCII 纯中文极速短路 (Fast Short-Circuit)
@@ -63,9 +63,9 @@
   - `longMissCache`：针对 `513 ~ 4,096` 字符的未命中英文长段落，以 FNV-1a-32 摘要存入 `256` 槽位有界 `Set`，避免超长对话内容反复穿过全量动态规则管线。
 
 ### 4. 动态规则首词分桶与严格顺序归并 (`DYNAMIC_PREFIX_BUCKETS`, PR #139)
-- **顺序扫描痛点**：随着官方版本持续迭代，动态模板规则已增长至 **`806` 条**；若对每段未命中英文逐条串行执行 `.test()` 与 `.replace()`，既会触发数百次无效正则扫描，也会在命中时重复跑两遍正则。
-- **首词索引 + 双指针原序归并**：引擎在初始化时将 `DYNAMIC_RULES`（`806` 条）编译为两张索引结构：
-  - `DYNAMIC_PREFIX_BUCKETS`：提取首词/前缀特征覆盖 **`722` 条**规则，查询时仅取出当前文本首词对应的候选桶；
+- **顺序扫描痛点**：随着官方版本持续迭代，动态模板规则已增长至 **`807` 条**；若对每段未命中英文逐条串行执行 `.test()` 与 `.replace()`，既会触发数百次无效正则扫描，也会在命中时重复跑两遍正则。
+- **首词索引 + 双指针原序归并**：引擎在初始化时将 `DYNAMIC_RULES`（`807` 条）编译为两张索引结构：
+  - `DYNAMIC_PREFIX_BUCKETS`：提取首词/前缀特征覆盖 **`723` 条**规则，查询时仅取出当前文本首词对应的候选桶；
   - `DYNAMIC_WILDCARD_RULES`：收容 **`84` 条**跨前缀通配规则；
   - 执行期用双指针按原始声明索引 `order` 严格归并两条有序链表，同时改为单次匹配直接构造结果，彻底消灭重复 `.test()` + `.replace()` 双正则执行，在保持与原串行语义 100% 等价（12,102 组样本校验 **`0` 差异**）的前提下大幅裁剪候选集。
 
@@ -77,6 +77,10 @@
   - **瞬时文本吞吐量**：**168 万次/秒**
 - **PR #139 动态规则首词分桶长文压测**（2,000 条未命中英文长文本）：
   - 相比串行全量扫描实测提速 **`4.24x`**，全量 12,102 组样本输出字节级零差异。
+- **Issue #178 设置（Settings）页切换压测**（775 节点设置面板 + 侧栏，20 次切换均值）：
+  - **单次增量切换**：`144.97 ms` 降至 **`5.88 ms`**（提速 **`24.7x`**，远低于 60Hz 单帧 `16.6 ms` 预算）；
+  - **全量切换（panel + scan）**：`279.59 ms` 降至 **`14.96 ms`**（提速 **`18.7x`**）；
+  - **DOM 桥接调用**：`getAttribute` `634,339 -> 18,243`（**-97.1%**），`closest` `17,224 -> 51`（**-99.7%**），`querySelector` `17,036 -> 0`（**-100%**），`matches` `236,907 -> 409`（**-99.8%**）。
 
 ---
 
@@ -112,6 +116,14 @@
 ### 3. 微任务高保真调度 (queueMicrotask)
 - **rAF 节流陷阱**：在窗口失焦、最小化、或者刚刚按下 `Ctrl + R` 重载的瞬间，Chromium 会主动节流甚至挂起 `requestAnimationFrame`；
 - **微任务并发合并**：采用 `queueMicrotask` 作为突变合并调度器。微任务在当前事件循环结束时即刻执行，既实现了对同一帧内多次零碎突变的合并防抖，又彻底消除了渲染延迟与掉帧。
+
+### 4. 单周期 O(1) 祖先位图剪枝、零 `querySelector` 与路由空闲防抖 (Issue #178)
+- **深层设置页回退根因**：在包含 20+ 类用户内容保护规则与深层嵌套设置卡片的页面中，若对每个元素及其子文本节点、合句扫描反复向上执行 `hasAncestorTestIdWithin` / `closest` 与 `querySelector(':scope > button[data-testid="thinking-collapsible-trigger"]')`，单次标签切换会触发数十万次 DOM 桥接调用与上万次 CSS 选择器求值，导致明显掉帧；同时点击设置标签触发 `history.pushState` 后未防抖的 `setTimeout(safeScan, 50)` 会在切页动画期间叠加同步全页重扫。
+- **四级收敛方案**：
+  1. **单周期 O(1) 记忆化与 21 位祖先位图（`syncPassSkipCache` / `syncPassAncCache` / `syncPassNonComposerSelfCache`）**：在 `beginSyncPass` / `endSyncPass` 内自顶向下继承每个元素的 21 位特征位图（`ancMask`）与保护深度，精准剪枝全部 `hasAncestorTestIdWithin` / `closest` 爬树，扫描结束立即销毁杜绝跨 tick React DOM 复用毒化；
+  2. **零 CSS 引擎开销思考块检测（`findDirectThinkingTriggerChild`）**：按父节点在周期上下文缓存直接子级触发按钮查找，将 `querySelector` 降至 `0`；
+  3. **前置类名/属性守卫与 `hasAttr` 修复**：避免无目标类名的 `<span>` 无效爬树及 `hasAttribute === false` 时的冗余 `getAttribute` 穿透；
+  4. **路由/焦点兜底空闲防抖（`scheduleDeferredSafeScan`）**：合并连续路由切换并通过 `requestIdleCallback(..., { timeout: 250 })` 延后至浏览器空闲帧执行全量兜底扫描，彻底消除切页瞬时掉帧。
 
 ---
 
@@ -172,13 +184,13 @@ npm test
 
 构建命令从仓库的 `extracted/` 重新应用汉化，使用与控制中心相同的固定版本 ASAR 工具和外置目录规则，在版本校验通过后替换 `app.asar.ready`。提交时将变更的 `extracted/` 文件和 `app.asar.ready` 一并提交。此流程只操作仓库目录。
 
-### 1. 官方基准瘦身原理（v2.12.0 基线 4.53 MB / v2.33.0 约 6.23 MB / v2.34.0 约 7.40 MiB / v2.35.0 约 7.56 MiB / v2.35.1 约 7.60 MiB / v2.35.2 约 7.61 MiB / v2.36.0 约 7.75 MiB / v2.37.0 约 7.89 MiB / v2.38.0 约 8.51 MiB / v2.38.0.1 约 8.56 MiB / v2.39.0 约 8.84 MiB / v2.40.0 约 9.28 MiB / v2.41.1 约 9.53 MiB）
+### 1. 官方基准瘦身原理（v2.12.0 基线 4.53 MB / v2.33.0 约 6.23 MB / v2.34.0 约 7.40 MiB / v2.35.0 约 7.56 MiB / v2.35.1 约 7.60 MiB / v2.35.2 约 7.61 MiB / v2.36.0 约 7.75 MiB / v2.37.0 约 7.89 MiB / v2.38.0 约 8.51 MiB / v2.38.0.1 约 8.56 MiB / v2.39.0 约 8.84 MiB / v2.40.0 约 9.28 MiB / v2.41.1 约 9.59 MiB）
 官方 Antigravity 在打包时将 `chrome-devtools-mcp` 等原生依赖模块及 Windows 多分辨率 `icon.ico` 存放在 `resources/app.asar.unpacked/` 中。若重新打包时不加过滤，打包工具会将外置文件冗余压缩进 `app.asar` 导致体积大幅膨胀至 21MB+。  
 本项目在重打包命令中严谨注入（PR #170 补齐 `chrome-devtools-mcp` 根目录 `LICENSE` 与 `package.json`，达成 `378/378` 精确对齐）：
 ```bash
 npx --yes @electron/asar@3.2.18 pack "<extract_dir>" "<output_asar>" --unpack-dir "**/chrome-devtools-mcp{,/**}" --unpack "icon.ico"
 ```
-保持外置目录解耦，使输出的 `app.asar` 物理体积严格对齐各版本的官方原生轻量基准（v2.12.0 基线 4.53 MB，v2.33.0 约 6.23 MB，v2.34.0 约 7.40 MiB，v2.35.0 约 7.56 MiB，v2.35.1 约 7.60 MiB，v2.35.2 约 7.61 MiB，v2.36.0 约 7.75 MiB，v2.37.0 约 7.89 MiB，v2.38.0 约 8.51 MiB，v2.38.0.1 约 8.56 MiB，v2.39.0 约 `8.84 MiB`，v2.40.0 约 `9.28 MiB`，v2.41.1 约 `9.53 MiB`）。同时前端词典与运行时引擎已解耦为 `src/dictionary.js`、`src/dom-translator.js` 与 `src/build-injection.js` 模块化架构，杜绝单文件模板字符串转义腐蚀。
+保持外置目录解耦，使输出的 `app.asar` 物理体积严格对齐各版本的官方原生轻量基准（v2.12.0 基线 4.53 MB，v2.33.0 约 6.23 MB，v2.34.0 约 7.40 MiB，v2.35.0 约 7.56 MiB，v2.35.1 约 7.60 MiB，v2.35.2 约 7.61 MiB，v2.36.0 约 7.75 MiB，v2.37.0 约 7.89 MiB，v2.38.0 约 8.51 MiB，v2.38.0.1 约 8.56 MiB，v2.39.0 约 `8.84 MiB`，v2.40.0 约 `9.28 MiB`，v2.41.1 约 `9.59 MiB`）。同时前端词典与运行时引擎已解耦为 `src/dictionary.js`、`src/dom-translator.js` 与 `src/build-injection.js` 模块化架构，杜绝单文件模板字符串转义腐蚀。
 
 ### 2. `injectOrUpdate` 平滑升级与按文件批处理 I/O (PR #139)
 - **无损截断更新**：摒弃检测到标记即跳过的旧版逻辑，采用正确定位与截断技术，确保全新安装或跨版本热升级均能无损刷入最新引擎与词库规则：
@@ -197,11 +209,11 @@ npx --yes @electron/asar@3.2.18 pack "<extract_dir>" "<output_asar>" --unpack-di
 ### 1. 架构权衡背景 (Trade-off: 体验 vs 仓库体积)
 为了让非技术用户享受“解压即用、零环境依赖”的极致体验，工程在 PR #42 中将预编译补丁包 `app.asar.ready` 纳入了 Git 版本追踪。
 - **核心收益**：用户从 GitHub 点击 "Download ZIP" 下载源码包或克隆后，目录内直接包含预制补丁镜像，双击批处理无需安装 Node.js/asar 编译工具链即可一键无缝替换。
-- **物理代价**：Git 作为内容寻址数据库，无法对二进制打包文件（.asar）进行有效的行级差分压缩（Delta Compression）。每次发版更新 `app.asar.ready` 时，Git 会向 `.git/objects` 历史树中写入一个约 9.53 MiB（约 10.00 MB）的完整独立 Blob 对象，使 Git 提交历史呈现线性膨胀。
+- **物理代价**：Git 作为内容寻址数据库，无法对二进制打包文件（.asar）进行有效的行级差分压缩（Delta Compression）。每次发版更新 `app.asar.ready` 时，Git 会向 `.git/objects` 历史树中写入一个约 9.59 MiB（约 10.06 MB）的完整独立 Blob 对象，使 Git 提交历史呈现线性膨胀。
 
 ### 2. 影响范围清晰界定
 - **终端用户（完全不受影响）**：
-  1. 通过 GitHub Releases 页面下载 `app.asar` 或 `default.zip` 的用户：仅包含当前版本纯净文件，不含 Git 历史，体积恒定为单版本快照（`v2.41.1` 约 `9.53 MiB`）；
+  1. 通过 GitHub Releases 页面下载 `app.asar` 或 `default.zip` 的用户：仅包含当前版本纯净文件，不含 Git 历史，体积恒定为单版本快照（`v2.41.1` 约 `9.59 MiB`）；
   2. 通过 GitHub 网页点击 "Download ZIP" 下载源码的用户：GitHub 动态打包当前分支的快照（Snapshot），不含 `.git` 目录，体积恒定为单版本快照大小；
   3. 本地安装与更新目录：工作区始终只保留最新一份物理文件，不产生历史冗余。
 - **开发者与源码克隆者（受历史累加影响）**：

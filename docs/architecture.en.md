@@ -21,9 +21,9 @@ This document is dedicated to developers and contributors interested in the inne
         ┌───────────┴───────────┐
         ▼                       ▼
   [ Compute: Buckets & Caches ]  [ Scheduling: Microtasks & Pruning ]
-  • Map O(1) + 806-rule buckets  • Unified word-boundary regex (CORE_WORDS_UNION_REGEX)
-  • ASCII bypass + LRU/longMiss  • Ancestor Pruning (eliminates O(N^2) deep recursions)
-  • WeakMap text & attr caching  • queueMicrotask high-fidelity frame scheduling
+  • Map O(1) + 807-rule buckets  • Unified word-boundary regex (CORE_WORDS_UNION_REGEX)
+  • ASCII bypass + LRU/longMiss  • Per-pass O(1) ancestor-bitmask pruning & zero querySelector
+  • WeakMap text & attr caching  • queueMicrotask batching + idle route debounce
         │                       │
         └───────────┬───────────┘
                     │
@@ -42,7 +42,7 @@ This document is dedicated to developers and contributors interested in the inne
 In dynamic AI workstation workflows, a single UI render may involve thousands of text nodes. Excessive overhead in the localization engine would block the browser main thread and cause visible frame drops.
 
 ### 1. Precompiled Map Hash Lookups
-- **Legacy Issue**: Previous community versions iterated over the entire dictionary (originally 1,300+ keys, now `6,728` keys) via `for...in` loops on misses, degrading lookup complexity to $O(N)$.
+- **Legacy Issue**: Previous community versions iterated over the entire dictionary (originally 1,300+ keys, now `6,737` keys) via `for...in` loops on misses, degrading lookup complexity to $O(N)$.
 - **Solution**: At startup, all zero-duplicate keys are compiled into `lowerDictionary = new Map()`. Lookups execute via `dictionary[core] || lowerDictionary.get(core.toLowerCase())`, reducing lookup time strictly to $O(1)$.
 
 ### 2. ASCII Short-Circuit (Fast Path)
@@ -63,9 +63,9 @@ In dynamic AI workstation workflows, a single UI render may involve thousands of
   - `longMissCache`: hashes `513–4,096` char unmatched paragraphs with FNV-1a-32 into a bounded `256`-entry `Set`, keeping long conversation text from re-running the full dynamic rule pipeline.
 
 ### 4. First-Token Dynamic Rule Bucketing & Order-Preserving Merge (`DYNAMIC_PREFIX_BUCKETS`, PR #139)
-- **Linear Scan Bottleneck**: As upstream coverage grew to **`806` dynamic rules**, testing every unmatched English sentence linearly caused hundreds of wasted regex evaluations and double `.test()` + `.replace()` overhead on hits.
-- **First-Token Buckets + Two-Pointer Priority Merge**: At startup, `DYNAMIC_RULES` (`806` entries) are indexed into:
-  - `DYNAMIC_PREFIX_BUCKETS`: **`722` rules** keyed by leading token / prefix feature;
+- **Linear Scan Bottleneck**: As upstream coverage grew to **`807` dynamic rules**, testing every unmatched English sentence linearly caused hundreds of wasted regex evaluations and double `.test()` + `.replace()` overhead on hits.
+- **First-Token Buckets + Two-Pointer Priority Merge**: At startup, `DYNAMIC_RULES` (`807` entries) are indexed into:
+  - `DYNAMIC_PREFIX_BUCKETS`: **`723` rules** keyed by leading token / prefix feature;
   - `DYNAMIC_WILDCARD_RULES`: **`84` fallback rules** without a fixed prefix;
   - At runtime, a two-pointer merge walks the matched prefix bucket and wildcard list strictly by declaration `order` while computing replacements in a single match pass — preserving exact sequential semantics (`0` diffs across 12,102 verification samples) while sharply shrinking candidate rules.
 
@@ -77,6 +77,10 @@ In dynamic AI workstation workflows, a single UI render may involve thousands of
   - **Throughput**: **1.68 million queries/second**
 - **PR #139 First-Token Bucketing Benchmark (2,000 Unmatched English Prose Strings)**:
   - Measured **`4.24x` speedup** over full linear rule scanning, with byte-identical output across all 12,102 verification samples.
+- **Issue #178 Settings Tab-Switch Benchmark (775-Node Settings + Sidebar, 20-Switch Average)**:
+  - **Incremental Tab Mount**: dropped from `144.97 ms` to **`5.88 ms`** (**`24.7x` faster**, well under one 60Hz `16.6 ms` frame budget);
+  - **Full Switch (panel + scan)**: dropped from `279.59 ms` to **`14.96 ms`** (**`18.7x` faster**);
+  - **DOM Bridge Calls**: `getAttribute` `634,339 -> 18,243` (**-97.1%**), `closest` `17,224 -> 51` (**-99.7%**), `querySelector` `17,036 -> 0` (**-100%**), `matches` `236,907 -> 409` (**-99.8%**).
 
 ---
 
@@ -111,6 +115,14 @@ In dynamic AI workstation workflows, a single UI render may involve thousands of
 ### 3. queueMicrotask High-Fidelity Scheduling
 - **rAF Throttling Trap**: Chromium heavily throttles `requestAnimationFrame` when windows lose focus or during page reloads.
 - **Microtask Concurrency**: `queueMicrotask` flushes mutation queues at the end of the current microtask tick. This merges fragmented mutations while guaranteeing zero-delay response.
+
+### 4. Per-Pass O(1) Ancestor-Bitmask Pruning, Zero `querySelector` & Idle Route Debounce (Issue #178)
+- **Root Cause of Deep Settings Lag**: Across 20+ user-content protection shields and deeply nested Settings cards, repeatedly running `hasAncestorTestIdWithin`, `closest`, and `querySelector(':scope > button[data-testid="thinking-collapsible-trigger"]')` on every element, its child text nodes, and leaf collectors produced hundreds of thousands of DOM bridge crossings per tab switch, compounded by un-debounced `setTimeout(safeScan, 50)` full-`document.body` scans triggered on `history.pushState` route changes.
+- **Four-Layer Elimination**:
+  1. **Per-Sync-Pass O(1) Memoization & 21-Bit Ancestor Bitmask (`syncPassSkipCache` / `syncPassAncCache` / `syncPassNonComposerSelfCache`)**: Inherits a 21-bit `ancMask` and protection depths top-down inside `beginSyncPass` / `endSyncPass`, pruning `hasAncestorTestIdWithin` / `closest` walks and tearing down immediately at pass exit so cross-tick React DOM reuse can never poison cached states;
+  2. **Zero-CSS-Engine Thinking Trigger Lookup (`findDirectThinkingTriggerChild`)**: Caches direct trigger child lookup per parent element, reducing `querySelector` calls to `0`;
+  3. **Leading Class/Attribute Guards & `hasAttr` Fix**: Prevents unguarded `<span>` ancestor walks and eliminates redundant `getAttribute` fallthrough when `hasAttribute` returns `false`;
+  4. **Idle Route/Focus Backstop Debounce (`scheduleDeferredSafeScan`)**: Coalesces rapid route changes and defers full-body backstop scans to `requestIdleCallback(..., { timeout: 250 })` so Settings tab animations stay silky smooth.
 
 ---
 
@@ -170,12 +182,12 @@ npm test
 
 This rebuild script reapplies translations to `extracted/`, packs with the pinned `@electron/asar` version and `--unpack-dir` exclusion rules, validates the resulting archive version, and atomically replaces `app.asar.ready`. Commit the updated `extracted/` files together with `app.asar.ready`. This workflow touches only the repository workspace.
 
-### 1. Official Slim Size Guarantee (4.53 MB on v2.12.0 / ~6.23 MB on v2.33.0 / ~7.40 MiB on v2.34.0 / ~7.56 MiB on v2.35.0 / ~7.60 MiB on v2.35.1 / ~7.61 MiB on v2.35.2 / ~7.75 MiB on v2.36.0 / ~7.89 MiB on v2.37.0 / ~8.51 MiB on v2.38.0 / ~8.56 MiB on v2.38.0.1 / 8.84 MiB on v2.39.0 / ~9.28 MiB on v2.40.0 / ~9.53 MiB on v2.41.1)
+### 1. Official Slim Size Guarantee (4.53 MB on v2.12.0 / ~6.23 MB on v2.33.0 / ~7.40 MiB on v2.34.0 / ~7.56 MiB on v2.35.0 / ~7.60 MiB on v2.35.1 / ~7.61 MiB on v2.35.2 / ~7.75 MiB on v2.36.0 / ~7.89 MiB on v2.37.0 / ~8.51 MiB on v2.38.0 / ~8.56 MiB on v2.38.0.1 / 8.84 MiB on v2.39.0 / ~9.28 MiB on v2.40.0 / ~9.59 MiB on v2.41.1)
 Native modules like `chrome-devtools-mcp` and Windows multi-DPI `icon.ico` reside in `resources/app.asar.unpacked/`. Packing rules must explicitly decouple them (PR #170 preserves root `LICENSE` and `package.json` for exact `378/378` unpacked parity):
 ```bash
 npx --yes @electron/asar@3.2.18 pack "<extract_dir>" "<output_asar>" --unpack-dir "**/chrome-devtools-mcp{,/**}" --unpack "icon.ico"
 ```
-This prevents 21MB+ bundle bloat and keeps `app.asar` strictly aligned with each upstream version's official distribution size (4.53 MB on v2.12.0, ~6.23 MB on v2.33.0, ~7.40 MiB on v2.34.0, ~7.56 MiB on v2.35.0, ~7.60 MiB on v2.35.1, ~7.61 MiB on v2.35.2, ~7.75 MiB on v2.36.0, ~7.89 MiB on v2.37.0, ~8.51 MiB on v2.38.0, ~8.56 MiB on v2.38.0.1, `8.84 MiB` on `v2.39.0`, `~9.28 MiB` on `v2.40.0`, and `~9.53 MiB` on `v2.41.1`). In addition, the dictionary and DOM runtime engine are modularized under `src/dictionary.js`, `src/dom-translator.js`, and `src/build-injection.js` to eliminate backtick template-escaping bugs.
+This prevents 21MB+ bundle bloat and keeps `app.asar` strictly aligned with each upstream version's official distribution size (4.53 MB on v2.12.0, ~6.23 MB on v2.33.0, ~7.40 MiB on v2.34.0, ~7.56 MiB on v2.35.0, ~7.60 MiB on v2.35.1, ~7.61 MiB on v2.35.2, ~7.75 MiB on v2.36.0, ~7.89 MiB on v2.37.0, ~8.51 MiB on v2.38.0, ~8.56 MiB on v2.38.0.1, `8.84 MiB` on `v2.39.0`, `~9.28 MiB` on `v2.40.0`, and `~9.59 MiB` on `v2.41.1`). In addition, the dictionary and DOM runtime engine are modularized under `src/dictionary.js`, `src/dom-translator.js`, and `src/build-injection.js` to eliminate backtick template-escaping bugs.
 
 ### 2. `injectOrUpdate` Seamless Upgrades & Batched Injection I/O (PR #139)
 - **Clean Payload Replacement**: Truncates legacy injection blocks cleanly and writes the updated engine payload, ensuring smooth upgrades without manual cleanups.
@@ -188,11 +200,11 @@ This prevents 21MB+ bundle bloat and keeps `app.asar` strictly aligned with each
 ### 1. Architectural Trade-off (UX vs Repository Size)
 To give end users a seamless out-of-the-box experience without build toolchain prerequisites, PR #42 tracked the pre-compiled patch `app.asar.ready` directly in Git.
 - **Core Benefit**: Users downloading the source archive (via GitHub "Download ZIP" or clone) get the pre-built patch ready for instant execution. Running the one-click batch script requires zero local Node.js/asar dependencies.
-- **Physical Cost**: As a content-addressable storage engine, Git cannot perform efficient line-by-line delta compression on monolithic binary archives (`.asar`). Each version bump writes a ~9.53 MiB (~10.00 MB) standalone Blob object into `.git/objects`, causing linear history growth over time.
+- **Physical Cost**: As a content-addressable storage engine, Git cannot perform efficient line-by-line delta compression on monolithic binary archives (`.asar`). Each version bump writes a ~9.59 MiB (~10.06 MB) standalone Blob object into `.git/objects`, causing linear history growth over time.
 
 ### 2. Scope of Impact
 - **End Users (Completely Unaffected)**:
-  1. Users downloading release assets (`app.asar` / `default.zip`) receive clean snapshots with zero Git history (`~9.53 MiB` on `v2.41.1`);
+  1. Users downloading release assets (`app.asar` / `default.zip`) receive clean snapshots with zero Git history (`~9.59 MiB` on `v2.41.1`);
   2. Users clicking "Download ZIP" on GitHub download branch snapshots with no `.git` metadata;
   3. Local installation directories maintain only the single active file.
 - **Developers & Full Clones (Historical Accumulation)**:
