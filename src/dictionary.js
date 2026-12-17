@@ -6853,7 +6853,12 @@ const dictionary = {
     "from IDE": "来自 IDE",
     "forced on": "强制开启",
     "forced off": "强制关闭",
-    "reserved for sidebar switching": "保留用于切换侧边栏"
+    "reserved for sidebar switching": "保留用于切换侧边栏",
+    "Hey there!": "你好！",
+    "example:\nnpm ci && npm run build": "示例：\nnpm ci && npm run build",
+    "example:\nsource ~/.jetski_shell_setup": "示例：\nsource ~/.jetski_shell_setup",
+    "Work in Google3. Create conversations in new and existing workspaces.": "在 Google3 中工作。在新建和现有工作区中创建对话。",
+    "e.g. Api-Token": "例如：Api-Token"
 };
 
 const coreWords = {

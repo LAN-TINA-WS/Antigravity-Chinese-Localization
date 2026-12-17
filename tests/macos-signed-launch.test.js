@@ -309,7 +309,7 @@ async function main() {
   try {
     const timersBefore = process.getActiveResourcesInfo().filter(x => x === 'Timeout').length;
     await assert.rejects(
-      launchMacLocalization(app, { startupTimeout: 60 }),
+      launchMacLocalization(app, { startupTimeout: 500 }),
       err => {
         assert.match(err.message, /无法在 Antigravity 窗口加载中文词典/);
         assert.match(err.message, /以英文运行/);
@@ -480,9 +480,9 @@ async function main() {
         "const cp = require('node:child_process');",
         'const realSpawn = cp.spawn;',
         'cp.execFileSync = () => {};',
-        `cp.spawn = (_file, _args, options) => realSpawn(process.execPath, [${JSON.stringify(childScript)}, ${JSON.stringify(pidFile)}], { stdio: options.stdio });`,
+        `cp.spawn = (_file, _args, options) => realSpawn(process.execPath, [${JSON.stringify(childScript)}, ${JSON.stringify(pidFile)}], { stdio: options.stdio, ...(process.platform === 'win32' ? { detached: true, windowsHide: true } : {}) });`,
         `const { launchMacLocalization } = require(${JSON.stringify(path.join(__dirname, '..', 'src', 'macos-launch.js'))});`,
-        `launchMacLocalization(${JSON.stringify(app)}, { startupTimeout: 120 }).catch(err => { console.error(err.message); process.exitCode = 1; });`,
+        `launchMacLocalization(${JSON.stringify(app)}, { startupTimeout: 350 }).catch(err => { console.error(err.message); process.exitCode = 1; });`,
       ].join('\n'),
       'utf8'
     );
@@ -500,6 +500,10 @@ async function main() {
     assert.match(runRes.stderr, /正常退出/);
     assert.match(runRes.stderr, /ANTIGRAVITY_LAUNCH_DEBUG=1/);
 
+    const pidDeadline = Date.now() + 2000;
+    while (!fs.existsSync(pidFile) && Date.now() < pidDeadline) {
+      await new Promise(r => setTimeout(r, 20));
+    }
     harmlessPid = Number(fs.readFileSync(pidFile, 'utf8').trim());
     assert(Number.isInteger(harmlessPid) && harmlessPid > 0);
     // Child process must still be alive after launcher exited

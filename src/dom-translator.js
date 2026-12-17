@@ -6278,13 +6278,15 @@
     }],
     [null, (trimmed, text) => {
       let _rx;
-      if ((_rx = /^([^·\r\n]{1,80}) · Expires ([^\r\n(]{1,40}) \((\d+)d left\)$/.exec(trimmed))) {
-            const fixed = ((_m, cov, dt, days) => {
+      if (trimmed.includes(' · Expires ') && (_rx = /^([^·\r\n]{1,80}) · Expires ([^\r\n(]{1,40}) \((\d+)\s*(d|days?|h|hrs?|hours?|m|mins?|minutes?) left\)$/.exec(trimmed))) {
+            const fixed = ((_m, cov, dt, num, unit) => {
                 const covTrim = cov.trim();
                 const covCn = Object.prototype.hasOwnProperty.call(dictionary, covTrim)
                   ? dictionary[covTrim]
                   : (lowerDictionary.get(covTrim.toLowerCase()) || covTrim);
-                return covCn + ' · ' + dt.trim() + ' 过期（剩余 ' + days + ' 天）';
+                const uLow = unit.toLowerCase();
+                const unitCn = uLow.startsWith('d') ? '天' : (uLow.startsWith('h') ? '小时' : '分钟');
+                return covCn + ' · ' + dt.trim() + ' 过期（剩余 ' + num + ' ' + unitCn + '）';
               }).apply(null, _rx);
             cacheSet(trimmed, fixed);
             return replaceTrimmed(text, trimmed, fixed);
@@ -8885,6 +8887,20 @@
       }
       if (trimmed.endsWith(' (Disabled)') && (_rx = /^([^\r\n]{1,120}) \(Disabled\)$/.exec(trimmed)) && !/[\u4e00-\u9fff]/.test(_rx[1])) {
         const fixed = _rx[1] + '（已禁用）';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if (trimmed.endsWith(' not uploaded.') && !/[\u4e00-\u9fff]/.test(trimmed) && (_rx = /^([^\r\n]{1,180})\s+(\d+) skills? (?:was|were) not uploaded\.$/.exec(trimmed))) {
+        const reasonCn = translateString(_rx[1].trim());
+        const fixed = reasonCn + ' 有 ' + _rx[2] + ' 个技能未能上传。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["__digit__"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^(\d+) items?$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 项';
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }

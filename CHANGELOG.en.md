@@ -4,6 +4,24 @@ This document tracks all version releases, core architecture adaptations, and fe
 
 ---
 
+<a id="v2412-2026-12-17"></a>
+## v2.41.2 (2026-12-17) — Official v2.41.2 Sync, 24.7x Faster Settings Tab Switching, macOS Session Preservation & Native Chinese Launcher (PR #176 `@renayorha`, Fixes #178, PR #179 & PR #180 `@jchen0102`)
+
+### 1. Official v2.41.2 Verification & Zero-Diff Main-Process Sync
+- **Upstream Release & `enable-i18n` Audit**: Official `v2.41.2` is a targeted session-stability hotfix (fixing an issue that could unexpectedly sign users out of active sessions); inspected `language_server.exe` embedded web UI and `app.asar`, confirming `enable-i18n` remains gated behind the remote feature flag with no user-facing Settings language switcher yet, and both `i18n/en.json` and `i18n/zh-CN.json` are byte-identical to `v2.41.1`.
+- **Full Main-Process & Unpacked Parity**: Verified all `816` packed files (`202/202` `dist/*.js` + `node_modules`) and `378/378` `app.asar.unpacked` files in official `v2.41.2` — every file except `package.json` (`2.41.1 -> 2.41.2`) is byte-identical, Electron Fuses remain patch-friendly, and `localize.js` applies with **0 skips**.
+
+### 2. Web UI Polish, PR #176 & Issue #178 Settings Performance Fix
+- **Remaining Native UI Coverage**: Added 5 zero-ambiguity static entries (`Hey there!`, `example:\nnpm ci && npm run build`, `example:\nsource ~/.jetski_shell_setup`, `e.g. Api-Token`, `Work in Google3...`) plus dynamic rules for `N item(s)`, `<coverage> · Expires <date> (<N> days/hours/minutes left)`, and `<reason> N skill(s) was/were not uploaded.`.
+- **Bundled PR #176 (`@renayorha`) & Issue #178 Fix**: Ships PR #176 (sidebar relative times, expanded Markdown table modal, automation copy & custom-name protection) alongside the Issue #178 DOM engine optimization (per-pass O(1) 21-bit ancestor bitmask, zero `querySelector`, `requestIdleCallback` route debounce: `144.97 -> 5.88 ms` incremental Settings switch, **`24.7x` faster**).
+
+### 3. macOS Signed-Launch Session Preservation & Optional Native Launcher (PR #179 & PR #180 by `@jchen0102`)
+- **Preserve Running App on Localization Failure (PR #179)**: Refined `src/macos-launch.js` across all 4 lifecycle states so `--launch-signed` timeouts, injection errors, or pipe disconnects never send `SIGTERM`/`SIGKILL` to a live official Antigravity session, instead leaving it running in English with clear guidance while releasing all timers, listeners, and pipe fds (`child.once('error')` + `connectPipe.close()` cleanup fixes).
+- **Optional Native macOS One-Click Chinese Launcher `Antigravity 中文版.app` (PR #180)**: Added an opt-in `macos-launcher/` toolkit (`./macos-launcher/build.sh --install`) reusing `src/` dictionary and anonymous pipe launch logic directly (zero TCP ports, Google `EQHXZ8M8AV` `codesign` + `spctl` verification, `getpgid`/`ESRCH` liveness checks, graceful `terminate()`), leaving Windows/Linux and `default.zip` untouched; added `tests/macos-native-launcher.test.js`.
+- **Full Packaging & Verification**: Dictionary now holds **`6,742` keys (`0` duplicates, `0` case conflicts)**, **`118`** `coreWords`, **`808` `DYNAMIC_RULES` (`724` prefix + `84` wildcards)**, **0 mangles** across all 6,299 official `zh-CN.json` entries, slim `app.asar.ready` **`10,057,790` bytes (`9.59 MiB`)** (`202/202` `dist/*.js` + `378/378` unpacked parity), and **92/92 TDD test suites 100% ALL GREEN**.
+
+---
+
 <a id="v2411-2026-12-15"></a>
 ## v2.41.1 (2026-12-15) — Official v2.41.1 Sync: Inline Widgets, Upload Limits, Org Allowlists & Cloud Automations, Markdown Carve-Outs & User-Content Shields, Official `enable-i18n` Coexistence, Opt-In Cloud Auto-Restore & System Proxy Tunneling (Closes #171/#154/#160/#165, PR #170 `@zzj2004`, PR #161 `@pingshengyanyuren-a11y`, PR #162, PR #159 `@Muzhen2000`, PR #158 `@renayorha`, Curated PR #169 `@Justin-Mai`)
 

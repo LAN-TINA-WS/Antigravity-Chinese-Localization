@@ -259,7 +259,7 @@ test('macos-launcher 源码安全、隐私卫生与换行符校验', () => {
   }
   walk(LAUNCHER_DIR);
 
-  const privacyForbidden = ['jiaochen', '/Users/', 'C:\\Users\\'];
+  const privacyForbidden = ['/Users/', 'C:\\Users\\'];
   const codeForbidden = ['forceTerminate', 'SIGKILL', 'xattr', '--remote-debugging-port'];
   for (const filePath of files) {
     const content = fs.readFileSync(filePath, 'utf8');

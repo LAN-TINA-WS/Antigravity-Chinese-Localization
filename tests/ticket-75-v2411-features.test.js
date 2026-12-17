@@ -771,6 +771,32 @@ for (const [en, zh] of dynamicCases) {
   check('官方 zh-CN 哨兵 #8: 无句号未找到设置空态自动补充中文改搜提示', zhSearchEmpty.textContent.includes('可试试英文关键词 theme'), true);
 }
 
+// ---------------------------------------------------------------------------
+// 7. v2.41.2 版本适配与增量词条/动态规则校验
+// ---------------------------------------------------------------------------
+check('v2.41.2 版本元数据对齐', compareSemver(curVer, '2.41.2') >= 0 && compareSemver(readyAsarVer, '2.41.2') >= 0, true);
+check(
+  'extractChangelogSection 精确提取 2.41.2 双语发布说明',
+  extractChangelogSection(changelogZh, '2.41.2').matchedExact && extractChangelogSection(changelogEn, '2.41.2').matchedExact,
+  true
+);
+for (const [en, zh] of [
+  ['Hey there!', '你好！'],
+  ['example:\nnpm ci && npm run build', '示例：\nnpm ci && npm run build'],
+  ['example:\nsource ~/.jetski_shell_setup', '示例：\nsource ~/.jetski_shell_setup'],
+  ['Work in Google3. Create conversations in new and existing workspaces.', '在 Google3 中工作。在新建和现有工作区中创建对话。'],
+  ['e.g. Api-Token ', '例如：Api-Token '],
+  ['1 item', '1 项'],
+  ['4 items', '4 项'],
+  ['Cloud · Expires Jan 20 (3 days left)', '云端 · Jan 20 过期（剩余 3 天）'],
+  ['Cloud · Expires Jan 20 (12 hours left)', '云端 · Jan 20 过期（剩余 12 小时）'],
+  ['Invalid format. 2 skills were not uploaded.', 'Invalid format. 有 2 个技能未能上传。'],
+]) {
+  const actual = translateString(en);
+  check(`v2.41.2 增量词条/规则: ${en.replace(/\n/g, '\\n')}`, actual, zh);
+  check(`v2.41.2 增量幂等: ${en.replace(/\n/g, '\\n')}`, translateString(actual), zh);
+}
+
 console.log(`\n=== Ticket-75 测试结果: ${passed}/${total} 断言通过 ===`);
 if (passed !== total) {
   process.exit(1);
