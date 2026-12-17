@@ -14,6 +14,17 @@ const GOOGLE_SIGNATURE = 'identifier "com.google.antigravity" and anchor apple g
 const WORLD = 'Antigravity Chinese Localization';
 const HUB_BRIDGE = "typeof window.electronNative?.minimize === 'function' && typeof window.extensions?.sendAuthorities === 'function'";
 const LAUNCH_GUIDANCE = '请保存工作并正常退出 Antigravity，再运行 node localize.js --launch-signed。';
+const PRESERVED_APP_GUIDANCE = '官方 Antigravity 可能仍在以英文运行（未强制结束进程）。如需重新启用中文，' + LAUNCH_GUIDANCE + ' 排障可设置 ANTIGRAVITY_LAUNCH_DEBUG=1。';
+
+function formatPreservedAppError(error) {
+  const message = String(error?.message || '汉化未能完成。').trim();
+  if (message.includes('以英文运行')) return new Error(message);
+  const base = message.endsWith(LAUNCH_GUIDANCE)
+    ? message.slice(0, -LAUNCH_GUIDANCE.length).trim()
+    : message;
+  const separator = !base || /[。！？.!?]$/.test(base) ? '' : '。';
+  return new Error((base ? base + separator + ' ' : '') + PRESERVED_APP_GUIDANCE);
+}
 
 function resolveMacApp(appPath, home = os.homedir()) {
   if (appPath) return path.resolve(appPath);
@@ -37,16 +48,7 @@ function connectPipe(input, output) {
   let id = 0;
   let failure;
   let buffer = '';
-  const close = () => {
-    if (failure) return;
-    failure = new Error('Antigravity 的本地调试连接已关闭。');
-    for (const finish of pending.values()) finish(failure);
-    events.emit('disconnect', failure);
-  };
-  input.on('error', close);
-  output.on('error', close);
-  output.once('end', close);
-  output.setEncoding('utf8').on('data', data => {
+  const onData = data => {
     if (failure) return;
     buffer += data;
     let boundary;
@@ -63,7 +65,22 @@ function connectPipe(input, output) {
       }
     }
     if (buffer.length > 8 * 1024 * 1024) close();
-  });
+  };
+  const close = () => {
+    if (failure) return;
+    failure = new Error('Antigravity 的本地调试连接已关闭。');
+    buffer = '';
+    input.off?.('error', close);
+    output.off?.('error', close);
+    output.off?.('end', close);
+    output.off?.('data', onData);
+    for (const finish of Array.from(pending.values())) finish(failure);
+    events.emit('disconnect', failure);
+  };
+  input.on('error', close);
+  output.on('error', close);
+  output.once('end', close);
+  output.setEncoding('utf8').on('data', onData);
   const send = (method, params = {}, sessionId, timeoutMs = 6000) => new Promise((resolve, reject) => {
     if (failure) return reject(failure);
     const request = ++id;
@@ -290,7 +307,8 @@ async function launchMacLocalization(app, {
   debug = process.env.ANTIGRAVITY_LAUNCH_DEBUG === '1',
   onDebug = console.error,
 } = {}) {
-  if (isRunning?.()) throw new Error(LAUNCH_GUIDANCE);
+  // 1. Pre-existing official instance: never spawn a duplicate or touch it.
+  if (isRunning?.()) throw new Error('检测到 Antigravity 正在运行，未启动新实例。' + LAUNCH_GUIDANCE);
   verifyOfficialApp(app);
   const emitDebug = debug && typeof onDebug === 'function'
     ? (entry) => {
@@ -307,7 +325,7 @@ async function launchMacLocalization(app, {
   });
   let exited = false;
   const exit = new Promise(resolve => {
-    child.once('error', error => resolve({ error }));
+    child.once('error', error => { exited = true; resolve({ error }); });
     child.once('exit', (code, signal) => { exited = true; resolve({ code, signal }); });
   });
   const { send, events, close } = connectPipe(child.stdio[3], child.stdio[4]);
@@ -331,7 +349,7 @@ async function launchMacLocalization(app, {
   });
   const startup = new Promise(resolve => {
     timeout = setTimeout(() => resolve({
-      error: startupError || new Error('没有找到可汉化的 Antigravity 窗口。' + LAUNCH_GUIDANCE),
+      error: startupError || new Error('没有找到可汉化的 Antigravity 窗口。'),
     }), startupTimeout);
   });
   const discover = send('Target.setDiscoverTargets', { discover: true }, undefined, startupTimeout).then(
@@ -344,24 +362,24 @@ async function launchMacLocalization(app, {
       // The pipe can close just before the normal exit event arrives.
       const ended = await Promise.race([exit, sleep(300, null, { ref: false })]);
       if (ended && !ended.error && ready && ended.code === 0) return;
-      if (ready && !exited) throw new Error(result.error.message + ' 如需恢复中文，请先正常退出应用再启动。');
-      throw result.error;
+      // 3. Localization failed/timed out/disconnected while spawned app stays alive: preserve user session.
+      if (!exited) {
+        emitDebug({ step: 'preserve-running-app', ready });
+        throw formatPreservedAppError(result.error);
+      }
+      throw ended?.error || result.error;
     }
+    // 2. Spawn failure or early exit: no live child remains to preserve.
     if (result.error) throw result.error;
     if (!ready || result.code !== 0) throw new Error('Antigravity 未能正常启动或已异常退出。' + LAUNCH_GUIDANCE);
   } finally {
+    // 4. Translator-owned resources: release timers, pipe listeners/fds, and unref child so Node exits cleanly.
     clearTimeout(timeout);
-    if (!ready && !exited && child.pid) {
-      child.kill('SIGTERM');
-      if (!await Promise.race([exit, sleep(2000, null, { ref: false })])) {
-        child.kill('SIGKILL');
-        await exit;
-      }
-    }
     close();
-    child.stdio[3].destroy();
-    child.stdio[4].destroy();
-    child.unref();
+    events.removeAllListeners();
+    child.stdio?.[3]?.destroy();
+    child.stdio?.[4]?.destroy();
+    if (typeof child.unref === 'function') child.unref();
   }
 }
 
