@@ -16202,6 +16202,17 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     return isProjectHeaderElement(el) && !isSystemGroupProjectHeader(el);
   }
 
+  const PROJECT_HEADER_MACHINE_WHITELIST = new Set([
+    'this computer', 'this machine', 'local', 'cloud', 'remote',
+    '本机', '本地', '云端', '远程', '此计算机', '这台电脑'
+  ]);
+
+  function isSystemProjectHeaderMachine(machineEl) {
+    if (!machineEl || machineEl.nodeType !== Node.ELEMENT_NODE) return false;
+    const raw = readElementTextNoReflow(machineEl).replace(/^[\s·•]+/, '').trim().toLowerCase();
+    return Boolean(raw) && PROJECT_HEADER_MACHINE_WHITELIST.has(raw);
+  }
+
   const SETTINGS_PROJECT_SECTION_HEADERS = new Set([
     'projects', '项目',
     'workspaces', '工作区'
@@ -17291,8 +17302,6 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     'running-group-title',
     'plugin-detail-footer-author',
     'plugins-nav-show-item',
-    'plugin-view-title-bar-title',
-    'mobile-plugin-view-title',
     'automation-name',
     'doc-row-title',
     'webview-download-filename',
@@ -17314,6 +17323,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     'feed-card-latest-reply'
   ]);
   const SUBAGENT_LABEL_WHITELIST = new Set(['subagent', '子智能体']);
+  const PLUGIN_VIEW_TITLE_WHITELIST = new Set(['apps', '应用']);
   const UNNAMED_MCP_SERVER_WHITELIST = new Set(['unnamed mcp server', '未命名的 mcp 服务器']);
   const NO_PREVIEW_FALLBACK_TESTIDS = new Set([
     'binary-file-no-preview',
@@ -17375,6 +17385,10 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
       if (tid === 'subagent-tab-header-title') {
         const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim().toLowerCase();
         return Boolean(txt) && !SUBAGENT_LABEL_WHITELIST.has(txt);
+      }
+      if (tid === 'plugin-view-title-bar-title' || tid === 'mobile-plugin-view-title') {
+        const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim().toLowerCase();
+        return Boolean(txt) && !PLUGIN_VIEW_TITLE_WHITELIST.has(txt);
       }
       if (tid === 'ssh-config-file-name') {
         const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim();
@@ -17749,6 +17763,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
   const EMPTY_ANC_CTX = Object.freeze({
     projectHeader: null,
     projectHeaderOffline: false,
+    projectHeaderMachine: null,
     menuOptionLabel: null,
     thinkingTrigger: null,
     userActionDecorator: null,
@@ -17819,6 +17834,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
       ? el
       : pCtx.projectHeader;
     const projectHeaderOffline = tid === 'project-header-offline' || pCtx.projectHeaderOffline;
+    const projectHeaderMachine = tid === 'project-header-machine' ? el : pCtx.projectHeaderMachine;
     const menuOptionLabel = tid === 'menu-option-label' ? el : pCtx.menuOptionLabel;
     const thinkingTrigger = (tag === 'BUTTON' && tid === 'thinking-collapsible-trigger') ? el : pCtx.thinkingTrigger;
     const userActionDecorator = (tid === 'queued-decorators' || tid === 'user-message-actions') ? el : pCtx.userActionDecorator;
@@ -17870,6 +17886,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     const ctx = {
       projectHeader,
       projectHeaderOffline,
+      projectHeaderMachine,
       menuOptionLabel,
       thinkingTrigger,
       userActionDecorator,
@@ -17920,7 +17937,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     const ctx = getPassAncContext(element);
 
     if (ctx.projectHeader && !isSystemGroupProjectHeader(ctx.projectHeader)) {
-      if (!ctx.projectHeaderOffline) {
+      if (!ctx.projectHeaderOffline && !(ctx.projectHeaderMachine && isSystemProjectHeaderMachine(ctx.projectHeaderMachine))) {
         return true;
       }
     }
@@ -18060,7 +18077,11 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
       const isOfflineBadge = element.closest
         ? Boolean(element.closest('[data-testid="project-header-offline"]'))
         : (element.getAttribute && element.getAttribute('data-testid') === 'project-header-offline');
-      if (!isOfflineBadge) {
+      const machineEl = element.closest
+        ? element.closest('[data-testid="project-header-machine"]')
+        : (element.getAttribute && element.getAttribute('data-testid') === 'project-header-machine' ? element : null);
+      const isSystemMachine = Boolean(machineEl && isSystemProjectHeaderMachine(machineEl));
+      if (!isOfflineBadge && !isSystemMachine) {
         return true;
       }
     }
@@ -19803,7 +19824,8 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     if (!rootEl || rootEl.nodeType !== Node.ELEMENT_NODE) return;
     const walk = (el, depth) => {
       if (!el || el.nodeType !== Node.ELEMENT_NODE || depth > 8) return;
-      if (el.getAttribute && el.getAttribute('data-testid') === 'project-header-offline') {
+      const tid = el.getAttribute ? el.getAttribute('data-testid') : '';
+      if (tid === 'project-header-offline' || (tid === 'project-header-machine' && isSystemProjectHeaderMachine(el))) {
         translateNode(el);
         return;
       }

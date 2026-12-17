@@ -797,6 +797,31 @@ for (const [en, zh] of [
   check(`v2.41.2 增量幂等: ${en.replace(/\n/g, '\\n')}`, translateString(actual), zh);
 }
 
+{
+  // project-header-machine: 系统位置白名单（This computer）放行，项目名与自定义 SSH 主机名严格保护
+  const projName = mockEl('span', [mockText('GAME2')], { 'data-testid': 'project-header-name' });
+  const localMachine = mockEl('span', [mockEl('span', [mockText(' · ')], { class: 'whitespace-pre' }), mockText('This computer')], { 'data-testid': 'project-header-machine' });
+  const localHeader = mockEl('button', [mockEl('span', [projName, localMachine], { 'data-testid': 'project-header-label' })], { 'data-testid': 'project-header', 'data-project-card': 'true' });
+  translateNode(localHeader);
+  check('project-header-name (GAME2) 保持受保护', projName.textContent, 'GAME2');
+  check('project-header-machine 系统位置 (This computer) 正确译为本机', localMachine.textContent, ' · 本机');
+
+  const sshName = mockEl('span', [mockText('Settings')], { 'data-testid': 'project-header-name' });
+  const customHost = mockEl('span', [mockEl('span', [mockText(' · ')], { class: 'whitespace-pre' }), mockText('Settings')], { 'data-testid': 'project-header-machine' });
+  const sshHeader = mockEl('button', [mockEl('span', [sshName, customHost], { 'data-testid': 'project-header-label' })], { 'data-testid': 'project-header', 'data-project-card': 'true' });
+  translateNode(sshHeader);
+  check('project-header-name (Settings) 保持受保护', sshName.textContent, 'Settings');
+  check('project-header-machine 自定义主机名 (Settings) 保持受保护', customHost.textContent, ' · Settings');
+
+  // plugin-view-title-bar-title / mobile-plugin-view-title: 仅放行内置 Apps 标题，其余自定义标题保持保护
+  const appsTopTitle = mockEl('span', [mockText('Apps')], { 'data-testid': 'plugin-view-title-bar-title' });
+  const appsMobileTitle = mockEl('span', [mockText('Apps')], { 'data-testid': 'mobile-plugin-view-title' });
+  translateNode(appsTopTitle);
+  translateNode(appsMobileTitle);
+  check('plugin-view-title-bar-title 内置 Apps 正确译为 应用', appsTopTitle.textContent, '应用');
+  check('mobile-plugin-view-title 内置 Apps 正确译为 应用', appsMobileTitle.textContent, '应用');
+}
+
 console.log(`\n=== Ticket-75 测试结果: ${passed}/${total} 断言通过 ===`);
 if (passed !== total) {
   process.exit(1);

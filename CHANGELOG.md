@@ -11,14 +11,14 @@
 - **官方更新与 `enable-i18n` 状态核验**：官方 `v2.41.2` 为会话保活单点热修（修复活跃会话可能意外退登的问题）；实测拆包官方 `v2.41.2` `language_server.exe` 内嵌前端与 `app.asar`，确认官方 `enable-i18n` 仍受云端特性开关门控、设置页尚未开放语言切换入口，且 `i18n/en.json` 与 `i18n/zh-CN.json` 与 `v2.41.1` 完全一致（0 增删改）。
 - **全量主进程与解包一致校验**：核验官方 `v2.41.2` `app.asar` 全部 816 个打包文件（`202/202` `dist/*.js` + `node_modules`）与 `378/378` `app.asar.unpacked` 文件——除 `package.json` 版本号更新为 `2.41.2` 外其余文件字节级一致，Electron Fuses 保持安全放行，`localize.js` 全量主进程补丁 **0 跳过**。
 
-### 2. Web UI 增量补全、PR #176 与 Issue #178 设置页性能大提速
-- **补齐剩余原生 UI 词条与动态模板**：新增 `Hey there!`、`example:\nnpm ci && npm run build`、`example:\nsource ~/.jetski_shell_setup`、`e.g. Api-Token`、`Work in Google3...` 5 条零歧义静态词条，以及 `N item(s)`、`<coverage> · Expires <date> (<N> days/hours/minutes left)` 与 `<reason> N skill(s) was/were not uploaded.` 动态规则。
+### 2. Web UI 增量补全、侧栏位置后缀放行、PR #176 与 Issue #178 设置页性能大提速
+- **补齐侧栏位置后缀、顶栏内置标题与剩余原生 UI 词条**：在 `project-header-machine` 中按严格系统位置白名单放行 `· This computer -> · 本机`（项目名与自定义 SSH 主机名 100% 保持受保护），并在 `plugin-view-title-bar-title` / `mobile-plugin-view-title` 中仅放行内置 `Apps -> 应用` 使顶栏与左侧栏统一；同步补齐 `Hey there!`、`example:\n...`、`e.g. Api-Token`、`N item(s)`、云凭据剩余时长及技能上传失败等残余原生 UI 词条/模板。
 - **整合 PR #176（`@renayorha`）与 Issue #178 性能根治**：随 `v2.41.2` 一并交付 PR #176（侧栏相对时间、Markdown 表格弹窗与自动化文案及自定义名称保护）与 Issue #178（单周期 O(1) 21 位祖先位图剪枝、零 `querySelector`、`requestIdleCallback` 路由防抖，设置页增量切换由 `144.97 ms` 降至 **`5.88 ms` / 24.7x**）。
 
 ### 3. macOS 免改包防误杀与可选原生一键中文启动器（PR #179 & PR #180 `@jchen0102`）
 - **汉化失败保留官方运行中会话（PR #179）**：重构 `src/macos-launch.js` 四态生命周期，当 `--launch-signed` 发生超时、注入异常或管道断连且官方进程仍存活时，不再发送 `SIGTERM`/`SIGKILL` 强杀用户会话，改为清晰提示以英文继续运行并彻底清理管道、监听器和定时器资源（同步修复 `child.once('error')` 与 `connectPipe.close()` 监听器残留）。
 - **可选 macOS 原生一键中文启动器 `Antigravity 中文版.app`（PR #180）**：新增零侵入可选目录 `macos-launcher/`（`./macos-launcher/build.sh --install` 构建），直接复用主仓 `src/` 词典与匿名管道引擎（零 TCP 端口、双校验 Google `EQHXZ8M8AV` `codesign` 与 `spctl`、`getpgid`/`ESRCH` 存活核验与 `terminate()` 优雅切换），不影响 Windows/Linux 与 `default.zip` 发版流程；新增 `tests/macos-native-launcher.test.js`。
-- **全量打包与验收**：词典更新至 **`6,742` 键（`0` 重复、`0` 大小写冲突）**，`coreWords` **`118` 词**，`DYNAMIC_RULES` **`808` 组（`724` 首词索引 + `84` 通配）**，官方 `zh-CN.json` 6,299 条中文 **0 误改**，瘦身规格 `app.asar.ready` 体积 **`10,057,790` 字节（`9.59 MiB`）**（`202/202` `dist/*.js` + `378/378` unpacked 对齐），全工程 **92/92 组 TDD 测试套件 100% ALL GREEN**。
+- **全量打包与验收**：词典更新至 **`6,742` 键（`0` 重复、`0` 大小写冲突）**，`coreWords` **`118` 词**，`DYNAMIC_RULES` **`808` 组（`724` 首词索引 + `84` 通配）**，官方 `zh-CN.json` 6,299 条中文 **0 误改**，瘦身规格 `app.asar.ready` 体积 **`10,060,730` 字节（`9.59 MiB`）**（`202/202` `dist/*.js` + `378/378` unpacked 对齐），全工程 **92/92 组 TDD 测试套件 100% ALL GREEN**。
 
 ---
 
