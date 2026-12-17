@@ -31,6 +31,7 @@ const tests = [
   'auto-restore-fetch-remote.test.js',
   'macos-auto-restore-launcher.test.js',
   'macos-signed-launch.test.js',
+  'macos-native-launcher.test.js',
   'ticket-23-v2240-features.test.js',
   'ticket-24-v2250-features.test.js',
   'ticket-25-v2260-features.test.js',

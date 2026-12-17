@@ -88,6 +88,10 @@ node localize.js --now # 或无头命令行直接部署
    node localize.js --launch-signed
    node localize.js --launch-signed "/自定义路径/Antigravity.app"
    ```
+3. **可选：一键构建原生 macOS 中文启动器（免开终端双击启动）**（需 macOS 13.0+、Xcode Command Line Tools 与 Node.js 18.18.0+，详见 [macos-launcher/README.md](macos-launcher/README.md)）：
+   ```bash
+   ./macos-launcher/build.sh --install
+   ```
 
 <details>
 <summary>展开查看 macOS 启动器机制与本地重签排错（了解风险后使用）</summary>

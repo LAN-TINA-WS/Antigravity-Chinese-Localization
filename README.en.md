@@ -86,6 +86,10 @@ node localize.js --now # Or deploy directly via headless CLI
    node localize.js --launch-signed
    node localize.js --launch-signed "/custom/path/Antigravity.app"
    ```
+3. **Optional: Build Native macOS Chinese Launcher App (Double-Click, No Terminal Window)** (macOS 13.0+, Xcode Command Line Tools, and Node.js 18.18.0+; see [macos-launcher/README.en.md](macos-launcher/README.en.md)):
+   ```bash
+   ./macos-launcher/build.sh --install
+   ```
 
 <details>
 <summary>Expand macOS launcher details & local re-signing troubleshooting</summary>
