@@ -188,6 +188,7 @@ Detailed architectural designs, benchmarks (1.68M qps), and engineering practice
 | :--- | :--- | :--- |
 | [architecture.md](docs/architecture.md) | 中文 | 基础算力层重构 ($O(1)$ Map 哈希、808 规则首词分桶与 `WeakMap` / `longMissCache` 多级缓存)、DOM 调度层优化 (联合流式正则、单周期 O(1) 祖先位图剪枝、零 `querySelector` 与路由防抖)、菜单兄弟节点防毒化与 React 切片拼合、流式局部 ASAR 检测、批处理注入 I/O、零依赖系统代理 HTTP `CONNECT` 隧道、Markdown 内嵌组件放行、官方 `enable-i18n` 共存哨兵与控制中心增量轮询 |
 | [architecture.en.md](docs/architecture.en.md) | English | Deep engineering breakdown: $O(1)$ precompiled Map lookups, 808-rule first-token bucketing, `WeakMap` & `longMissCache` multi-tier caching, per-pass O(1) ancestor-bitmask pruning & zero-`querySelector` route debounce, sibling-stack anti-poisoning, streaming ASAR detection, batched injection I/O, zero-dependency system proxy HTTP `CONNECT` tunneling, Markdown widget chrome carve-outs, official `enable-i18n` coexistence sentinels, and incremental log polling |
+| [native-zh-cn-verification.md](docs/native-zh-cn-verification.md) | 中文 | Verify the built-in Simplified Chinese catalog, English fallback and compatibility with community translations (#182) |
 
 ---
 
