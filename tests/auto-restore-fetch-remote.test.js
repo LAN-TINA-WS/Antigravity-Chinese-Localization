@@ -205,6 +205,89 @@ test('fetchRemote 开启但本地已有精确匹配或客户端已汉化时短�
   assert.equal(envAlready.getNetworkRequests(), 0);
 });
 
+test('误放的同版官方原包不能挡住云端汉化包及其本地缓存', async t => {
+  const bytes = packedLocalized('2.41.3');
+  const release = makeRelease(413, bytes, { tag: 'v2.41.3' });
+  const env = await createEnv(t, (req, res) => {
+    if (req.url === `${API}?per_page=20&page=1`) return sendJson(res, [release]);
+    if (req.url === `${API}/413`) return sendJson(res, release);
+    if (req.url.endsWith('/v2.41.3/app.asar.ready')) {
+      res.writeHead(200, { 'Content-Length': bytes.length });
+      return res.end(bytes);
+    }
+    res.writeHead(404);
+    res.end();
+  }, { clientVersion: '2.41.3' });
+  await fs.writeFile(path.join(env.workspaceDir, 'app.asar.ready'), env.initialClientBytes);
+  const options = {
+    appDir: env.appDir, workspaceDir: env.workspaceDir,
+    releaseManager: env.releaseManager, fetchRemote: true
+  };
+  const first = await executeAutoRestore(options);
+  assert.equal(first.fetchedFromRemote, true);
+  assert.deepEqual(await fs.readFile(env.asarPath), bytes);
+
+  const requests = env.getNetworkRequests();
+  await fs.writeFile(env.asarPath, env.initialClientBytes);
+  const second = await executeAutoRestore(options);
+  assert.equal(second.code, 'RESTORED');
+  assert.equal(env.getNetworkRequests(), requests);
+  assert.deepEqual(await fs.readFile(env.asarPath), bytes);
+});
+
+test('直接扫描缓存子目录时跳过误放的原包，继续检查同目录的 app.asar', async t => {
+  const env = await createEnv(t, null);
+  const dir = path.join(env.workspaceDir, 'downloads', 'cached');
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, 'app.asar.ready'), env.initialClientBytes);
+  const cached = path.join(dir, 'app.asar');
+  await fs.writeFile(cached, packedLocalized('2.41.0'));
+  const result = await executeAutoRestore({ appDir: env.appDir, workspaceDir: env.workspaceDir });
+  assert.equal(result.patchPath, cached);
+  assert.equal(isLocalizedAsar(env.asarPath), true);
+});
+
+test('误选或下载同版本原包时，在检查进程和写入备份前拒绝恢复', async t => {
+  const env = await createEnv(t, null);
+  const file = path.join(env.workspaceDir, 'app.asar.ready');
+  await fs.writeFile(file, env.initialClientBytes);
+  let checked = false;
+  const options = {
+    appDir: env.appDir, workspaceDir: env.workspaceDir,
+    isAppRunning() { checked = true; return false; }
+  };
+  const offline = await executeAutoRestore(options);
+  assert.equal(offline.code, 'NO_PATCH_FOUND');
+  const manual = await executeAutoRestore({ ...options, candidatePatch: { path: file } });
+  assert.equal(manual.code, 'INSTALL_FAILED');
+  const remote = await executeAutoRestore({
+    ...options, fetchRemote: true,
+    releaseManager: { fetchReleaseForVersion: async () => ({ downloaded: true, path: file }) }
+  });
+  assert.equal(remote.code, 'REMOTE_FETCH_FAILED');
+  assert.equal(remote.remoteStatus, 'VERIFY_FAILED');
+  assert.equal(checked, false);
+  assert.deepEqual(await fs.readdir(env.resourcesDir), ['app.asar']);
+  assert.deepEqual(await fs.readFile(env.asarPath), env.initialClientBytes);
+});
+
+test('等待进程退出时补丁被换成同版本原包，暂存校验应拒绝覆盖', async t => {
+  const env = await createEnv(t, null, { localReadyVersion: '2.41.0' });
+  let running = true;
+  const result = await executeAutoRestore({
+    appDir: env.appDir, workspaceDir: env.workspaceDir,
+    isAppRunning: () => running,
+    async stopProcesses() {
+      running = false;
+      await fs.writeFile(path.join(env.workspaceDir, 'app.asar.ready'), env.initialClientBytes);
+    }
+  });
+  assert.equal(result.code, 'INSTALL_FAILED');
+  assert.match(result.message, /汉化标记/);
+  assert.deepEqual(await fs.readFile(env.asarPath), env.initialClientBytes);
+  assert.equal((await fs.readdir(env.resourcesDir)).some(name => name.endsWith('.stage')), false);
+});
+
 test('fetchRemote 命中云端严格匹配 Release 时完成下载、SHA-256 校验、原版备份与原子恢复', async t => {
   const remoteBytes = packedLocalized('2.41.0', 'r1');
   const relOld = makeRelease(400, packedLocalized('2.40.0'), { tag: 'v2.40.0' });

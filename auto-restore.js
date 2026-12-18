@@ -94,7 +94,6 @@ async function findAvailablePatch({ workspaceDir, targetVersion, releaseManager 
                       version: readAsarPackageVersion(subFile),
                       size: stat.size
                     });
-                    break;
                   }
                 } catch (_) {}
               }
@@ -105,26 +104,18 @@ async function findAvailablePatch({ workspaceDir, targetVersion, releaseManager 
     }
   }
 
-  if (candidates.length === 0) {
-    return null;
-  }
-
   const normTarget = normalizeVersion(targetVersion);
-
-  // 如果目标版本明确，优先查找版本精确匹配的补丁
+  // 同版本原包也能读出版本号，不能让它遮住后面的汉化缓存。
   if (normTarget) {
-    const exactMatch = candidates.find(c => normalizeVersion(c.version) === normTarget);
+    const exactMatch = candidates.find(c => normalizeVersion(c.version) === normTarget && isLocalizedAsar(c.path));
     if (exactMatch) {
       return { ...exactMatch, isMatch: true };
     }
   }
 
-  // 若无精确匹配，按优先级返回第一个候选（并标记是否匹配）
-  const primary = candidates[0];
-  const primaryNorm = normalizeVersion(primary.version);
-  const isMatch = Boolean(normTarget && primaryNorm && normTarget === primaryNorm);
-
-  return { ...primary, isMatch };
+  // 保留版本不可读和版本不匹配的诊断，跳过能识别为原版的归档。
+  const primary = candidates.find(c => !c.version || isLocalizedAsar(c.path));
+  return primary ? { ...primary, isMatch: false } : null;
 }
 
 /**
@@ -352,6 +343,20 @@ async function executeAutoRestore({
     };
   }
 
+  // 指定的补丁和云端下载不经过本地候选筛选，停进程前统一核实。
+  if (!isLocalizedAsar(patch.path)) {
+    const reason = '补丁包中未检测到汉化标记';
+    return {
+      success: false,
+      code: fetchedFromRemote ? 'REMOTE_FETCH_FAILED' : 'INSTALL_FAILED',
+      appVersion: status.appVersion,
+      patchVersion,
+      patchPath: patch.path,
+      ...(fetchedFromRemote ? { remoteAttempted: true, remoteStatus: 'VERIFY_FAILED', remoteError: reason } : {}),
+      message: `[安全拦截] ${reason}，已阻止覆盖。请确认使用的是同版本汉化包。`
+    };
+  }
+
   // 检查并关闭运行中进程（Fail-closed：进程检测异常时严禁当作未运行强行覆盖 [H-10]）
   if (typeof isAppRunning === 'function') {
     let running = false;
@@ -516,6 +521,9 @@ async function executeAutoRestore({
       if (normalizeVersion(readAsarPackageVersion(stagePath)) !== appNorm ||
           normalizeVersion(readAsarPackageVersion(asarPath)) !== appNorm) {
         throw new Error('客户端或暂存汉化包版本已变化，已阻止覆盖，请重新检查后重试');
+      }
+      if (!isLocalizedAsar(stagePath)) {
+        throw new Error('暂存补丁包中未检测到汉化标记，已阻止覆盖');
       }
       // 3. 原子重命名覆盖目标
       await fsp.rename(stagePath, asarPath);
