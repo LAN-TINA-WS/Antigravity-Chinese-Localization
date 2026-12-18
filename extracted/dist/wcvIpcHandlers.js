@@ -649,7 +649,13 @@ function registerWcvIpcHandlers(registry = wcvBrowserRegistry_1.wcvBrowserRegist
                 wc.copy?.();
                 break;
             case 'paste':
-                wc.paste?.();
+                // Agent-owned tabs must never paste from the user's clipboard.
+                if (typeof wc.id === 'number' &&
+                    Number.isInteger(wc.id) &&
+                    wc.id > 0 &&
+                    !(0, guestAgentControl_1.isGuestAgentOwned)(wc.id)) {
+                    wc.paste?.();
+                }
                 break;
             case 'selectAll':
                 wc.selectAll?.();

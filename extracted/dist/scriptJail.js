@@ -33,7 +33,8 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.SCRIPT_JAIL_PRELOAD_PATH = exports.MAX_SCRIPT_JAIL_ERROR_MESSAGE_LENGTH = exports.MAX_SCRIPT_JAIL_RESULT_BYTES = exports.SCRIPT_JAIL_RSS_POLL_INTERVAL_MS = exports.MAX_SCRIPT_JAIL_RSS_KB = exports.MAX_CONSECUTIVE_IDLE_DEATHS = exports.SCRIPT_JAIL_POOL_TARGET_IDLE = exports.MAX_QUEUED_JAILS_GLOBAL = exports.MAX_QUEUED_JAILS_PER_SENDER = exports.MAX_CONCURRENT_JAILS_GLOBAL = exports.MAX_CONCURRENT_JAILS_PER_SENDER = exports.SCRIPT_JAIL_ACQUIRE_TIMEOUT_MS = exports.MIN_SCRIPT_JAIL_TIMEOUT_MS = exports.MAX_SCRIPT_JAIL_TIMEOUT_MS = exports.DEFAULT_SCRIPT_JAIL_TIMEOUT_MS = exports.SCRIPT_JAIL_BLACKHOLE_PROXY_BYPASS_RULES = exports.SCRIPT_JAIL_BLACKHOLE_PROXY_RULES = exports.SCRIPT_JAIL_PARTITION = exports.SCRIPT_JAIL_PORT_MESSAGE_TYPE = exports.SCRIPT_JAIL_PORT_CHANNEL = exports.SCRIPT_JAIL_PROTOCOL_VERSION = void 0;
+exports.SCRIPT_JAIL_PRELOAD_PATH = exports.SCRIPT_JAIL_KILL_GRACE_MS = exports.MAX_SCRIPT_JAIL_STACK_BYTES = exports.MAX_SCRIPT_JAIL_ERROR_DETAIL_CODE_LENGTH = exports.MAX_SCRIPT_JAIL_ERROR_MESSAGE_LENGTH = exports.MAX_SCRIPT_JAIL_RPC_PARAMS_NODES = exports.MAX_SCRIPT_JAIL_RPC_PARAMS_BYTES = exports.MAX_SCRIPT_JAIL_RESULT_BYTES = exports.SCRIPT_JAIL_RSS_POLL_INTERVAL_MS = exports.MAX_SCRIPT_JAIL_RSS_KB = exports.MAX_CONSECUTIVE_IDLE_DEATHS = exports.SCRIPT_JAIL_POOL_TARGET_IDLE = exports.MAX_QUEUED_JAILS_GLOBAL = exports.MAX_QUEUED_JAILS_PER_SENDER = exports.MAX_CONCURRENT_JAILS_GLOBAL = exports.MAX_CONCURRENT_JAILS_PER_SENDER = exports.SCRIPT_JAIL_ACQUIRE_TIMEOUT_MS = exports.MIN_SCRIPT_JAIL_TIMEOUT_MS = exports.MAX_SCRIPT_JAIL_TIMEOUT_MS = exports.DEFAULT_SCRIPT_JAIL_TIMEOUT_MS = exports.SCRIPT_JAIL_BLACKHOLE_PROXY_BYPASS_RULES = exports.SCRIPT_JAIL_BLACKHOLE_PROXY_RULES = exports.SCRIPT_JAIL_PARTITION = exports.SCRIPT_JAIL_PORT_MESSAGE_TYPE = exports.SCRIPT_JAIL_PORT_CHANNEL = exports.SCRIPT_JAIL_PROTOCOL_VERSION = exports.SCRIPT_JAIL_LOCKDOWN_CSP = void 0;
+exports.isScriptJailAvailable = isScriptJailAvailable;
 exports.isScriptJailSession = isScriptJailSession;
 exports.getScriptJailPoolSnapshot = getScriptJailPoolSnapshot;
 exports.waitForScriptJailPoolIdle = waitForScriptJailPoolIdle;
@@ -45,8 +46,11 @@ exports.hardenScriptJailWebContents = hardenScriptJailWebContents;
 exports.buildScriptJailWorkerCode = buildScriptJailWorkerCode;
 exports.buildScriptJailBootstrapCode = buildScriptJailBootstrapCode;
 exports.warmScriptJail = warmScriptJail;
+exports.warmScriptJailMain = warmScriptJailMain;
 exports.abortScriptInJail = abortScriptInJail;
+exports.abortScriptInJailMain = abortScriptInJailMain;
 exports.runScriptInJail = runScriptInJail;
+exports.runScriptInJailMain = runScriptInJailMain;
 /**
  * Ephemeral, zero-egress Electron Script Jail (`runScriptInJail` / `abortScriptInJail` / `warmScriptJail`).
  *
@@ -81,6 +85,8 @@ const crypto = __importStar(require("crypto"));
 const path = __importStar(require("path"));
 const utils_1 = require("./utils");
 const isolatedWorldExec_1 = require("./isolatedWorldExec");
+const scriptJailLockdown_1 = require("./scriptJailLockdown");
+Object.defineProperty(exports, "SCRIPT_JAIL_LOCKDOWN_CSP", { enumerable: true, get: function () { return scriptJailLockdown_1.SCRIPT_JAIL_LOCKDOWN_CSP; } });
 exports.SCRIPT_JAIL_PROTOCOL_VERSION = 2;
 exports.SCRIPT_JAIL_PORT_CHANNEL = 'agy-script-jail:port';
 exports.SCRIPT_JAIL_PORT_MESSAGE_TYPE = 'agy-script-jail-port';
@@ -103,7 +109,15 @@ exports.MAX_CONSECUTIVE_IDLE_DEATHS = 3;
 exports.MAX_SCRIPT_JAIL_RSS_KB = 512 * 1024;
 exports.SCRIPT_JAIL_RSS_POLL_INTERVAL_MS = 200;
 exports.MAX_SCRIPT_JAIL_RESULT_BYTES = 1024 * 1024;
+/** Maximum JSON-encoded `params` size (UTF-8 bytes) under `lockdownGlobals`. */
+exports.MAX_SCRIPT_JAIL_RPC_PARAMS_BYTES = 64 * 1024;
+/** Maximum JSON node count in `params` under `lockdownGlobals`. */
+exports.MAX_SCRIPT_JAIL_RPC_PARAMS_NODES = 1024;
 exports.MAX_SCRIPT_JAIL_ERROR_MESSAGE_LENGTH = 4096;
+exports.MAX_SCRIPT_JAIL_ERROR_DETAIL_CODE_LENGTH = 64;
+exports.MAX_SCRIPT_JAIL_STACK_BYTES = 2 * 1024;
+/** Grace period after `close()` on timeout/abort before SIGKILLing an exclusive hung renderer. */
+exports.SCRIPT_JAIL_KILL_GRACE_MS = 250;
 exports.SCRIPT_JAIL_PRELOAD_PATH = path.join(__dirname, 'scriptJailPreload.js');
 const WORKER_ERROR_CODES = new Set([
     'FACADE_ERROR',
@@ -111,11 +125,67 @@ const WORKER_ERROR_CODES = new Set([
     'RUNTIME_ERROR',
     'SERIALIZATION_ERROR',
 ]);
+const MAIN_OWNER_KEY = 'main';
+const rendererOwnerKey = (senderId) => `renderer:${senderId}`;
+const RESERVED_FACADE_PARAMS = new Set([
+    'await',
+    'break',
+    'case',
+    'catch',
+    'class',
+    'const',
+    'continue',
+    'debugger',
+    'default',
+    'delete',
+    'do',
+    'else',
+    'enum',
+    'export',
+    'extends',
+    'false',
+    'finally',
+    'for',
+    'function',
+    'if',
+    'implements',
+    'import',
+    'in',
+    'instanceof',
+    'interface',
+    'let',
+    'new',
+    'null',
+    'package',
+    'private',
+    'protected',
+    'public',
+    'return',
+    'static',
+    'super',
+    'switch',
+    'this',
+    'throw',
+    'true',
+    'try',
+    'typeof',
+    'undefined',
+    'var',
+    'void',
+    'while',
+    'with',
+    'yield',
+    'eval',
+    'arguments',
+    'console',
+    ...scriptJailLockdown_1.SHADOWED_SCRIPT_JAIL_GLOBALS,
+]);
 class JailSpawnError extends Error {
 }
 const queuedJails = new Map();
 const activeJails = new Map();
 const senderWatchers = new Map();
+const pendingKillTimers = new Set();
 const idleWarmJails = [];
 const inFlightWarmups = new Set();
 /**
@@ -129,6 +199,22 @@ let poolActivated = false;
 let consecutiveIdleDeaths = 0;
 let preloadEpoch = 0;
 let jailSessionInstance = null;
+function sandboxUnavailableReason() {
+    if (electron_1.app.commandLine.hasSwitch('no-sandbox')) {
+        return 'Script jail requires Chromium OS sandboxing (--no-sandbox is active)';
+    }
+    if (electron_1.app.commandLine.hasSwitch('single-process')) {
+        return 'Script jail requires Chromium OS sandboxing (--single-process is active)';
+    }
+    return null;
+}
+/**
+ * Returns `true` if Chromium OS sandboxing is active (not disabled via
+ * `--no-sandbox` or `--single-process`).
+ */
+function isScriptJailAvailable() {
+    return sandboxUnavailableReason() === null;
+}
 /** Returns `true` if `targetSession` is the dedicated script-jail session. */
 function isScriptJailSession(targetSession) {
     return Boolean(targetSession && targetSession === jailSessionInstance);
@@ -174,11 +260,125 @@ function closeAllIdleWarmJails() {
         closeJailView(entry.jailView, entry.jailContents);
     }
 }
+function readOsPid(wc) {
+    if (!wc) {
+        return 0;
+    }
+    try {
+        if (wc.isDestroyed() || typeof wc.getOSProcessId !== 'function') {
+            return 0;
+        }
+        const pid = wc.getOSProcessId();
+        return typeof pid === 'number' && Number.isInteger(pid) && pid > 0
+            ? pid
+            : 0;
+    }
+    catch {
+        return 0;
+    }
+}
+function readTabCreationTime(pid) {
+    if (!Number.isInteger(pid) || pid <= 0) {
+        return undefined;
+    }
+    try {
+        const metric = electron_1.app.getAppMetrics().find((m) => m.pid === pid);
+        if (metric?.type === 'Tab' &&
+            typeof metric.creationTime === 'number' &&
+            Number.isFinite(metric.creationTime) &&
+            metric.creationTime > 0) {
+            return metric.creationTime;
+        }
+    }
+    catch {
+        // Fail safe: unknown creationTime skips SIGKILL fallback.
+    }
+    return undefined;
+}
+function isPidSharedWithOtherWebContents(pid, targetView, targetContents) {
+    for (const view of liveJailViews) {
+        if (view === targetView) {
+            continue;
+        }
+        const wc = view.webContents;
+        if (wc && wc !== targetContents && readOsPid(wc) === pid) {
+            return true;
+        }
+    }
+    try {
+        if (typeof electron_1.webContents?.getAllWebContents !== 'function') {
+            // Fail closed: cannot enumerate live WebContents, so avoid killing PID.
+            return true;
+        }
+        for (const wc of electron_1.webContents.getAllWebContents()) {
+            if (wc && wc !== targetContents && readOsPid(wc) === pid) {
+                return true;
+            }
+        }
+    }
+    catch {
+        // Fail safe: if we cannot enumerate live WebContents, avoid killing the PID.
+        return true;
+    }
+    try {
+        for (const win of (0, utils_1.getHubWindows)()) {
+            if (!win || win.isDestroyed()) {
+                continue;
+            }
+            const hubWc = (0, utils_1.getHubWebContents)(win);
+            if (hubWc && hubWc !== targetContents && readOsPid(hubWc) === pid) {
+                return true;
+            }
+        }
+    }
+    catch {
+        // Fail closed: if we cannot enumerate Hub windows, avoid killing the PID.
+        return true;
+    }
+    return false;
+}
+function scheduleForceKillIfLingering(pid, initialCreationTime, jailView, jailContents, isProcessGone) {
+    if (!Number.isInteger(pid) ||
+        pid <= 0 ||
+        pid === process.pid ||
+        typeof initialCreationTime !== 'number' ||
+        !Number.isFinite(initialCreationTime) ||
+        initialCreationTime <= 0) {
+        return;
+    }
+    const timer = setTimeout(() => {
+        pendingKillTimers.delete(timer);
+        if (isProcessGone()) {
+            return;
+        }
+        if (isPidSharedWithOtherWebContents(pid, jailView, jailContents)) {
+            return;
+        }
+        // Only kill a live Electron-owned renderer ('Tab') matching the original
+        // positive finite creationTime (guards against PID reuse and non-Tab PIDs).
+        const currentCreationTime = readTabCreationTime(pid);
+        if (currentCreationTime !== initialCreationTime) {
+            return;
+        }
+        try {
+            process.kill(pid, 'SIGKILL');
+        }
+        catch {
+            // Ignore if the process already exited.
+        }
+    }, exports.SCRIPT_JAIL_KILL_GRACE_MS);
+    timer.unref?.();
+    pendingKillTimers.add(timer);
+}
 /** Resets pool and queue state (closing any idle warm jails). Intended for shutdown and unit tests. */
 function resetScriptJailStateForTests() {
     poolActivated = false;
     consecutiveIdleDeaths = 0;
     preloadEpoch = 0;
+    for (const timer of pendingKillTimers) {
+        clearTimeout(timer);
+    }
+    pendingKillTimers.clear();
     closeAllIdleWarmJails();
     liveJailViews.clear();
     for (const entry of [...queuedJails.values()]) {
@@ -186,12 +386,35 @@ function resetScriptJailStateForTests() {
     }
     queuedJails.clear();
 }
-function failResult(errorCode, errorMessage) {
-    return {
+function truncateUtf8Bytes(s, maxBytes) {
+    if (Buffer.byteLength(s, 'utf8') <= maxBytes) {
+        return s;
+    }
+    let out = '';
+    let bytes = 0;
+    for (const ch of s) {
+        const n = Buffer.byteLength(ch, 'utf8');
+        if (bytes + n > maxBytes) {
+            break;
+        }
+        out += ch;
+        bytes += n;
+    }
+    return out;
+}
+function failResult(errorCode, errorMessage, details) {
+    const res = {
         ok: false,
         errorCode,
         errorMessage: errorMessage.slice(0, exports.MAX_SCRIPT_JAIL_ERROR_MESSAGE_LENGTH),
     };
+    if (details?.errorDetailCode) {
+        res.errorDetailCode = details.errorDetailCode.slice(0, exports.MAX_SCRIPT_JAIL_ERROR_DETAIL_CODE_LENGTH);
+    }
+    if (details?.stack) {
+        res.stack = truncateUtf8Bytes(details.stack, exports.MAX_SCRIPT_JAIL_STACK_BYTES);
+    }
+    return res;
 }
 function resolveScriptJailTimeoutMs(req) {
     const candidate = req?.timeoutMs;
@@ -203,19 +426,24 @@ function resolveScriptJailTimeoutMs(req) {
 function isValidJailId(rawJailId) {
     return (typeof rawJailId === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(rawJailId));
 }
-function getRunningCountForSender(senderId) {
+function isValidFacadeParam(raw) {
+    return (typeof raw === 'string' &&
+        /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/.test(raw) &&
+        !RESERVED_FACADE_PARAMS.has(raw));
+}
+function getRunningCountForOwner(ownerKey) {
     let count = 0;
     for (const entry of activeJails.values()) {
-        if (entry.senderId === senderId) {
+        if (entry.ownerKey === ownerKey) {
             count++;
         }
     }
     return count;
 }
-function getQueuedCountForSender(senderId) {
+function getQueuedCountForOwner(ownerKey) {
     let count = 0;
     for (const entry of queuedJails.values()) {
-        if (entry.senderId === senderId) {
+        if (entry.ownerKey === ownerKey) {
             count++;
         }
     }
@@ -347,112 +575,512 @@ function hardenScriptJailWebContents(jailContents) {
     jailContents.on('will-navigate', (event) => event.preventDefault());
     jailContents.on('will-frame-navigate', (event) => event.preventDefault());
 }
-/** Builds the dedicated Worker script that executes Stage 1 and Stage 2 in `DedicatedWorkerGlobalScope`. */
+/**
+ * Builds the dedicated Worker script that executes Stage 1 and Stage 2 in
+ * `DedicatedWorkerGlobalScope`.
+ *
+ * When `init.lockdownGlobals` is `true`, the Worker asserts an opaque `"null"`
+ * origin, scrubs `globalThis` and its prototype chain to an explicit allowlist,
+ * pins ambient globals as non-writable non-configurable `undefined` on
+ * `globalThis`, disables `Function`/`AsyncFunction`/`GeneratorFunction`/
+ * `AsyncGeneratorFunction` constructors and string timers, emits a one-time
+ * `{type: 'lockdown-ok'}` marker, and injects a frozen no-op `console` stub
+ * before evaluating Stage 1 or compiling Stage 2. Dynamic `import()` is blocked
+ * by {@link SCRIPT_JAIL_LOCKDOWN_CSP} injected into `about:blank` before
+ * spawning the `blob:` Worker; `import.meta` is a native `SyntaxError` in
+ * classic `AsyncFunction` bodies.
+ */
 function buildScriptJailWorkerCode() {
+    const allowedJson = JSON.stringify(scriptJailLockdown_1.ALLOWED_SCRIPT_JAIL_WORKER_GLOBALS);
+    const shadowedJson = JSON.stringify(scriptJailLockdown_1.SHADOWED_SCRIPT_JAIL_GLOBALS);
     return `(() => {
   'use strict';
-  const formatErr = (err, fallback) =>
-    err && typeof err === 'object' && typeof err.message === 'string' && err.message
-      ? err.message
-      : typeof err === 'string' && err
-        ? err
-        : fallback;
+  const globalObj = typeof globalThis === 'object' && globalThis ? globalThis : self;
+  const selfObj = typeof self !== 'undefined' && self ? self : globalObj;
+  const postOutcome = selfObj.postMessage.bind(selfObj);
+  const rawGlobalOrigin = Reflect.get(globalObj, 'origin');
+  const rawOrigin = rawGlobalOrigin !== undefined ? rawGlobalOrigin : Reflect.get(selfObj, 'origin');
+  const initialOrigin = typeof rawOrigin === 'string' ? rawOrigin : '';
+  const origEval = typeof eval === 'function' ? eval : Reflect.get(globalObj, 'eval');
+  const origFunction = typeof Function === 'function' ? Function : Reflect.get(globalObj, 'Function');
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const GeneratorFunction = Object.getPrototypeOf(function* () {}).constructor;
+  const AsyncGeneratorFunction = Object.getPrototypeOf(async function* () {}).constructor;
+  const origConsole = typeof console !== 'undefined' ? console : undefined;
+  const callBind = Function.prototype.call.bind.bind(Function.prototype.call);
+  const origPromise = Promise;
+  const origPromiseResolve = Promise.resolve.bind(Promise);
+  const origPromiseReject = Promise.reject.bind(Promise);
+  const promiseThen = callBind(Promise.prototype.then);
+  const origMap = Map;
+  const mapGet = callBind(Map.prototype.get);
+  const mapSet = callBind(Map.prototype.set);
+  const mapDelete = callBind(Map.prototype.delete);
+  const mapClear = callBind(Map.prototype.clear);
+  const mapSize = callBind(Object.getOwnPropertyDescriptor(Map.prototype, 'size').get);
+  const arrayPush = callBind(Array.prototype.push);
+  const arraySplice = callBind(Array.prototype.splice);
+  const origIsArray = Array.isArray;
+  const origError = Error;
+  const origTypeError = TypeError;
+  const origDefineProperty = Object.defineProperty;
+  const origObjectCreate = Object.create;
+  const origSetPrototypeOf = Object.setPrototypeOf;
+  const origHasOwn = callBind(Object.prototype.hasOwnProperty);
+  const origString = String;
+  const sliceStr = callBind(String.prototype.slice);
+  const charCodeAt = callBind(String.prototype.charCodeAt);
+  const origStringify = JSON.stringify;
+  const origParse = JSON.parse;
+  const rawSetTimeout = Reflect.get(globalObj, 'setTimeout');
+  const origSetTimeout = typeof rawSetTimeout === 'function' ? rawSetTimeout.bind(globalObj) : null;
+  const origNoop = () => {};
+  const ALLOWED_GLOBALS = ${allowedJson};
+  const SHADOWED_GLOBALS = ${shadowedJson};
+  const lockdownWorkerGlobal = ${scriptJailLockdown_1.LOCKDOWN_WORKER_GLOBAL_JS};
+  const MAX_DETAIL_CODE = ${exports.MAX_SCRIPT_JAIL_ERROR_DETAIL_CODE_LENGTH};
+  const MAX_STACK_CHARS = ${exports.MAX_SCRIPT_JAIL_STACK_BYTES};
+  const MAX_RPC_PARAMS_BYTES = ${exports.MAX_SCRIPT_JAIL_RPC_PARAMS_BYTES};
+  const MAX_RPC_PARAMS_NODES = ${exports.MAX_SCRIPT_JAIL_RPC_PARAMS_NODES};
+
+  const utf8ByteLen = (s) => {
+    let n = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = charCodeAt(s, i);
+      if (c < 0x80) n += 1;
+      else if (c < 0x800) n += 2;
+      else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+        const lo = charCodeAt(s, i + 1);
+        if (lo >= 0xdc00 && lo <= 0xdfff) { n += 4; i++; }
+        else n += 3;
+      } else n += 3;
+    }
+    return n;
+  };
+
+  const formatErr = (err, fallback) => {
+    try {
+      if (err && typeof err === 'object') {
+        const msg = err.message;
+        if (typeof msg === 'string' && msg) return msg;
+      } else if (typeof err === 'string' && err) {
+        return err;
+      }
+    } catch (_e) {}
+    return fallback;
+  };
+
+  // Build null-prototype outcomes without object-spread or plain-object
+  // property writes so user-installed Object.prototype setters/toJSON cannot
+  // forge ok, errorCode, or errorDetailCode (e.g. LOCKDOWN_FAILED).
+  const makeOkOutcome = (hasValue, value) => {
+    const out = origObjectCreate(null);
+    out.ok = true;
+    if (hasValue) out.value = value;
+    return out;
+  };
+
+  const makeErrorOutcome = (errorCode, errorMessage, err, includeDetails) => {
+    let detailCode;
+    let stack;
+    if (includeDetails && err && typeof err === 'object') {
+      try {
+        const rawCode = err.code;
+        if (typeof rawCode === 'string' && rawCode) {
+          detailCode = sliceStr(rawCode, 0, MAX_DETAIL_CODE);
+        }
+      } catch (_e) {}
+      try {
+        const rawStack = err.stack;
+        if (typeof rawStack === 'string' && rawStack) {
+          stack = sliceStr(rawStack, 0, MAX_STACK_CHARS);
+        }
+      } catch (_e) {}
+    }
+    const out = origObjectCreate(null);
+    out.ok = false;
+    out.errorCode = errorCode;
+    out.errorMessage = errorMessage;
+    if (detailCode !== undefined) out.errorDetailCode = detailCode;
+    if (stack !== undefined) out.stack = stack;
+    return out;
+  };
+
+  const applyLockdown = () => {
+    if (initialOrigin !== 'null') {
+      throw new origError(
+        'Worker environment lockdown failed: expected opaque origin "null", got ' +
+          origStringify(initialOrigin)
+      );
+    }
+    lockdownWorkerGlobal(globalObj, ALLOWED_GLOBALS, SHADOWED_GLOBALS);
+    const blockedConstructor = function BlockedFunction() {
+      throw new origTypeError('Dynamic code evaluation is disabled in isolated script worker');
+    };
+    if (origFunction && origFunction.prototype) {
+      blockedConstructor.prototype = origFunction.prototype;
+    }
+    const fnProtos = [
+      origFunction && origFunction.prototype,
+      AsyncFunction && AsyncFunction.prototype,
+      GeneratorFunction && GeneratorFunction.prototype,
+      AsyncGeneratorFunction && AsyncGeneratorFunction.prototype,
+    ];
+    for (let i = 0; i < fnProtos.length; i++) {
+      if (fnProtos[i]) {
+        origDefineProperty(fnProtos[i], 'constructor', {
+          value: blockedConstructor,
+          writable: false,
+          configurable: false,
+        });
+      }
+    }
+    origDefineProperty(globalObj, 'Function', {
+      value: blockedConstructor,
+      writable: false,
+      configurable: false,
+    });
+    const forbidden =
+      'eval WebAssembly SharedArrayBuffer Atomics WeakRef FinalizationRegistry fetch WebSocket XMLHttpRequest EventSource BroadcastChannel importScripts navigator location self window document caches indexedDB Worker SharedWorker WebTransport process require electronNative electronAPI'.split(' ');
+    for (const key of forbidden) {
+      if (Reflect.get(globalObj, key) !== undefined) {
+        throw new origError(
+          'Worker environment lockdown self-test failed: global "' + key + '" remained reachable'
+        );
+      }
+    }
+    const allowedSet = new Set(ALLOWED_GLOBALS);
+    for (const ownKey of Object.getOwnPropertyNames(globalObj)) {
+      if (!allowedSet.has(ownKey) && Reflect.get(globalObj, ownKey) !== undefined) {
+        throw new origError(
+          'Worker environment lockdown self-test failed: unallowlisted global "' + ownKey + '" remained reachable'
+        );
+      }
+    }
+    const lockedUrl = Reflect.get(globalObj, 'URL');
+    if (
+      (typeof lockedUrl === 'function' || (typeof lockedUrl === 'object' && lockedUrl !== null)) &&
+      (Reflect.get(lockedUrl, 'createObjectURL') !== undefined ||
+        Reflect.get(lockedUrl, 'revokeObjectURL') !== undefined)
+    ) {
+      throw new origError('Worker environment lockdown self-test failed: URL object-URL API remained reachable');
+    }
+    const ctors = [
+      ['Function', Reflect.get(globalObj, 'Function')],
+      ['AsyncFunction', AsyncFunction && AsyncFunction.prototype ? Reflect.get(AsyncFunction.prototype, 'constructor') : undefined],
+      ['GeneratorFunction', GeneratorFunction && GeneratorFunction.prototype ? Reflect.get(GeneratorFunction.prototype, 'constructor') : undefined],
+      ['AsyncGeneratorFunction', AsyncGeneratorFunction && AsyncGeneratorFunction.prototype ? Reflect.get(AsyncGeneratorFunction.prototype, 'constructor') : undefined],
+    ];
+    for (const [name, ctor] of ctors) {
+      let threw = false;
+      if (typeof ctor === 'function') {
+        try { ctor('return 1'); } catch (e) { threw = e instanceof origTypeError; }
+      }
+      if (!threw) {
+        throw new origError(
+          'Worker environment lockdown self-test failed: ' + name + ' constructor did not throw TypeError'
+        );
+      }
+    }
+    for (const timerName of ['setTimeout', 'setInterval']) {
+      const timerFn = Reflect.get(globalObj, timerName);
+      if (timerFn === undefined) continue;
+      let threw = false;
+      if (typeof timerFn === 'function') {
+        try {
+          const id = timerFn('1', 0);
+          const clearFn = Reflect.get(
+            globalObj,
+            timerName === 'setTimeout' ? 'clearTimeout' : 'clearInterval'
+          );
+          if (typeof clearFn === 'function') clearFn(id);
+        } catch (e) {
+          threw = e instanceof origTypeError;
+        }
+      }
+      if (!threw) {
+        throw new origError(
+          'Worker environment lockdown self-test failed: ' + timerName + ' did not reject string handler'
+        );
+      }
+    }
+  };
 
   let initialized = false;
-  self.onmessage = (initEvent) => {
+  selfObj.onmessage = (initEvent) => {
     const data = initEvent && initEvent.data;
     const port = initEvent && initEvent.ports && initEvent.ports[0];
     if (!data || data.type !== 'init' || initialized || !port) return;
     initialized = true;
 
+    const lockdownGlobals = data.lockdownGlobals === true;
+    const includeErrorDetails = data.includeErrorDetails === true;
+    const drainPendingRpcs = data.drainPendingRpcs === true;
+    const facadeParam =
+      typeof data.facadeParam === 'string' && /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/.test(data.facadeParam)
+        ? data.facadeParam
+        : 'page';
+
+    // Capture and attach MessagePort hooks BEFORE lockdownGlobals scrubs
+    // EventTarget.prototype (shared with DedicatedWorkerGlobalScope's chain).
+    const portPostMessage = port.postMessage.bind(port);
+    const portAddEventListener = port.addEventListener.bind(port);
+    const portStart = port.start.bind(port);
+
     let nextRpcId = 1;
     let finished = false;
-    const pendingRpcs = new Map();
+    const pendingRpcs = new origMap();
+    const pendingIdleWaiters = origSetPrototypeOf([], null);
+    let facadeDrain = null;
+    let facadeIsIdle = null;
+
+    const notifyPendingIdle = () => {
+      if (mapSize(pendingRpcs) !== 0 || pendingIdleWaiters.length === 0) return;
+      const waiters = arraySplice(pendingIdleWaiters, 0, pendingIdleWaiters.length);
+      for (let i = 0; i < waiters.length; i++) waiters[i]();
+    };
 
     const finish = (outcome) => {
       if (finished) return;
       finished = true;
-      pendingRpcs.clear();
-      self.postMessage(outcome);
+      mapClear(pendingRpcs);
+      notifyPendingIdle();
+      postOutcome(outcome);
     };
 
-    port.addEventListener('message', (pEvent) => {
+    const settle = async (outcome) => {
+      if (!drainPendingRpcs) {
+        finish(outcome);
+        return;
+      }
+      for (;;) {
+        if (finished) return;
+        if (facadeDrain) {
+          try { await facadeDrain(); } catch (_e) {}
+        }
+        while (!finished && mapSize(pendingRpcs) > 0) {
+          await new origPromise((resolve) => { arrayPush(pendingIdleWaiters, resolve); });
+        }
+        if (finished) return;
+        // Drain the full microtask queue via a macrotask turn so arbitrarily
+        // deep .then()/async continuations attached to the last settled RPC
+        // enqueue any follow-up call before finish(). Fall back to microtask
+        // hops only in bare vm contexts lacking setTimeout.
+        if (origSetTimeout) {
+          await new origPromise((resolve) => { origSetTimeout(resolve, 0); });
+        } else {
+          await origPromiseResolve();
+          await origPromiseResolve();
+          await origPromiseResolve();
+        }
+        if (finished) return;
+        let facadeBusy = false;
+        if (facadeIsIdle) {
+          try { facadeBusy = facadeIsIdle() !== true; } catch (_e) { facadeBusy = false; }
+        }
+        if (mapSize(pendingRpcs) === 0 && !facadeBusy) {
+          // Call finish() synchronously (no await after the idle check) so no
+          // continuation can enqueue an RPC between the check and finished=true.
+          finish(outcome);
+          return;
+        }
+      }
+    };
+
+    portAddEventListener('message', (pEvent) => {
       const msg = pEvent && pEvent.data;
       if (!msg || msg.type !== 'rpc-result' || typeof msg.id !== 'number') return;
-      const entry = pendingRpcs.get(msg.id);
+      const entry = mapGet(pendingRpcs, msg.id);
       if (!entry) return;
-      pendingRpcs.delete(msg.id);
+      mapDelete(pendingRpcs, msg.id);
       if (msg.ok) {
         entry.resolve(msg.value);
       } else {
-        const errObj = msg.error && typeof msg.error === 'object' ? msg.error : {};
-        const errMsg = typeof errObj.message === 'string' && errObj.message ? errObj.message : 'RPC call failed';
-        entry.reject(new Error(errMsg));
+        const errObj = msg.error && typeof msg.error === 'object' ? msg.error : null;
+        const rawErrMsg = errObj && origHasOwn(errObj, 'message') ? errObj.message : undefined;
+        const errMsg = typeof rawErrMsg === 'string' && rawErrMsg ? rawErrMsg : 'RPC call failed';
+        const err = new origError(errMsg);
+        const rawErrCode = errObj && origHasOwn(errObj, 'code') ? errObj.code : undefined;
+        if (typeof rawErrCode === 'string' && rawErrCode) {
+          const desc = origObjectCreate(null);
+          desc.value = rawErrCode;
+          desc.enumerable = true;
+          desc.writable = false;
+          desc.configurable = true;
+          origDefineProperty(err, 'code', desc);
+        }
+        entry.reject(err);
       }
+      notifyPendingIdle();
     });
-    port.start();
+    portStart();
+
+    const normalizeLockedParams = (rawParams) => {
+      let nodes = 0;
+      let strChars = 0;
+      const encoded = origStringify(rawParams, (k, v) => {
+        if (++nodes > MAX_RPC_PARAMS_NODES) {
+          throw new origTypeError('callRpc: params exceeds maximum node count');
+        }
+        if (typeof k === 'string' && k.length > 0) {
+          strChars += k.length;
+          if (strChars > MAX_RPC_PARAMS_BYTES) {
+            throw new origTypeError('callRpc: params exceeds maximum size');
+          }
+        }
+        if (typeof v === 'string') {
+          strChars += v.length;
+          if (strChars > MAX_RPC_PARAMS_BYTES) {
+            throw new origTypeError('callRpc: params exceeds maximum size');
+          }
+        } else if (origIsArray(v) && v.length > MAX_RPC_PARAMS_NODES - nodes) {
+          throw new origTypeError('callRpc: params array exceeds maximum length');
+        }
+        return v;
+      });
+      if (typeof encoded !== 'string') {
+        throw new origTypeError('callRpc: params must be JSON-serializable');
+      }
+      if (
+        encoded.length > MAX_RPC_PARAMS_BYTES ||
+        (encoded.length * 3 > MAX_RPC_PARAMS_BYTES && utf8ByteLen(encoded) > MAX_RPC_PARAMS_BYTES)
+      ) {
+        throw new origTypeError('callRpc: params exceeds maximum size');
+      }
+      return origParse(encoded);
+    };
 
     const callRpc = (method, params) => {
-      if (finished) return Promise.reject(new Error('Script execution has already finished'));
+      if (finished) return origPromiseReject(new origError('Script execution has already finished'));
       if (typeof method !== 'string' || !method) {
-        return Promise.reject(new TypeError('callRpc: method must be a non-empty string'));
+        return origPromiseReject(new origTypeError('callRpc: method must be a non-empty string'));
+      }
+      let wireParams = params;
+      if (lockdownGlobals) {
+        if (method.length > 64) {
+          return origPromiseReject(new origTypeError('callRpc: method exceeds maximum length'));
+        }
+        if (params !== undefined) {
+          try {
+            wireParams = normalizeLockedParams(params);
+          } catch (normErr) {
+            return origPromiseReject(normErr);
+          }
+        }
       }
       const id = nextRpcId++;
-      const promise = new Promise((resolve, reject) => {
-        pendingRpcs.set(id, {resolve, reject});
-        port.postMessage({type: 'rpc', id, method, params});
+      const promise = new origPromise((resolve, reject) => {
+        const entry = origObjectCreate(null);
+        entry.resolve = resolve;
+        entry.reject = reject;
+        mapSet(pendingRpcs, id, entry);
+        try {
+          portPostMessage({type: 'rpc', id, method, params: wireParams});
+        } catch (postErr) {
+          mapDelete(pendingRpcs, id);
+          notifyPendingIdle();
+          reject(postErr);
+        }
       });
-      promise.catch(() => {});
+      promiseThen(promise, undefined, origNoop);
       return promise;
     };
 
+    const registerDrain = (drainFn, isIdleFn) => {
+      if (typeof drainFn === 'function') facadeDrain = drainFn;
+      if (typeof isIdleFn === 'function') facadeIsIdle = isIdleFn;
+    };
+
     (async () => {
+      if (lockdownGlobals) {
+        try {
+          applyLockdown();
+        } catch (lockErr) {
+          const lockOut = makeErrorOutcome(
+            'FACADE_ERROR',
+            formatErr(lockErr, 'Worker environment lockdown failed'),
+            null,
+            false
+          );
+          if (includeErrorDetails) lockOut.errorDetailCode = 'LOCKDOWN_FAILED';
+          finish(lockOut);
+          return;
+        }
+        // One-time marker sent before Stage 1/2 so the main-world bootstrap
+        // rejects any later forged LOCKDOWN_FAILED outcome.
+        const okMarker = origObjectCreate(null);
+        okMarker.type = 'lockdown-ok';
+        postOutcome(okMarker);
+      }
+
       let pageFacade;
       try {
-        const createPageFacade = (0, eval)(data.pageFacadeBundle);
+        const createPageFacade = origEval(data.pageFacadeBundle);
         if (typeof createPageFacade !== 'function') {
-          throw new Error('pageFacadeBundle must evaluate to a createPageFacade function');
+          throw new origError('pageFacadeBundle must evaluate to a createPageFacade function');
         }
-        pageFacade = await createPageFacade({callRpc});
+        const facadeInit = drainPendingRpcs ? {callRpc, registerDrain} : {callRpc};
+        pageFacade = await createPageFacade(facadeInit);
         if (!pageFacade || (typeof pageFacade !== 'object' && typeof pageFacade !== 'function')) {
-          throw new Error('createPageFacade({callRpc}) must return a valid page facade');
+          throw new origError('createPageFacade({callRpc}) must return a valid page facade');
         }
       } catch (facadeErr) {
-        finish({ok: false, errorCode: 'FACADE_ERROR', errorMessage: formatErr(facadeErr, 'Failed to initialize pageFacadeBundle')});
+        finish(makeErrorOutcome('FACADE_ERROR', formatErr(facadeErr, 'Failed to initialize pageFacadeBundle'), null, false));
         return;
       }
 
       let modelFn;
       try {
-        const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-        modelFn = new AsyncFunction('page', 'console', "'use strict';\\n" + String(data.modelScript || '') + '\\n');
+        modelFn = new AsyncFunction(
+          facadeParam,
+          'console',
+          "'use strict';\\n" + origString(data.modelScript || '') + '\\n'
+        );
       } catch (syntaxErr) {
-        finish({ok: false, errorCode: 'SYNTAX_ERROR', errorMessage: formatErr(syntaxErr, 'Failed to compile modelScript')});
+        finish(makeErrorOutcome(
+          'SYNTAX_ERROR',
+          formatErr(syntaxErr, 'Failed to compile modelScript'),
+          syntaxErr,
+          includeErrorDetails
+        ));
         return;
       }
 
+      const noop = Object.freeze(() => undefined);
+      const consoleArg = lockdownGlobals
+        ? Object.freeze({log: noop, info: noop, warn: noop, error: noop, debug: noop, trace: noop})
+        : origConsole;
+
       try {
-        const rawValue = await modelFn(pageFacade, console);
+        const rawValue = await modelFn(pageFacade, consoleArg);
         if (rawValue === undefined) {
-          finish({ok: true});
+          await settle(makeOkOutcome(false));
           return;
         }
         let serializedValue;
         try {
-          const encoded = JSON.stringify(rawValue);
-          if (encoded === undefined) throw new TypeError('script return value is not JSON-serializable');
-          serializedValue = JSON.parse(encoded);
+          const encoded = origStringify(rawValue);
+          if (encoded === undefined) throw new origTypeError('script return value is not JSON-serializable');
+          serializedValue = origParse(encoded);
         } catch (serErr) {
-          finish({
-            ok: false,
-            errorCode: 'SERIALIZATION_ERROR',
-            errorMessage: 'script return value is not JSON-serializable: ' + formatErr(serErr, String(serErr)),
-          });
+          let serFallback = 'unserializable value';
+          try { serFallback = origString(serErr); } catch (_e) {}
+          await settle(makeErrorOutcome(
+            'SERIALIZATION_ERROR',
+            'script return value is not JSON-serializable: ' + formatErr(serErr, serFallback),
+            null,
+            false
+          ));
           return;
         }
-        finish({ok: true, value: serializedValue});
+        await settle(makeOkOutcome(true, serializedValue));
       } catch (runErr) {
-        finish({ok: false, errorCode: 'RUNTIME_ERROR', errorMessage: formatErr(runErr, 'Script execution failed')});
+        await settle(makeErrorOutcome(
+          'RUNTIME_ERROR',
+          formatErr(runErr, 'Script execution failed'),
+          runErr,
+          includeErrorDetails
+        ));
       }
     })();
   };
@@ -463,18 +1091,44 @@ function buildScriptJailBootstrapCode(params) {
     const serializedParams = JSON.stringify({
         pageFacadeBundle: params.pageFacadeBundle,
         modelScript: params.modelScript,
+        facadeParam: params.facadeParam ?? 'page',
+        lockdownGlobals: params.lockdownGlobals === true,
+        lockdownCsp: scriptJailLockdown_1.SCRIPT_JAIL_LOCKDOWN_CSP,
+        includeErrorDetails: params.includeErrorDetails === true,
+        drainPendingRpcs: params.drainPendingRpcs === true,
         portMessageType: exports.SCRIPT_JAIL_PORT_MESSAGE_TYPE,
         maxResultBytes: exports.MAX_SCRIPT_JAIL_RESULT_BYTES,
         maxErrorLength: exports.MAX_SCRIPT_JAIL_ERROR_MESSAGE_LENGTH,
+        maxDetailCodeLength: exports.MAX_SCRIPT_JAIL_ERROR_DETAIL_CODE_LENGTH,
+        maxStackChars: exports.MAX_SCRIPT_JAIL_STACK_BYTES,
         workerCode: buildScriptJailWorkerCode(),
     });
     return `(() => {
   'use strict';
   const __cfg = ${serializedParams};
   return new Promise((resolveBootstrap) => {
+    if (__cfg.lockdownGlobals) {
+      // HTML only enforces CSP <meta> inside <head>, so fail closed if absent.
+      const head = typeof document === 'object' && document ? document.head : null;
+      if (!head || typeof document.createElement !== 'function' || typeof head.appendChild !== 'function') {
+        const cspErr = {
+          ok: false,
+          errorCode: 'FACADE_ERROR',
+          errorMessage: 'Cannot install script jail CSP on document head',
+        };
+        if (__cfg.includeErrorDetails) cspErr.errorDetailCode = 'LOCKDOWN_FAILED';
+        resolveBootstrap(cspErr);
+        return;
+      }
+      const meta = document.createElement('meta');
+      meta.setAttribute('http-equiv', 'Content-Security-Policy');
+      meta.setAttribute('content', __cfg.lockdownCsp);
+      head.appendChild(meta);
+    }
     const blobUrl = URL.createObjectURL(new Blob([__cfg.workerCode], {type: 'text/javascript'}));
     const worker = new Worker(blobUrl);
     let portTransferred = false;
+    let lockdownCompleted = !__cfg.lockdownGlobals;
 
     const cleanup = () => {
       window.removeEventListener('message', onWindowMessage);
@@ -483,13 +1137,32 @@ function buildScriptJailBootstrapCode(params) {
     };
 
     worker.onmessage = (event) => {
-      cleanup();
       const data = event && event.data;
+      if (data && typeof data === 'object' && data.type === 'lockdown-ok') {
+        if (__cfg.lockdownGlobals && !lockdownCompleted) {
+          lockdownCompleted = true;
+          return;
+        }
+        cleanup();
+        resolveBootstrap({ok: false, errorCode: 'RUNTIME_ERROR', errorMessage: 'Invalid Worker outcome'});
+        return;
+      }
+      cleanup();
       if (!data || typeof data !== 'object') {
         resolveBootstrap({ok: false, errorCode: 'RUNTIME_ERROR', errorMessage: 'Invalid Worker outcome'});
         return;
       }
       if (data.ok === true) {
+        if (!lockdownCompleted) {
+          const lockErr = {
+            ok: false,
+            errorCode: 'FACADE_ERROR',
+            errorMessage: 'Worker completed without lockdown confirmation',
+          };
+          if (__cfg.includeErrorDetails) lockErr.errorDetailCode = 'LOCKDOWN_FAILED';
+          resolveBootstrap(lockErr);
+          return;
+        }
         if (data.value === undefined) {
           resolveBootstrap({ok: true});
           return;
@@ -512,11 +1185,34 @@ function buildScriptJailBootstrapCode(params) {
         resolveBootstrap({ok: true, value: JSON.parse(encoded)});
         return;
       }
-      resolveBootstrap({
+      let rawErrorCode = typeof data.errorCode === 'string' ? data.errorCode : 'RUNTIME_ERROR';
+      const rawDetailCode =
+        typeof data.errorDetailCode === 'string' && data.errorDetailCode
+          ? data.errorDetailCode.slice(0, __cfg.maxDetailCodeLength)
+          : '';
+      const rejectLockdownFailed =
+        rawDetailCode === 'LOCKDOWN_FAILED' && (!__cfg.lockdownGlobals || lockdownCompleted);
+      if (rejectLockdownFailed && rawErrorCode === 'FACADE_ERROR') {
+        rawErrorCode = 'RUNTIME_ERROR';
+      }
+      const errOutcome = {
         ok: false,
-        errorCode: typeof data.errorCode === 'string' ? data.errorCode : 'RUNTIME_ERROR',
+        errorCode: rawErrorCode,
         errorMessage: String(data.errorMessage || 'Script execution failed').slice(0, __cfg.maxErrorLength),
-      });
+      };
+      if (__cfg.includeErrorDetails) {
+        if (
+          rawDetailCode &&
+          !rejectLockdownFailed &&
+          (rawErrorCode !== 'FACADE_ERROR' || rawDetailCode === 'LOCKDOWN_FAILED')
+        ) {
+          errOutcome.errorDetailCode = rawDetailCode;
+        }
+        if (rawErrorCode !== 'FACADE_ERROR' && typeof data.stack === 'string' && data.stack) {
+          errOutcome.stack = data.stack.slice(0, __cfg.maxStackChars);
+        }
+      }
+      resolveBootstrap(errOutcome);
     };
 
     worker.onerror = (err) => {
@@ -537,7 +1233,15 @@ function buildScriptJailBootstrapCode(params) {
       portTransferred = true;
       window.removeEventListener('message', onWindowMessage);
       worker.postMessage(
-        {type: 'init', pageFacadeBundle: __cfg.pageFacadeBundle, modelScript: __cfg.modelScript},
+        {
+          type: 'init',
+          pageFacadeBundle: __cfg.pageFacadeBundle,
+          modelScript: __cfg.modelScript,
+          facadeParam: __cfg.facadeParam,
+          lockdownGlobals: __cfg.lockdownGlobals,
+          includeErrorDetails: __cfg.includeErrorDetails,
+          drainPendingRpcs: __cfg.drainPendingRpcs,
+        },
         [port]
       );
     };
@@ -697,16 +1401,8 @@ async function acquireJailForRun() {
         schedulePoolRefill();
     }
 }
-/**
- * Activates and pre-warms the disposable script-jail pool (`SCRIPT_JAIL_POOL_TARGET_IDLE = 2`).
- *
- * The pool is NOT warmed at Hub startup so flag-off users pay zero memory or process cost.
- * Once activated via `warmScriptJail` or the first `runScriptInJail` call, the pool maintains
- * 2 idle pre-warmed jails (with `about:blank` loaded) and refills asynchronously as jails are consumed.
- */
-async function warmScriptJail(sender, senderFrame) {
-    assertAuthorizedJailSender(sender, senderFrame);
-    if (electron_1.app.commandLine.hasSwitch('no-sandbox')) {
+async function warmScriptJailInternal() {
+    if (!isScriptJailAvailable()) {
         return false;
     }
     try {
@@ -719,32 +1415,60 @@ async function warmScriptJail(sender, senderFrame) {
         return false;
     }
 }
-/** Aborts a queued or running script-jail execution owned by `sender`. */
-function abortScriptInJail(sender, jailId, senderFrame) {
+/**
+ * Activates and pre-warms the disposable script-jail pool (`SCRIPT_JAIL_POOL_TARGET_IDLE = 2`).
+ *
+ * The pool is NOT warmed at Hub startup so flag-off users pay zero memory or process cost.
+ * Once activated via `warmScriptJail` or the first `runScriptInJail` call, the pool maintains
+ * 2 idle pre-warmed jails (with `about:blank` loaded) and refills asynchronously as jails are consumed.
+ */
+async function warmScriptJail(sender, senderFrame) {
     assertAuthorizedJailSender(sender, senderFrame);
+    return warmScriptJailInternal();
+}
+/**
+ * Internal main-process-only variant of {@link warmScriptJail}. Never expose
+ * through `preload.ts` or `ipcHandlers.ts`.
+ */
+async function warmScriptJailMain() {
+    return warmScriptJailInternal();
+}
+function abortScriptInJailForOwner(ownerKey, jailId) {
     if (!isValidJailId(jailId)) {
         return false;
     }
     const queued = queuedJails.get(jailId);
     if (queued) {
-        if (queued.senderId !== sender.id) {
+        if (queued.ownerKey !== ownerKey) {
             return false;
         }
         queued.settleQueued(failResult('SCRIPT_ABORTED', 'Script aborted by host'));
         return true;
     }
     const active = activeJails.get(jailId);
-    if (!active || active.senderId !== sender.id) {
+    if (!active || active.ownerKey !== ownerKey) {
         return false;
     }
     active.abort(failResult('SCRIPT_ABORTED', 'Script aborted by host'));
     return true;
 }
+/** Aborts a queued or running script-jail execution owned by `sender`. */
+function abortScriptInJail(sender, jailId, senderFrame) {
+    assertAuthorizedJailSender(sender, senderFrame);
+    return abortScriptInJailForOwner(rendererOwnerKey(sender.id), jailId);
+}
+/**
+ * Internal main-process-only variant of {@link abortScriptInJail}; only aborts
+ * runs started via {@link runScriptInJailMain}. Never expose over IPC.
+ */
+function abortScriptInJailMain(jailId) {
+    return abortScriptInJailForOwner(MAIN_OWNER_KEY, jailId);
+}
 function pumpJailQueue() {
     while (activeJails.size < exports.MAX_CONCURRENT_JAILS_GLOBAL) {
         let nextEntry;
         for (const entry of queuedJails.values()) {
-            if (getRunningCountForSender(entry.senderId) <
+            if (getRunningCountForOwner(entry.ownerKey) <
                 exports.MAX_CONCURRENT_JAILS_PER_SENDER) {
                 nextEntry = entry;
                 break;
@@ -758,7 +1482,7 @@ function pumpJailQueue() {
     }
 }
 function admitAndRunJailEntry(entry) {
-    const { jailId, sender: authorizedSender, req, timeoutMs, resolveRun } = entry;
+    const { jailId, owner, ownerKey, req, config, timeoutMs, resolveRun } = entry;
     let earlyResult;
     let resolveEarlyResult;
     const earlyExitPromise = new Promise((resolve) => {
@@ -768,9 +1492,11 @@ function admitAndRunJailEntry(entry) {
         };
     });
     entry.detachQueuedWatcher();
-    const unregisterRunningSenderAbort = registerSenderAbortCallback(authorizedSender, (res) => resolveEarlyResult(res));
+    const unregisterRunningSenderAbort = owner.kind === 'renderer'
+        ? registerSenderAbortCallback(owner.sender, (res) => resolveEarlyResult(res))
+        : () => { };
     activeJails.set(jailId, {
-        senderId: authorizedSender.id,
+        ownerKey,
         abort: (res) => resolveEarlyResult(res ?? failResult('SCRIPT_ABORTED', 'Script aborted by host')),
     });
     void (async () => {
@@ -782,6 +1508,9 @@ function admitAndRunJailEntry(entry) {
         let port2;
         let timeoutHandle;
         let rssWatchdogHandle;
+        let processGone = false;
+        let acquiredPid = 0;
+        let acquiredCreationTime;
         try {
             let acquireTimeoutHandle;
             const acquirePromise = acquireJailForRun();
@@ -803,6 +1532,10 @@ function admitAndRunJailEntry(entry) {
                     return acquiredOrEarly.res;
                 }
                 ({ jailView, jailContents } = acquiredOrEarly.jail);
+                // Sample PID and creationTime at acquire (not teardown) so a PID
+                // reused before finally can never match the SIGKILL guard.
+                acquiredPid = readOsPid(jailContents);
+                acquiredCreationTime = readTabCreationTime(acquiredPid);
             }
             catch (acquireErr) {
                 closeOrphanAcquire();
@@ -824,8 +1557,13 @@ function admitAndRunJailEntry(entry) {
             const bootstrapCode = buildScriptJailBootstrapCode({
                 pageFacadeBundle: req.pageFacadeBundle,
                 modelScript: req.modelScript,
+                facadeParam: config.facadeParam,
+                lockdownGlobals: config.lockdownGlobals,
+                includeErrorDetails: config.includeErrorDetails,
+                drainPendingRpcs: config.drainPendingRpcs,
             });
             jailContents.once('render-process-gone', (_event, details) => {
+                processGone = true;
                 resolveEarlyResult(failResult('JAIL_CRASHED', `Script jail renderer process exited (${details?.reason ?? 'unknown'})`));
             });
             jailContents.once('destroyed', () => {
@@ -865,13 +1603,38 @@ function admitAndRunJailEntry(entry) {
                     WORKER_ERROR_CODES.has(outcome.errorCode)
                     ? outcome.errorCode
                     : 'RUNTIME_ERROR';
+                const allowDetails = config.includeErrorDetails &&
+                    (mappedErrorCode === 'RUNTIME_ERROR' ||
+                        mappedErrorCode === 'SYNTAX_ERROR' ||
+                        mappedErrorCode === 'FACADE_ERROR');
+                const details = allowDetails
+                    ? {
+                        ...(typeof outcome.errorDetailCode === 'string' &&
+                            outcome.errorDetailCode &&
+                            (mappedErrorCode !== 'FACADE_ERROR' ||
+                                (config.lockdownGlobals &&
+                                    outcome.errorDetailCode === 'LOCKDOWN_FAILED'))
+                            ? { errorDetailCode: outcome.errorDetailCode }
+                            : {}),
+                        ...(typeof outcome.stack === 'string' &&
+                            outcome.stack &&
+                            mappedErrorCode !== 'FACADE_ERROR'
+                            ? { stack: outcome.stack }
+                            : {}),
+                    }
+                    : undefined;
                 return failResult(mappedErrorCode, typeof outcome.errorMessage === 'string' && outcome.errorMessage
                     ? outcome.errorMessage
-                    : 'Script execution failed');
+                    : 'Script execution failed', details);
             }, (err) => failResult('JAIL_CRASHED', err instanceof Error ? err.message : String(err)));
-            // Port-as-admission: deliver port2 to the requesting renderer ONLY when
-            // a jail has been assigned and started.
-            authorizedSender.postMessage(exports.SCRIPT_JAIL_PORT_CHANNEL, { jailId }, [port2]);
+            // Port-as-admission: deliver port2 to the caller ONLY when a jail has
+            // been assigned and started (before forwarding port1 into the jail).
+            if (owner.kind === 'renderer') {
+                owner.sender.postMessage(exports.SCRIPT_JAIL_PORT_CHANNEL, { jailId }, [port2]);
+            }
+            else {
+                owner.onPort(port2);
+            }
             jailContents.postMessage(exports.SCRIPT_JAIL_PORT_CHANNEL, null, [port1]);
             return await Promise.race([execPromise, earlyExitPromise]);
         }
@@ -891,12 +1654,24 @@ function admitAndRunJailEntry(entry) {
             if (rssWatchdogHandle !== undefined) {
                 clearInterval(rssWatchdogHandle);
             }
+            const needsForceKillFallback = !processGone &&
+                earlyResult !== undefined &&
+                !earlyResult.ok &&
+                (earlyResult.errorCode === 'TIMEOUT' ||
+                    earlyResult.errorCode === 'SCRIPT_ABORTED');
+            const teardownPid = needsForceKillFallback ? readOsPid(jailContents) : 0;
+            const teardownCreationTime = teardownPid > 0 && teardownPid === acquiredPid
+                ? acquiredCreationTime
+                : undefined;
             try {
                 port1?.close();
                 port2?.close();
                 closeJailView(jailView, jailContents);
             }
             finally {
+                if (teardownPid > 0) {
+                    scheduleForceKillIfLingering(teardownPid, teardownCreationTime, jailView, jailContents, () => processGone);
+                }
                 // A throwing teardown step must not stall the queue or the warm pool.
                 pumpJailQueue();
                 schedulePoolRefill();
@@ -904,15 +1679,10 @@ function admitAndRunJailEntry(entry) {
         }
     })().then(resolveRun, (err) => resolveRun(failResult('INTERNAL_ERROR', err instanceof Error ? err.message : String(err))));
 }
-/**
- * Enqueues or admits an untrusted agent script for execution inside a single-use,
- * zero-egress `WebContentsView` from the pre-warmed pool (or cold-started on demand).
- */
-async function runScriptInJail(sender, req, senderFrame) {
-    assertAuthorizedJailSender(sender, senderFrame);
-    const authorizedSender = sender;
-    if (electron_1.app.commandLine.hasSwitch('no-sandbox')) {
-        return failResult('SANDBOX_UNAVAILABLE', 'Script jail requires Chromium OS sandboxing (--no-sandbox is active)');
+async function enqueueScriptJailRun(owner, req, config) {
+    const unavailable = sandboxUnavailableReason();
+    if (unavailable !== null) {
+        return failResult('SANDBOX_UNAVAILABLE', unavailable);
     }
     if (!req || typeof req !== 'object') {
         return failResult('INVALID_REQUEST', 'Request payload must be an object');
@@ -931,12 +1701,15 @@ async function runScriptInJail(sender, req, senderFrame) {
     if (typeof req.modelScript !== 'string') {
         return failResult('INVALID_REQUEST', 'modelScript must be a string');
     }
-    const senderId = authorizedSender.id;
+    if (!isValidFacadeParam(config.facadeParam)) {
+        return failResult('INVALID_REQUEST', 'facadeParam must be a valid non-reserved JS identifier');
+    }
+    const { ownerKey } = owner;
     const canAdmitImmediately = activeJails.size < exports.MAX_CONCURRENT_JAILS_GLOBAL &&
-        getRunningCountForSender(senderId) < exports.MAX_CONCURRENT_JAILS_PER_SENDER &&
-        getQueuedCountForSender(senderId) === 0;
+        getRunningCountForOwner(ownerKey) < exports.MAX_CONCURRENT_JAILS_PER_SENDER &&
+        getQueuedCountForOwner(ownerKey) === 0;
     if (!canAdmitImmediately) {
-        if (getQueuedCountForSender(senderId) >= exports.MAX_QUEUED_JAILS_PER_SENDER) {
+        if (getQueuedCountForOwner(ownerKey) >= exports.MAX_QUEUED_JAILS_PER_SENDER) {
             return failResult('RESOURCE_LIMIT', `Too many queued script jails for sender (max ${exports.MAX_QUEUED_JAILS_PER_SENDER})`);
         }
         if (queuedJails.size >= exports.MAX_QUEUED_JAILS_GLOBAL) {
@@ -945,12 +1718,15 @@ async function runScriptInJail(sender, req, senderFrame) {
     }
     const timeoutMs = resolveScriptJailTimeoutMs(req);
     return new Promise((resolveRun) => {
-        const detachQueuedWatcher = registerSenderAbortCallback(authorizedSender, (res) => entry.settleQueued(res));
+        const detachQueuedWatcher = owner.kind === 'renderer'
+            ? registerSenderAbortCallback(owner.sender, (res) => entry.settleQueued(res))
+            : () => { };
         const entry = {
             jailId,
-            sender: authorizedSender,
-            senderId,
+            owner,
+            ownerKey,
             req,
+            config,
             timeoutMs,
             resolveRun,
             detachQueuedWatcher,
@@ -964,5 +1740,51 @@ async function runScriptInJail(sender, req, senderFrame) {
         };
         queuedJails.set(jailId, entry);
         pumpJailQueue();
+    });
+}
+/**
+ * Enqueues or admits an untrusted agent script for execution inside a single-use,
+ * zero-egress `WebContentsView` from the pre-warmed pool (or cold-started on demand).
+ */
+async function runScriptInJail(sender, req, senderFrame) {
+    assertAuthorizedJailSender(sender, senderFrame);
+    const authorizedSender = sender;
+    return enqueueScriptJailRun({
+        kind: 'renderer',
+        ownerKey: rendererOwnerKey(authorizedSender.id),
+        sender: authorizedSender,
+    }, req, {
+        facadeParam: 'page',
+        lockdownGlobals: false,
+        includeErrorDetails: false,
+        drainPendingRpcs: false,
+    });
+}
+/**
+ * Internal main-process-only entrypoint sharing the global FIFO queue, warm
+ * pool, `--no-sandbox` fail-closed gate, 30 s timeout cap, 512 MB RSS watchdog,
+ * and session hardening with {@link runScriptInJail}. Delivers `port2` directly
+ * to `req.onPort` on admission. Never expose through `preload.ts` or `ipcHandlers.ts`.
+ */
+async function runScriptInJailMain(req) {
+    const unavailable = sandboxUnavailableReason();
+    if (unavailable !== null) {
+        return failResult('SANDBOX_UNAVAILABLE', unavailable);
+    }
+    if (!req || typeof req !== 'object') {
+        return failResult('INVALID_REQUEST', 'Request payload must be an object');
+    }
+    if (typeof req.onPort !== 'function') {
+        return failResult('INVALID_REQUEST', 'onPort must be a function');
+    }
+    const facadeParam = req.facadeParam === undefined ? 'page' : req.facadeParam;
+    if (typeof facadeParam !== 'string' || !isValidFacadeParam(facadeParam)) {
+        return failResult('INVALID_REQUEST', 'facadeParam must be a valid non-reserved JS identifier');
+    }
+    return enqueueScriptJailRun({ kind: 'main', ownerKey: MAIN_OWNER_KEY, onPort: req.onPort }, req, {
+        facadeParam,
+        lockdownGlobals: req.lockdownGlobals === true,
+        includeErrorDetails: true,
+        drainPendingRpcs: req.drainPendingRpcs === true,
     });
 }

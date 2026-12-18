@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.AxBaselineStore = exports.MAX_AX_DIFF_BYTE_RATIO = exports.MAX_AX_CHURN = exports.MAX_AX_DIFF_OPS = exports.MAX_AX_DIFF_CHAIN = exports.MAX_AX_BASELINES = exports.AX_SNAPSHOT_GENERIC_TRUNCATED_NOTICE = void 0;
+exports.AxBaselineStore = exports.MAX_AX_BOUNDS_JITTER = exports.MAX_AX_DIFF_BYTE_RATIO = exports.MAX_AX_CHURN = exports.MAX_AX_DIFF_OPS = exports.MAX_AX_DIFF_CHAIN = exports.MAX_AX_BASELINES = exports.AX_SNAPSHOT_GENERIC_TRUNCATED_NOTICE = void 0;
+exports.isAxBoundsOnlyJitter = isAxBoundsOnlyJitter;
 exports.isAxTruncationMarkerLine = isAxTruncationMarkerLine;
 exports.ensureAxTruncationMarker = ensureAxTruncationMarker;
 exports.parseAxSnapshot = parseAxSnapshot;
@@ -52,8 +53,32 @@ exports.MAX_AX_DIFF_CHAIN = 3;
 exports.MAX_AX_DIFF_OPS = 4096;
 exports.MAX_AX_CHURN = 0.4;
 exports.MAX_AX_DIFF_BYTE_RATIO = 0.6;
+/** Maximum per-component 0–1000 normalized bounds delta suppressed as jitter. */
+exports.MAX_AX_BOUNDS_JITTER = 2;
 const REF_RE = /^[A-Za-z0-9._:-]{1,64}$/;
 const LINE_RE = /^( *)(\S+) (.*)$/;
+const TRAILING_BOUNDS_RE = /^(.*) @\((\d{1,4}),(\d{1,4}),(\d{1,4}),(\d{1,4})\)$/;
+/**
+ * Pure: true when two snapshot line descriptions differ solely in their
+ * trailing `0–1000` `@(x,y,w,h)` bounds token and every component shifted by
+ * at most {@link MAX_AX_BOUNDS_JITTER} units. Quoted app text ends with `"`,
+ * so it can never match the trailing bounds token.
+ */
+function isAxBoundsOnlyJitter(a, b) {
+    const ma = TRAILING_BOUNDS_RE.exec(a);
+    const mb = TRAILING_BOUNDS_RE.exec(b);
+    if (!ma || !mb || ma[1] !== mb[1]) {
+        return false;
+    }
+    for (let k = 2; k <= 5; k++) {
+        const va = Number(ma[k]);
+        const vb = Number(mb[k]);
+        if (va > 1000 || vb > 1000 || Math.abs(va - vb) > exports.MAX_AX_BOUNDS_JITTER) {
+            return false;
+        }
+    }
+    return true;
+}
 /** True when `tok` is a well-formed snapshot element ref (non-empty around `:`). */
 function isAxRef(tok) {
     if (!REF_RE.test(tok)) {
@@ -188,6 +213,7 @@ function computeAxDiff(base, next, aliases, fullTextBytes) {
     let lastBase = -1;
     const ops = [];
     const kept = new Set();
+    const viewDescs = next.map((l) => l.desc);
     for (let i = 0; i < next.length; i++) {
         const bi = fromBase.get(i);
         const np = nextParents[i];
@@ -210,13 +236,21 @@ function computeAxDiff(base, next, aliases, fullTextBytes) {
             return { ok: false, reason: 'moved' };
         }
         kept.add(bi);
-        if (next[i].desc !== base[bi].desc || next[i].indent !== base[bi].indent) {
-            ops.push({
-                kind: 'change',
-                ref: base[bi].ref,
-                line: lineOf(next[i], base[bi].ref),
-                parentRef: '',
-            });
+        if (next[i].indent !== base[bi].indent || next[i].desc !== base[bi].desc) {
+            if (next[i].indent === base[bi].indent &&
+                isAxBoundsOnlyJitter(base[bi].desc, next[i].desc)) {
+                // Keep the last model-delivered bounds in `view` so repeated <= 2-unit
+                // shifts cannot silently accumulate across chained diffs.
+                viewDescs[i] = base[bi].desc;
+            }
+            else {
+                ops.push({
+                    kind: 'change',
+                    ref: base[bi].ref,
+                    line: lineOf(next[i], base[bi].ref),
+                    parentRef: '',
+                });
+            }
         }
     }
     const removes = base
@@ -242,7 +276,7 @@ function computeAxDiff(base, next, aliases, fullTextBytes) {
     return {
         ok: true,
         ops: all,
-        view: next.map((l, i) => ({ ...l, ref: viewRefs[i] })),
+        view: next.map((l, i) => ({ ...l, ref: viewRefs[i], desc: viewDescs[i] })),
     };
 }
 /** Pure: the proto of a diff. */

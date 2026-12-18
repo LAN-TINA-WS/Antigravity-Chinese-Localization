@@ -12,6 +12,7 @@
  * renderer.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.windowsRaiseHubWindow = windowsRaiseHubWindow;
 exports.startComputerTray = startComputerTray;
 const electron_1 = require("electron");
 const languageServer_1 = require("../languageServer");
@@ -28,8 +29,58 @@ function toElectron(items) {
         ...(i.submenu ? { submenu: toElectron(i.submenu) } : {}),
     }));
 }
+function nativeWindowIdOf(win) {
+    try {
+        const buf = win.getNativeWindowHandle?.();
+        if (!buf || (buf.length !== 4 && buf.length !== 8)) {
+            return undefined;
+        }
+        const lo = buf.readUInt32LE(0);
+        if (buf.length === 8) {
+            const hi = buf.readUInt32LE(4);
+            // Accept both zero-extended and sign-extended 32-bit Win64 HWNDs;
+            // reject invalid sign extensions and values wider than 32 bits.
+            if (hi !== 0 && !(hi === 0xffffffff && lo >= 0x80000000)) {
+                return undefined;
+            }
+        }
+        return lo > 0 ? lo : undefined;
+    }
+    catch {
+        return undefined;
+    }
+}
+/** Raises a shown Hub window on Windows via a brief topmost bump and helper lift. */
+function windowsRaiseHubWindow(win, host) {
+    win.moveTop?.();
+    const wasTop = win.isAlwaysOnTop?.() === true;
+    if (!wasTop) {
+        win.setAlwaysOnTop?.(true);
+    }
+    try {
+        win.focus();
+    }
+    finally {
+        if (!wasTop) {
+            try {
+                if (!win.isDestroyed()) {
+                    win.setAlwaysOnTop?.(false);
+                }
+            }
+            catch {
+                // Best-effort cleanup if the window closed during focus.
+            }
+        }
+    }
+    try {
+        void Promise.resolve(host?.focusHub?.(nativeWindowIdOf(win))).catch(() => { });
+    }
+    catch {
+        // Best-effort helper lift; never interrupts tray or notification flow.
+    }
+}
 /** Brings the last-focused local Hub window forward, creating one if closed (navigation only). */
-function focusHub() {
+function focusHub(host, raiseWindow) {
     const win = (0, utils_1.getLastFocusedLocalHubWindow)() ?? (0, utils_1.getLocalHubWindows)()[0];
     if (!win || win.isDestroyed()) {
         const port = (0, languageServer_1.getLsPort)();
@@ -43,7 +94,7 @@ function focusHub() {
         win.restore();
     }
     win.show();
-    win.focus();
+    raiseWindow(win, host);
     electron_1.app?.focus?.({ steal: true });
 }
 /**
@@ -51,6 +102,17 @@ function focusHub() {
  * created after the state hook that feeds the controller).
  */
 function startComputerTray(o) {
+    let disposed = false;
+    const raiseWindow = o.raiseWindow ?? ((win) => win.focus());
+    const tryFocusHub = (h) => {
+        try {
+            focusHub(h, raiseWindow);
+        }
+        catch (err) {
+            o.log(`[ComputerTray] focusHub failed: ${String(err)}`);
+        }
+    };
+    const logGateErr = (err) => o.log(`[ComputerTray] shouldFocusOnAttention failed: ${String(err)}`);
     const controller = new desktopTrayController_1.DesktopTrayController({
         setTitle: (t) => (0, tray_1.setTrayTitle)(t),
         setSection: (items) => (0, tray_1.setTrayComputerSection)(items ? toElectron(items) : []),
@@ -58,9 +120,41 @@ function startComputerTray(o) {
         stopAgent: (id) => o.host()?.stopAgent(id),
         mainOwnsConfirmations: o.mainOwnsConfirmations,
         // Navigation only: never approves (security review P0-2 item 14).
-        review: () => focusHub(),
+        review: () => focusHub(o.host(), raiseWindow),
         notifyAttention: (row) => {
-            if ((0, utils_1.getFocusedHubWindow)() || !electron_1.Notification.isSupported()) {
+            if ((0, utils_1.getFocusedHubWindow)()) {
+                return;
+            }
+            const h = o.host();
+            // Navigation only: never approves (security review P0-2 item 14).
+            if (o.focusOnAttention &&
+                h?.shouldFocusOnAttention &&
+                !h.isScreenLocked?.()) {
+                try {
+                    const decision = h.shouldFocusOnAttention();
+                    if (decision === true) {
+                        tryFocusHub(h);
+                    }
+                    else if (decision) {
+                        void Promise.resolve(decision)
+                            .then((should) => {
+                            if (should &&
+                                !disposed &&
+                                o.host() === h &&
+                                !(0, utils_1.getFocusedHubWindow)() &&
+                                !h.isScreenLocked?.() &&
+                                controller.hasAttention(row.actorId, row.status)) {
+                                tryFocusHub(h);
+                            }
+                        })
+                            .catch(logGateErr);
+                    }
+                }
+                catch (err) {
+                    logGateErr(err);
+                }
+            }
+            if (!electron_1.Notification.isSupported()) {
                 return;
             }
             const n = new electron_1.Notification({
@@ -69,7 +163,7 @@ function startComputerTray(o) {
                     : '有智能体需要您授权',
                 body: row.appName ? `${row.label} — ${row.appName}` : row.label,
             });
-            n.on('click', () => focusHub());
+            n.on('click', () => focusHub(o.host(), raiseWindow));
             n.show();
         },
         log: o.log,
@@ -99,6 +193,7 @@ function startComputerTray(o) {
     return {
         controller,
         dispose: () => {
+            disposed = true;
             controller.dispose();
             power?.removeListener?.('unlock-screen', tick);
             power?.removeListener?.('resume', tick);

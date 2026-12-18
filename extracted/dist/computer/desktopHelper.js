@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DesktopHelper = exports.NAMED_PIPE_SERVER_AUTH_TIMEOUT_MS = exports.MAX_PENDING_PIPE_CONNECTIONS = exports.NAMED_PIPE_AUTH_TIMEOUT_MS = exports.NAMED_PIPE_TOKEN_BYTES = exports.MAX_MEDIA_BACKLOG_BYTES = void 0;
+exports.DesktopHelper = exports.JsonLinesProcess = exports.NAMED_PIPE_SERVER_AUTH_TIMEOUT_MS = exports.MAX_PENDING_PIPE_CONNECTIONS = exports.NAMED_PIPE_AUTH_TIMEOUT_MS = exports.NAMED_PIPE_TOKEN_BYTES = exports.MAX_MEDIA_BACKLOG_BYTES = void 0;
 exports.probeHelperOnce = probeHelperOnce;
 const child_process_1 = require("child_process");
 const crypto_1 = require("crypto");
@@ -94,7 +94,7 @@ exports.NAMED_PIPE_AUTH_TIMEOUT_MS = 5000;
 exports.MAX_PENDING_PIPE_CONNECTIONS = 16;
 /** Time after spawn for the child to authenticate before closing the server. */
 exports.NAMED_PIPE_SERVER_AUTH_TIMEOUT_MS = 30000;
-class DesktopHelper extends events_1.EventEmitter {
+class JsonLinesProcess extends events_1.EventEmitter {
     constructor(binaryPath, log = (m) => console.log(m), 
     /** Extra `serve` args, e.g. ['--hub-pid', '123', '--hub-path', '/x.app']. */
     serveArgs = [], opts = {}) {
@@ -114,20 +114,42 @@ class DesktopHelper extends events_1.EventEmitter {
         this.spawnGeneration = 0;
         this.everStarted = false;
     }
-    onTakeover(cb) {
-        this.on('takeover', cb);
-    }
     onReady(cb) {
         this.on('ready', cb);
     }
     onExit(cb) {
         this.on('helper_exit', cb);
+        let removed = false;
+        return () => {
+            if (removed) {
+                return;
+            }
+            removed = true;
+            this.off('helper_exit', cb);
+        };
     }
     onFrame(cb) {
         this.on('frame', cb);
+        let removed = false;
+        return () => {
+            if (removed) {
+                return;
+            }
+            removed = true;
+            this.off('frame', cb);
+        };
     }
     onEvent(name, cb) {
-        this.on(name, cb);
+        const listener = cb;
+        this.on(name, listener);
+        let removed = false;
+        return () => {
+            if (removed) {
+                return;
+            }
+            removed = true;
+            this.off(name, listener);
+        };
     }
     /**
      * Writes bytes to the child's fd 3 (`mediaOut`). False, and nothing
@@ -147,10 +169,6 @@ class DesktopHelper extends events_1.EventEmitter {
         out.write(buf);
         return true;
     }
-    /**
-     * A fire-and-forget request (no `id`, no reply), only to a running child;
-     * never starts one.
-     */
     notify(op, args = {}) {
         if (this.stopped) {
             return;
@@ -211,11 +229,20 @@ class DesktopHelper extends events_1.EventEmitter {
             return null;
         }
         // Tear down any superseded generation before starting a new one (e.g. a
-        // killed process whose async 'exit' event has not fired yet).
+        // killed process whose async 'exit' event has not fired yet), failing any
+        // orphan pending calls still bound to the dead process immediately.
+        const prevProc = this.proc;
+        const prevGen = this.spawnGeneration;
         this.teardownPipe();
         this.mediaPipe = undefined;
         this.proc = null;
         this.lastBindError = undefined;
+        if (prevProc !== null) {
+            const detail = prevProc.exitCode !== null
+                ? `code=${prevProc.exitCode}`
+                : 'killed before exit';
+            this.failGeneration(prevGen, `helper superseded (${detail}); starting replacement`);
+        }
         this.everStarted = true;
         const gen = ++this.spawnGeneration;
         if (this.useWindowsNamedPipe) {
@@ -534,9 +561,14 @@ class DesktopHelper extends events_1.EventEmitter {
         });
         proc.on('exit', (code, signal) => {
             pipeCleanup?.();
-            // A superseded process (killed on a timeout, or stopped) must not fail
-            // the calls of the one that replaced it or schedule another restart.
+            // A superseded process (killed on a timeout, or stopped) must fail only
+            // pending calls still bound to `gen`, never the calls of the process that
+            // replaced it, and must not schedule a duplicate restart.
             if (this.proc !== proc || this.spawnGeneration !== gen) {
+                const failed = this.failGeneration(gen, `helper exited (code=${code}, signal=${signal})`);
+                if (!this.stopped) {
+                    this.log(`${this.tag} superseded generation ${gen} exited (code=${code}, signal=${signal}, failed_pending=${failed})`);
+                }
                 return;
             }
             if (this.cleanupPipe === pipeCleanup) {
@@ -596,6 +628,23 @@ class DesktopHelper extends events_1.EventEmitter {
         this.pending.delete(id);
         clearTimeout(p.timer);
         p.resolve(msg);
+    }
+    failGeneration(gen, reason) {
+        let failed = 0;
+        for (const [id, p] of this.pending) {
+            if (p.gen !== gen) {
+                continue;
+            }
+            clearTimeout(p.timer);
+            p.resolve({
+                ok: false,
+                error_code: 'ACTION_FAILED',
+                error: `ACTION_FAILED: ${reason}`,
+            });
+            this.pending.delete(id);
+            failed++;
+        }
+        return failed;
     }
     failAll(reason) {
         for (const [id, p] of this.pending) {
@@ -659,7 +708,7 @@ class DesktopHelper extends events_1.EventEmitter {
                     }
                 }
             }, timeoutMs);
-            this.pending.set(id, { resolve, timer });
+            this.pending.set(id, { resolve, timer, gen: targetGen });
             if (proc) {
                 proc.stdin.write(line);
             }
@@ -667,13 +716,6 @@ class DesktopHelper extends events_1.EventEmitter {
                 this.pendingStdin?.push(line);
             }
         });
-    }
-    async probe(opts) {
-        const r = await this.call('probe', opts?.bgInput ? { bg_input: true } : {}, 10000);
-        if (!r.ok) {
-            throw new Error(r.error ?? 'helper probe failed');
-        }
-        return r;
     }
     stop() {
         this.stopped = true;
@@ -691,6 +733,47 @@ class DesktopHelper extends events_1.EventEmitter {
             this.proc.kill('SIGTERM');
             this.proc = null;
         }
+    }
+}
+exports.JsonLinesProcess = JsonLinesProcess;
+/**
+ * Typed supervisor for `agy-desktop-helper serve`.
+ *
+ * Keeps thin own-prototype overrides for `running`, `onEvent`, `notify`,
+ * `call`, and `stop` so `vi.spyOn(DesktopHelper.prototype, ...)` never mutates
+ * `JsonLinesProcess.prototype`. `writeMedia` stays inherited and returns
+ * `false` because `DesktopHelperOptions` omits `mediaOut`.
+ */
+class DesktopHelper extends JsonLinesProcess {
+    constructor(binaryPath, log, 
+    /** Extra `serve` args, e.g. ['--hub-pid', '123', '--hub-path', '/x.app']. */
+    serveArgs, opts = {}) {
+        super(binaryPath, log, serveArgs, opts);
+    }
+    onTakeover(cb) {
+        this.on('takeover', cb);
+    }
+    get running() {
+        return super.running;
+    }
+    onEvent(name, cb) {
+        return super.onEvent(name, cb);
+    }
+    notify(op, args = {}) {
+        super.notify(op, args);
+    }
+    call(op, args = {}, timeoutMs = DEFAULT_TIMEOUT_MS, opts) {
+        return super.call(op, args, timeoutMs, opts);
+    }
+    async probe(opts) {
+        const r = await this.call('probe', opts?.bgInput ? { bg_input: true } : {}, 10000);
+        if (!r.ok) {
+            throw new Error(r.error ?? 'helper probe failed');
+        }
+        return r;
+    }
+    stop() {
+        super.stop();
     }
 }
 exports.DesktopHelper = DesktopHelper;

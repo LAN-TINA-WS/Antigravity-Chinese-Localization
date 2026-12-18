@@ -255,8 +255,9 @@ async function importChromeCookiesForSite(partition, profileId, site, deps) {
         // rows by site before OS keyring lookup / decryption.
         const extract = deps?.extractCookies ?? chromeCookieImporter_1.extractChromeCookies;
         const extraction = await extract(profileId, { site: normalizedSite });
-        if (extraction.status === 'remote_debugging_required') {
-            return { status: 'remote_debugging_required', importedCount: 0 };
+        if (extraction.status === 'remote_debugging_required' ||
+            extraction.status === 'cdp_profile_ineligible') {
+            return { status: extraction.status, importedCount: 0 };
         }
         if (extraction.status !== 'ok') {
             return errResult();

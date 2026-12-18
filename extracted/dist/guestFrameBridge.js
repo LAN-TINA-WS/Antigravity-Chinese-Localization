@@ -42,15 +42,15 @@ const isMainOnChromeExt = (isExt, wc) => isExt(wc.getURL?.()) ||
 // policy information and must not be reported as a cross-origin subframe.
 const isBuiltinPdfViewerChild = (parent, child) => parent.mimeType.trim().toLowerCase() === 'application/pdf' &&
     BUILTIN_PDF_VIEWER_EXT_URL_RE.test(child.url.trim());
-const NO_FENCE = {
-    isChromeExt: () => false,
+const DEFAULT_FENCE = {
+    isChromeExt,
     prunesChild: () => false,
 };
 const PDF_UNMASK_FENCE = {
     isChromeExt,
     prunesChild: isBuiltinPdfViewerChild,
 };
-const fenceFor = (pdfViewerUnmask) => pdfViewerUnmask ? PDF_UNMASK_FENCE : NO_FENCE;
+const fenceFor = (pdfViewerUnmask) => pdfViewerUnmask ? PDF_UNMASK_FENCE : DEFAULT_FENCE;
 function cdp(dbg, sid, method, params = {}) {
     if (typeof dbg.sendCommand !== 'function') {
         return Promise.reject(new Error('CDP sendCommand is unavailable'));
@@ -360,8 +360,10 @@ class GuestFrameBridgeController {
         }).catch(() => undefined);
     }
     /**
-     * Lists the guest's cross-origin subframes. The PDF-viewer unmask guards
-     * apply only when `options` carries `pdfViewerUnmask: true`.
+     * Lists the guest's cross-origin subframes. Blocking `chrome-extension:`
+     * main frames and refusing to descend into `chrome-extension:` subframes are
+     * always enforced; only built-in PDF-viewer child pruning is gated on
+     * `options` carrying `pdfViewerUnmask: true`.
      */
     async listFrames(wc, options) {
         const fence = fenceFor((0, guestFramePolicy_1.parseFrameBridgeOptions)(options));
@@ -441,10 +443,10 @@ class GuestFrameBridgeController {
     /**
      * Runs `code` in the page-agent isolated world of `frameId`. When
      * `expectedOrigin` is given, throws FRAME_ORIGIN_CHANGED if the frame's
-     * current document has a different origin. IdP and origin checks run both
-     * against the CDP frame tree and inside the target context itself. When
-     * `options` carries `pdfViewerUnmask: true`, throws ERR_DISALLOWED_URL for a
-     * frame in or under a `chrome-extension:` document.
+     * current document has a different origin. Unconditionally throws
+     * ERR_DISALLOWED_URL for a frame in or under a `chrome-extension:` document.
+     * `chrome-extension:`, IdP, and origin checks run both against the CDP frame
+     * tree and inside the target context itself.
      */
     async executeInFrameIsolatedWorld(wc, frameId, code, expectedOrigin, options) {
         if (typeof frameId !== 'string' || !frameId.trim()) {

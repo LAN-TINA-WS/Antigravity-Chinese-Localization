@@ -251,13 +251,18 @@ async function extractChromeCookies(profileId, deps) {
             const site = importableSiteFor(domain);
             return Boolean(site) && (!target || site === target);
         };
-        if (await (0, chromeCookieCdp_1.canUseCdpForProfile)(ctx.realRoot, profileId, ctx.state)) {
+        const cdpEligible = await (0, chromeCookieCdp_1.canUseCdpForProfile)(ctx.realRoot, profileId, ctx.state);
+        if (cdpEligible) {
             const cdp = await (0, chromeCookieCdp_1.tryExtractViaCdp)(ctx.realRoot, deps, nowSec, deps?.cdpTimeoutMs ?? chromeCookieCdp_1.DEFAULT_TIMEOUT_MS, matchesDomain);
             if (cdp !== null) {
                 return { status: 'ok', cookies: cdp };
             }
         }
-        return await (0, chromeCookieDecrypt_1.extractViaSqlite)(ctx.profileDir, platform, deps, nowSec, deps?.keyringTimeoutMs ?? chromeCookieCdp_1.DEFAULT_TIMEOUT_MS, matchesDomain);
+        const sqlite = await (0, chromeCookieDecrypt_1.extractViaSqlite)(ctx.profileDir, platform, deps, nowSec, deps?.keyringTimeoutMs ?? chromeCookieCdp_1.DEFAULT_TIMEOUT_MS, matchesDomain);
+        if (!cdpEligible && sqlite.status === 'remote_debugging_required') {
+            return { status: 'cdp_profile_ineligible' };
+        }
+        return sqlite;
     }
     catch {
         return { status: 'error' };
@@ -306,9 +311,10 @@ async function listChromeCookieSites(profileId, deps) {
             }
             return { status: 'ok', sites: toSortedSites(counts) };
         }
-        if (opened.status === 'remote_debugging_required' &&
-            platform === 'win32' &&
-            (await (0, chromeCookieCdp_1.canUseCdpForProfile)(ctx.realRoot, profileId, ctx.state))) {
+        if (opened.status === 'remote_debugging_required' && platform === 'win32') {
+            if (!(await (0, chromeCookieCdp_1.canUseCdpForProfile)(ctx.realRoot, profileId, ctx.state))) {
+                return { status: 'cdp_profile_ineligible', sites: [] };
+            }
             const cdp = await (0, chromeCookieCdp_1.tryExtractViaCdp)(ctx.realRoot, deps, nowSec, deps?.cdpTimeoutMs ?? chromeCookieCdp_1.DEFAULT_TIMEOUT_MS, (domain) => Boolean(importableSiteFor(domain)));
             if (cdp !== null) {
                 for (const c of cdp) {

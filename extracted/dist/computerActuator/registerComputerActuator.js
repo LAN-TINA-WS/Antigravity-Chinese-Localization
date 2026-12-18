@@ -18,8 +18,10 @@ const computerActuatorHandler_1 = require("./computerActuatorHandler");
 function registerComputerActuator(o) {
     const handler = new computerActuatorHandler_1.ComputerActuatorHandler({
         driver: o.driver,
+        occludedFreezePolicy: o.occludedFreezePolicy,
         onState: o.onState,
         onStreamLost: o.onStreamLost,
+        onRunSettled: o.onRunSettled,
         onAgentActivity: o.onAgentActivity,
         initialHealth: o.initialHealth,
         maxConfinementVersion: o.maxConfinementVersion,
@@ -28,6 +30,9 @@ function registerComputerActuator(o) {
         ...(o.confirmation ? { confirmation: o.confirmation } : {}),
         ...(o.appPolicy ? { appPolicy: o.appPolicy } : {}),
         ...(o.axDiff ? { axDiff: o.axDiff } : {}),
+        ...(o.isFgStageHeld ? { isFgStageHeld: o.isFgStageHeld } : {}),
+        ...(o.onBrowserDenied ? { onBrowserDenied: o.onBrowserDenied } : {}),
+        ...(o.onRootTurnIdle ? { onRootTurnIdle: o.onRootTurnIdle } : {}),
         log: o.log,
     });
     handler.register(o.client);
@@ -53,6 +58,8 @@ function registerComputerActuator(o) {
         refreshHello: () => handler.refreshHello(),
         onAppPoliciesChanged: () => handler.onAppPoliciesChanged(),
         onScreenLocked: () => handler.onScreenLocked(),
+        hasForegroundControl: () => handler.hasForegroundControl(),
+        releaseForeground: (actorId) => handler.releaseForeground(actorId),
         setEnabled: (on) => handler.setEnabled(on),
         state: () => handler.state(),
         confirmations: {

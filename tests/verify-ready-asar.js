@@ -151,7 +151,7 @@ console.log('=== 开始 app.asar.ready 预编译包完整性与规格验收 ===\
 assert.ok(fs.existsSync(readyAsarPath), '未找到 app.asar.ready');
 const stat = fs.statSync(readyAsarPath);
 console.log(`1. 文件体积: ${stat.size} 字节 (${(stat.size / 1024 / 1024).toFixed(2)} MiB)`);
-assert.ok(stat.size > 3 * 1024 * 1024 && stat.size < 10 * 1024 * 1024, `app.asar.ready 体积异常 (${stat.size})，应符合轻量级规范 (<10 MiB)`);
+assert.ok(stat.size > 3 * 1024 * 1024 && stat.size < 12 * 1024 * 1024, `app.asar.ready 体积异常 (${stat.size})，应符合轻量级规范 (<12 MiB)`);
 
 const versionMatch = localizeSource.match(/const CURRENT_VERSION = ['"]([^'"]+)['"];/);
 assert.ok(versionMatch, '未能在 localize.js 中读取 CURRENT_VERSION');

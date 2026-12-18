@@ -30,6 +30,7 @@ exports.appLocksFor = appLocksFor;
 exports.fgStageFor = fgStageFor;
 exports.handleAppLockTakeover = handleAppLockTakeover;
 exports.appLockTakeoverOf = appLockTakeoverOf;
+const appIdCodec_1 = require("../computer/appIdCodec");
 const overlay_1 = require("../computer/overlay");
 /** The helper drops every lock without a fresh set within this (crash fail-safe). */
 exports.APP_LOCK_TTL_MS = 30000;
@@ -75,13 +76,7 @@ exports.APP_LOCK_SYSTEM_UI = new Set([
     'werfault.exe',
     'wininit.exe',
     'winlogon.exe',
-].map((b) => b.toLowerCase()));
-function looksLikeBundleId(name, bundleId) {
-    if (bundleId && name.toLowerCase() === bundleId.toLowerCase()) {
-        return true;
-    }
-    return /^[a-z0-9-]+(\.[a-z0-9-]+){2,}$/i.test(name);
-}
+].map(appIdCodec_1.appIdKey));
 /**
  * Computes whether the full-screen foreground indicator should show and which
  * foreground app / actors it represents. Returns `{active: false}` unless
@@ -126,10 +121,10 @@ function fgScreenIndicatorFor(input) {
     const rawPrimaryName = (primary?.appName || '').trim();
     const fallbackName = (input.appName || '').trim();
     let appName;
-    if (rawPrimaryName && !looksLikeBundleId(rawPrimaryName, bundleId)) {
+    if (rawPrimaryName && !(0, appIdCodec_1.looksLikeAppId)(rawPrimaryName, bundleId)) {
         appName = rawPrimaryName;
     }
-    else if (fallbackName && !looksLikeBundleId(fallbackName, bundleId)) {
+    else if (fallbackName && !(0, appIdCodec_1.looksLikeAppId)(fallbackName, bundleId)) {
         appName = fallbackName;
     }
     else {
@@ -173,13 +168,12 @@ function appLocksFor(i) {
         if (!a || a.stopped || a.paused || i.userControl(t.actorId)) {
             continue;
         }
-        if (i.isHubApp?.(t.appId) ||
-            exports.APP_LOCK_SYSTEM_UI.has(t.appId.toLowerCase())) {
+        if (i.isHubApp?.(t.appId) || exports.APP_LOCK_SYSTEM_UI.has((0, appIdCodec_1.appIdKey)(t.appId))) {
             continue;
         }
         // Deduplicate case-insensitively (LS locked_bundle_ids are lowercased,
         // while macOS preview targets carry canonical mixed-case bundle ids).
-        const key = t.appId.toLowerCase();
+        const key = (0, appIdCodec_1.appIdKey)(t.appId);
         const e = byApp.get(key) ?? { app: t.appId, agents: [], atMs: t.atMs };
         if (e.app === key && t.appId !== key) {
             e.app = t.appId;
@@ -213,25 +207,32 @@ function appLocksFor(i) {
  * which foreground app / actors it represents.
  */
 function fgStageFor(input) {
-    if (!input.enabled ||
-        input.connected === false ||
-        input.paused ||
-        input.userStopped) {
+    if (!input.enabled || input.userStopped) {
         return { active: false };
     }
-    const fgAgents = input.agents.filter((a) => {
-        if (a.stopped || a.paused || input.userControl(a.actor.id)) {
-            return false;
-        }
-        if (a.foregroundSession !== undefined) {
-            return a.foregroundSession;
-        }
-        if (a.foreground !== undefined) {
-            return a.foreground;
-        }
-        return a.mode === 'foreground' && input.agentMode !== 'background';
-    });
+    const canAct = input.connected !== false && !input.paused;
+    const fgAgents = canAct
+        ? input.agents.filter((a) => {
+            if (a.stopped || a.paused || input.userControl(a.actor.id)) {
+                return false;
+            }
+            if (a.foregroundSession !== undefined) {
+                return a.foregroundSession;
+            }
+            if (a.foreground !== undefined) {
+                return a.foreground;
+            }
+            return a.mode === 'foreground' && input.agentMode !== 'background';
+        })
+        : [];
     if (fgAgents.length === 0) {
+        if (input.held) {
+            return {
+                active: true,
+                ...(input.held.bundleId ? { bundle_id: input.held.bundleId } : {}),
+                actor_ids: [],
+            };
+        }
         return { active: false };
     }
     const sorted = [...fgAgents].sort((a, b) => (b.lastActivityMs ?? 0) - (a.lastActivityMs ?? 0));
@@ -285,10 +286,10 @@ class AppLockSync {
         this.fgStageSkipped = true;
         this.sync(true);
     }
-    exitControllers(current) {
-        current?.exit();
+    exitControllers(current, reason) {
+        current?.exit(reason);
         if (this.lastStageController && this.lastStageController !== current) {
-            this.lastStageController.exit();
+            this.lastStageController.exit(reason);
         }
         this.lastStageController = undefined;
     }
@@ -308,9 +309,10 @@ class AppLockSync {
         }
         const rawStage = this.opts.fgStage?.();
         let stagePayload;
+        let windowUnavailableWasHeld;
         if (rawStage?.enabled) {
             const nextStageApp = rawStage.state.active
-                ? (rawStage.state.bundle_id ?? '').toLowerCase()
+                ? (0, appIdCodec_1.appIdKey)(rawStage.state.bundle_id ?? '')
                 : '';
             if (this.fgStageSkipped &&
                 nextStageApp &&
@@ -327,9 +329,26 @@ class AppLockSync {
                 if (rawStage.controller) {
                     this.lastStageController = rawStage.controller;
                 }
-                const ctl = rawStage.controller?.enter();
-                if (ctl?.hubFullscreen) {
+                const wasSplitHeld = rawStage.controller?.isSplitHeld?.() === true;
+                const ctl = rawStage.controller?.enter({
+                    ...(rawStage.ownerRootConversationId
+                        ? { ownerRootConversationId: rawStage.ownerRootConversationId }
+                        : {}),
+                    ...(rawStage.heldOnly ? { heldOnly: true } : {}),
+                });
+                if (ctl?.noWindow) {
+                    stagePayload = { active: false };
+                    windowUnavailableWasHeld = wasSplitHeld;
+                }
+                else if (ctl?.hubFullscreen) {
                     stagePayload = { ...rawStage.state, hub_fullscreen: true };
+                }
+                else if (rawStage.controller &&
+                    (ctl?.hubRight === undefined || !Number.isFinite(ctl.hubRight))) {
+                    // Hub window is untileable (< 1280 pt, minimized, hidden, or
+                    // setBounds failed): keep `FG_UNTILED` on the controller without
+                    // asking the helper to tile the target app against an untiled Hub.
+                    stagePayload = { active: false };
                 }
                 else {
                     stagePayload = {
@@ -338,18 +357,36 @@ class AppLockSync {
                     };
                 }
             }
-            else {
-                if (!rawStage.state.active) {
-                    this.fgStageSkipped = false;
+            else if (rawStage.state.active && this.fgStageSkipped) {
+                if (rawStage.controller?.markUntiled) {
+                    if (this.lastStageController &&
+                        this.lastStageController !== rawStage.controller) {
+                        this.lastStageController.exit('teardown');
+                    }
+                    this.lastStageController = rawStage.controller;
+                    const wasSplitHeld = rawStage.controller.isSplitHeld?.() === true;
+                    rawStage.controller.markUntiled(rawStage.ownerRootConversationId
+                        ? { ownerRootConversationId: rawStage.ownerRootConversationId }
+                        : undefined);
+                    if (rawStage.controller.isSplitHeld?.() === false) {
+                        windowUnavailableWasHeld = wasSplitHeld;
+                    }
                 }
-                this.exitControllers(rawStage.controller);
+                else {
+                    this.exitControllers(rawStage.controller, rawStage.exitReason);
+                }
+                stagePayload = { active: false };
+            }
+            else {
+                this.fgStageSkipped = false;
+                this.exitControllers(rawStage.controller, rawStage.exitReason);
                 stagePayload = { active: false };
             }
         }
         else {
             this.fgStageSkipped = false;
             this.lastFgStageApp = '';
-            this.exitControllers(rawStage?.controller);
+            this.exitControllers(rawStage?.controller, rawStage?.exitReason);
         }
         const stageKey = rawStage?.enabled ? stagePayload : undefined;
         const ind = this.opts.fgIndicator?.();
@@ -402,6 +439,12 @@ class AppLockSync {
             clearInterval(this.timer);
             this.timer = undefined;
         }
+        // Invoke after sending `app_lock_set` and updating `lastKey`/`timer` so a
+        // teardown callback that triggers `sync()` cannot be overwritten by stale
+        // outer state.
+        if (windowUnavailableWasHeld !== undefined) {
+            rawStage?.onWindowUnavailable?.(windowUnavailableWasHeld);
+        }
     }
     /** The helper (re)started: it holds no locks, so send the set again. */
     resend() {
@@ -417,9 +460,9 @@ class AppLockSync {
             clearInterval(this.timer);
             this.timer = undefined;
         }
-        this.lastStageController?.exit();
+        this.lastStageController?.exit('teardown');
         this.lastStageController = undefined;
-        this.opts.fgStage?.().controller?.exit();
+        this.opts.fgStage?.().controller?.exit('teardown');
         if (this.lastKey !== '[]') {
             this.helper.notify('app_lock_set', { locks: [], ttl_ms: exports.APP_LOCK_TTL_MS });
         }

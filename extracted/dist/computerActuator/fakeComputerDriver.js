@@ -7,6 +7,7 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.FakeBackgroundComputerDriver = exports.FAKE_BOUND = exports.FAKE_WINDOW = exports.FakeComputerDriver = exports.FAKE_FOCUSED = exports.FAKE_PNG = exports.FAKE_DISPLAY = void 0;
+const appIdCodec_1 = require("../computer/appIdCodec");
 const driver_1 = require("./driver");
 /** The main display the fake reports unless a test changes it. */
 exports.FAKE_DISPLAY = {
@@ -77,6 +78,8 @@ class FakeComputerDriver {
         this.windowCoordinates = false;
         /** describe's backgroundWindowPointer (background window-scoped pointer ops). */
         this.backgroundWindowPointer = false;
+        /** describe's backgroundPointerBatch (deferred background pointer batching). */
+        this.backgroundPointerBatch = false;
         /** Foreground batch restores (describe's fgRestore, fgRestore()). */
         this.fgRestoreOn = false;
         /** DRAG intermediate waypoints (describe's dragWaypoints). */
@@ -138,6 +141,7 @@ class FakeComputerDriver {
             ...(this.foregroundStep ? { foregroundStep: true } : {}),
             ...(this.windowCoordinates ? { windowCoordinates: true } : {}),
             ...(this.backgroundWindowPointer ? { backgroundWindowPointer: true } : {}),
+            ...(this.backgroundPointerBatch ? { backgroundPointerBatch: true } : {}),
             ...(this.fgRestoreOn ? { fgRestore: true } : {}),
             ...(this.dragWaypoints ? { dragWaypoints: true } : {}),
             ...(this.extendedWindowPointer ? { extendedWindowPointer: true } : {}),
@@ -244,6 +248,9 @@ class FakeComputerDriver {
     async focused() {
         this.record('focused', {});
         return { ...exports.FAKE_FOCUSED, appName: 'Finder' };
+    }
+    multiAgent() {
+        return false;
     }
     abort(o) {
         this.record('abort', o?.actorId ? { actorId: o.actorId } : {});
@@ -403,7 +410,7 @@ class FakeBackgroundComputerDriver extends FakeComputerDriver {
     constructor() {
         super(...arguments);
         this.confinement = 3;
-        /** Whether it reports per-agent state (ComputerMultiAgentDriver). */
+        /** Whether it reports per-agent state (`multiAgent()`). */
         this.multi = true;
         /** notePreviewTarget calls, in order (not in `calls`: no surface op). */
         this.previewTargets = [];
@@ -427,6 +434,7 @@ class FakeBackgroundComputerDriver extends FakeComputerDriver {
             height: 24,
         };
         this.window = { ...exports.FAKE_WINDOW };
+        this.flushBgPointerBatch = async () => ({ flushed: false });
         /** Default window details returned by {@link openFile}. */
         this.openFileWindow = {
             windowId: exports.FAKE_BOUND.pid > 0 ? 101 : 0,
@@ -473,9 +481,7 @@ class FakeBackgroundComputerDriver extends FakeComputerDriver {
         });
         const appName = resolved === exports.FAKE_BOUND.appId
             ? exports.FAKE_BOUND.appName
-            : app.includes('.')
-                ? (app.split('.').pop() ?? app)
-                : app;
+            : (0, appIdCodec_1.formatAppIdLabel)(app) || app;
         return {
             appId: resolved,
             appName,

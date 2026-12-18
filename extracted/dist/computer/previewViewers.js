@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.MAX_ACTIVE_AGENT_IDS = void 0;
+exports.MAX_ACTIVE_AGENT_IDS = exports.FG_STAGE_PUSH_CHANNELS = void 0;
 exports.isHubUiUrl = isHubUiUrl;
 exports.previewPolicyFor = previewPolicyFor;
 exports.isPreviewViewer = isPreviewViewer;
@@ -14,7 +14,9 @@ exports.previewActiveAgentScopes = previewActiveAgentScopes;
 exports.setPreviewActiveAgents = setPreviewActiveAgents;
 exports.setPreviewActiveAgentScopes = setPreviewActiveAgentScopes;
 exports.notifyPreviewStopAll = notifyPreviewStopAll;
+exports.notifyPreviewBrowserDenied = notifyPreviewBrowserDenied;
 exports.notifyPreviewFinalScreenshots = notifyPreviewFinalScreenshots;
+exports.notifyPreviewFgStageTransition = notifyPreviewFgStageTransition;
 exports.registerPreviewViewer = registerPreviewViewer;
 /**
  * Which WebContents may use loopback WebRTC (the computer pane's preview,
@@ -30,12 +32,20 @@ exports.registerPreviewViewer = registerPreviewViewer;
  */
 const electron_1 = require("electron");
 const constants_1 = require("../constants");
+const remoteWindowSecurity_1 = require("../remote/remoteWindowSecurity");
 const finalScreenshots_1 = require("../desktopHost/finalScreenshots");
+const browserDeniedNotice_1 = require("./browserDeniedNotice");
+exports.FG_STAGE_PUSH_CHANNELS = Object.freeze({
+    active: 'computer:fg-stage-active',
+    splitHeld: 'computer:fg-stage-split-held',
+});
 const RESTRICTED = 'default_public_interface_only';
 const viewers = new Set();
 /** Whether Hub UI viewer tracking is on (Stop IPC on macOS and Windows). */
 let configured = false;
-/** Whether loopback WebRTC setup and preview broadcasts are on. */
+/** Whether preview state broadcasts (active agents, stop-all, final frames) are on. */
+let broadcastsEnabled = false;
+/** Whether loopback WebRTC switch and per-WebContents IP policies are on (macOS). */
 let webrtcConfigured = false;
 /** The LS port the Hub UI is served on (0 while unknown). */
 let lsPort = () => 0;
@@ -77,16 +87,21 @@ function previewPolicyFor(registered, url, devUrl, port) {
 function isPreviewViewer(wc) {
     return (configured &&
         !wc.isDestroyed() &&
+        !(0, remoteWindowSecurity_1.isRemoteContents)(wc) &&
         viewers.has(wc.id) &&
         wc.getType() === 'window' &&
         isHubUiUrl(wc.getURL()));
 }
 /**
  * Registers the Hub UI origin (`currentLsPort`) so local Hub UI windows can
- * pass {@link isPreviewViewer} (e.g. for Stop IPC). On macOS and Windows with
- * `enabled`, also turns loopback WebRTC and preview broadcasts on for those
- * windows only. On Windows with `enabled === false` (e.g. AGY_DESKTOP_PREVIEW=0),
- * still tracks Hub UI windows for Stop IPC without enabling loopback WebRTC.
+ * pass {@link isPreviewViewer} (e.g. for Stop IPC). With `enabled`:
+ * - on macOS, enables loopback WebRTC and preview broadcasts for those windows;
+ * - on Windows, enables preview broadcasts without loopback WebRTC because
+ *   local preview streams over an Electron `MessagePort` + WebCodecs instead of
+ *   Chromium `RTCPeerConnection` (avoiding first-run Windows Firewall modals).
+ * With `enabled === false` (e.g. AGY_DESKTOP_PREVIEW=0), still tracks local
+ * Hub UI windows on macOS and Windows for Stop and foreground-stage IPC/pushes
+ * without enabling preview broadcasts or loopback WebRTC.
  * Call before the app is ready.
  */
 function configurePreviewWebRtc(enabled, currentLsPort) {
@@ -97,15 +112,17 @@ function configurePreviewWebRtc(enabled, currentLsPort) {
         return;
     }
     if (!enabled) {
-        if (process.platform === 'win32') {
-            configured = true;
-            lsPort = currentLsPort;
-        }
+        configured = true;
+        lsPort = currentLsPort;
         return;
     }
     configured = true;
-    webrtcConfigured = true;
+    broadcastsEnabled = true;
     lsPort = currentLsPort;
+    if (process.platform === 'win32') {
+        return;
+    }
+    webrtcConfigured = true;
     electron_1.app.commandLine.appendSwitch('allow-loopback-in-peer-connection');
     electron_1.app.on('web-contents-created', (_event, wc) => {
         wc.setWebRTCIPHandlingPolicy(RESTRICTED);
@@ -126,7 +143,7 @@ function setPreviewAgentsActive(active) {
         return;
     }
     agentsActive = active;
-    if (!webrtcConfigured) {
+    if (!broadcastsEnabled) {
         return;
     }
     for (const wc of electron_1.webContents.getAllWebContents()) {
@@ -193,7 +210,7 @@ function setPreviewActiveAgents(ids) {
         return;
     }
     activeAgents = next;
-    if (!webrtcConfigured) {
+    if (!broadcastsEnabled) {
         return;
     }
     for (const wc of electron_1.webContents.getAllWebContents()) {
@@ -215,7 +232,7 @@ function setPreviewActiveAgentScopes(scopes) {
         return;
     }
     activeAgentScopeList = next;
-    if (!webrtcConfigured) {
+    if (!broadcastsEnabled) {
         return;
     }
     for (const wc of electron_1.webContents.getAllWebContents()) {
@@ -231,7 +248,7 @@ function setPreviewActiveAgentScopes(scopes) {
  * menu bar or the shortcut too. An event, not state: never replayed.
  */
 function notifyPreviewStopAll(e) {
-    if (!webrtcConfigured) {
+    if (!broadcastsEnabled) {
         return;
     }
     const payload = {
@@ -245,11 +262,31 @@ function notifyPreviewStopAll(e) {
     }
 }
 /**
+ * Pushes a validated, closed 4-key browser hard-deny notice
+ * (`computer-preview:browser-denied`) to registered top-frame local Hub UI
+ * windows on macOS while preview broadcasts are on. An event, not state: never
+ * replayed, and dropped if malformed or called on a non-macOS host.
+ */
+function notifyPreviewBrowserDenied(event) {
+    if (!broadcastsEnabled || process.platform !== 'darwin') {
+        return;
+    }
+    const payload = (0, browserDeniedNotice_1.validateBrowserDeniedEvent)(event);
+    if (!payload) {
+        return;
+    }
+    for (const wc of electron_1.webContents.getAllWebContents()) {
+        if (isPreviewViewer(wc)) {
+            wc.send(browserDeniedNotice_1.BROWSER_DENIED_CHANNEL, { ...payload });
+        }
+    }
+}
+/**
  * Pushes a conversation-scoped final-screenshot update to registered local Hub
  * UI windows (`computer-preview:final-screenshots`).
  */
 function notifyPreviewFinalScreenshots(update) {
-    if (!webrtcConfigured) {
+    if (!broadcastsEnabled) {
         return;
     }
     const isGlobal = update.rootConversationId === finalScreenshots_1.FINAL_SCREENSHOTS_ALL_ROOTS;
@@ -278,6 +315,26 @@ function notifyPreviewFinalScreenshots(update) {
             wc.send('computer-preview:final-screenshots', payload);
         }
     }
+}
+/**
+ * Pushes a per-window foreground-stage lifecycle transition
+ * (`computer:fg-stage-active` and `computer:fg-stage-split-held`) to the
+ * staged local Hub UI window's main `WebContents`. Checks `isPreviewViewer`
+ * (not `broadcastsEnabled`) so "Exit split" remains live even when live-preview
+ * streaming is disabled (e.g. `AGY_DESKTOP_PREVIEW=0`).
+ */
+function notifyPreviewFgStageTransition(wc, event) {
+    if (!wc || !isPreviewViewer(wc)) {
+        return;
+    }
+    const meta = { ...event.meta };
+    if (event.snapshot.splitHeld) {
+        wc.send(exports.FG_STAGE_PUSH_CHANNELS.active, event.snapshot.active, meta);
+        wc.send(exports.FG_STAGE_PUSH_CHANNELS.splitHeld, true, event.splitHeldReason, meta);
+        return;
+    }
+    wc.send(exports.FG_STAGE_PUSH_CHANNELS.splitHeld, false, event.splitHeldReason ?? meta.exitReason, meta);
+    wc.send(exports.FG_STAGE_PUSH_CHANNELS.active, false, meta);
 }
 /** Registers a Hub UI window's WebContents (from utils.createWindow). */
 function registerPreviewViewer(wc) {

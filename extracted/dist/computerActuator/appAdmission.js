@@ -24,6 +24,7 @@ exports.remapRefusal = remapRefusal;
 const protobuf_1 = require("@bufbuild/protobuf"); // from //third_party/javascript/bufbuild_protobuf
 const computer_payload_pb_1 = require("../proto/computer_payload_pb"); // from //third_party/jetski/cortex/ext/plugins/computer/computerpb:computer_payload_ts_proto
 const crypto_1 = require("crypto");
+const appIdCodec_1 = require("../computer/appIdCodec");
 exports.MAX_HELLO_POLICIES = 64;
 const MAX_NAMES = 4;
 const MAX_NAME_BYTES = 64;
@@ -67,7 +68,7 @@ function policiesKey(entries) {
         return '';
     }
     const canon = helloPoliciesOf(entries).map((p) => [
-        p.bundleId.toLowerCase(),
+        (0, appIdCodec_1.appIdKey)(p.bundleId),
         p.policy,
         p.teamId,
         p.platform,
@@ -81,19 +82,13 @@ function policiesKey(entries) {
 /** Pure: the sets for a request. */
 function admissionSetsOf(o) {
     const { entries, lockedBundleIds, alwaysAdmittedBundleIds, foregroundAlwaysBundleIds = [], } = o;
-    const blocked = new Set(entries
-        .filter((e) => e.policy === 'never')
-        .map((e) => e.bundleId.toLowerCase()));
+    const blocked = new Set(entries.filter((e) => e.policy === 'never').map((e) => (0, appIdCodec_1.appIdKey)(e.bundleId)));
     const always = new Set(entries
         .filter((e) => e.policy === 'always')
-        .map((e) => e.bundleId.toLowerCase()));
-    const locked = new Set(lockedBundleIds.map((b) => b.toLowerCase()));
-    const admitted = new Set(alwaysAdmittedBundleIds
-        .map((b) => b.toLowerCase())
-        .filter((b) => locked.has(b)));
-    const foregroundAdmitted = new Set(foregroundAlwaysBundleIds
-        .map((b) => b.trim().toLowerCase())
-        .filter((b) => b.length > 0));
+        .map((e) => (0, appIdCodec_1.appIdKey)(e.bundleId)));
+    const locked = new Set(lockedBundleIds.map(appIdCodec_1.appIdKey));
+    const admitted = new Set(alwaysAdmittedBundleIds.map(appIdCodec_1.appIdKey).filter((b) => locked.has(b)));
+    const foregroundAdmitted = new Set(foregroundAlwaysBundleIds.map(appIdCodec_1.normalizeAppId).filter((b) => b.length > 0));
     return {
         blocked,
         admitted,
@@ -120,7 +115,7 @@ function remapRefusal(code, appId, sets) {
     if (!appId || (code !== 'APP_NOT_ALLOWED' && code !== 'APP_NOT_LOCKED')) {
         return undefined;
     }
-    const b = appId.toLowerCase();
+    const b = (0, appIdCodec_1.appIdKey)(appId);
     if (sets.blocked.has(b)) {
         return { code: 'APP_BLOCKED_BY_USER', text: exports.ADMISSION_TEXT.blocked(appId) };
     }

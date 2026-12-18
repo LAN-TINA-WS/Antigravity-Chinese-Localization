@@ -58,9 +58,7 @@ check('app.asar.ready package.json 版本有效且 >= 2.30.0', isVerGte2300(read
 console.log('\n--- 2. 官方 2.30.0 新增 20 个核心原生模块存在性校验 ---');
 const distDir = path.join(root, 'extracted', 'dist');
 const newModules = [
-  path.join(distDir, 'browserEngine', 'browserEngine.js'),
-  path.join(distDir, 'browserEngine', 'cdpPipe.js'),
-  path.join(distDir, 'browserEngine', 'chromeDiscovery.js'),
+  // v2.42.0 官方已移除 browserEngine/{browserEngine,cdpPipe,chromeDiscovery}.js（合并至新版 Webview/WCV 架构）
   path.join(distDir, 'deviceChooser.js'),
   path.join(distDir, 'faviconStore.js'),
   path.join(distDir, 'guestAgentControl.js'),

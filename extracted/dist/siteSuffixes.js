@@ -238,6 +238,15 @@ const US_LOCALITIES = new Set([
     'state',
     'tec',
 ]);
+/**
+ * Three-label public suffixes whose direct children are independent sites
+ * (`visas-immigration.service.gov.uk` vs. `tax.service.gov.uk`), keeping four
+ * labels so sibling services are not batched together while a service's own
+ * subdomains (`www.tax.service.gov.uk` -> `tax.service.gov.uk`) stay grouped.
+ */
+const THREE_LABEL_PUBLIC_SUFFIXES = new Set([
+    'service.gov.uk',
+]);
 /** Computes the registrable domain for a canonical, lowercase, non-IP host. */
 function extractRegistrableDomain(host) {
     const labels = host.split('.');
@@ -257,6 +266,10 @@ function extractRegistrableDomain(host) {
             return n >= 4 ? labels.slice(-4).join('.') : host;
         }
         return labels.slice(-3).join('.');
+    }
+    const lastThree = `${labels[n - 3]}.${sld}.${tld}`;
+    if (THREE_LABEL_PUBLIC_SUFFIXES.has(lastThree)) {
+        return n >= 4 ? labels.slice(-4).join('.') : host;
     }
     const lastTwo = `${sld}.${tld}`;
     return exports.MULTI_LABEL_PUBLIC_SUFFIXES.has(lastTwo) ||

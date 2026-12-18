@@ -293,6 +293,10 @@ class DesktopTrayController {
         this.render();
         this.notifyNew(before);
     }
+    /** Whether `actorId` currently has merged attention `kind` (false once disposed). */
+    hasAttention(actorId, kind) {
+        return !this.disposed && this.attention().get(actorId) === kind;
+    }
     /** Drops dismissals once neither any attention source nor live state references them. */
     pruneDismissed() {
         for (const id of [...this.dismissed]) {

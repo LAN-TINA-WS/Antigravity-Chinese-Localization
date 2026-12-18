@@ -1,7 +1,8 @@
 {
   "name": "antigravity",
   "productName": "Antigravity",
-  "version": "2.41.2",
+  "desktopName": "antigravity-app.desktop",
+  "version": "2.42.0",
   "description": "Antigravity - Agentic Desktop Application",
   "homepage": "https://antigravity.google",
   "author": {

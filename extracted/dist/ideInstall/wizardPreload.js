@@ -6771,7 +6771,151 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "example:\nnpm ci && npm run build": "示例：\nnpm ci && npm run build",
     "example:\nsource ~/.jetski_shell_setup": "示例：\nsource ~/.jetski_shell_setup",
     "Work in Google3. Create conversations in new and existing workspaces.": "在 Google3 中工作。在新建和现有工作区中创建对话。",
-    "e.g. Api-Token": "例如：Api-Token"
+    "e.g. Api-Token": "例如：Api-Token",
+    "This host cannot create a workspace there.": "此主机无法在那里创建工作区。",
+    "Checking Remote Control…": "正在检查远程控制…",
+    "Control what the agent can access and run without asking for approval.": "控制智能体无需请求批准即可访问和运行的内容。",
+    "Waiting for folders to finish zipping…": "正在等待文件夹压缩完成…",
+    "1 day": "1 天",
+    "Rewinds the conversation in a new sandbox from the repository state.": "在新沙盒中根据代码库状态回溯对话。",
+    "File attachments are not supported in this conversation. Remove attached files to send.": "此对话不支持文件附件。请移除附加的文件后再发送。",
+    "New: Gemini can listen to your voice directly. Turn this on to attach your recording so the model hears it natively, not just the transcript.": "新功能：Gemini 可以直接聆听您的语音。开启此功能即可附加您的录音，让模型原生听取音频，而不仅是读取转录文本。",
+    "Remote Control is still starting up. Try again in a moment.": "远程控制仍在启动中，请稍后再试。",
+    "Add custom MCP server": "添加自定义 MCP 服务器",
+    "Web browsers can't be controlled by Computer Use. Browser Use is disabled by your organization's administrator.": "计算机使用无法控制网页浏览器。您的组织管理员已停用浏览器使用。",
+    "This skill was force disabled.": "此技能已被强制停用。",
+    "Couldn't start signing in. Try again.": "无法开始登录，请重试。",
+    "Could not verify update status after bundle update. Retry to update.": "组合包更新后无法验证更新状态。请重试更新。",
+    "Resume it to browse this folder.": "恢复环境以浏览此文件夹。",
+    "Open automation": "打开自动化",
+    "All plugins in this bundle are blocked by organization policy.": "此组合包中的所有插件均已被组织策略阻止。",
+    "Stop current turn and send now": "停止当前轮次并立即发送",
+    "This chat's environment is paused. Click to resume and load media.": "此对话的环境已暂停。点击以恢复并加载媒体。",
+    "Browser Use suggestion": "浏览器使用建议",
+    "Updates also apply automatically on next restart.": "更新也会在下次重启时自动应用。",
+    "Response (incl. tool calls)": "响应（含工具调用）",
+    "Access denied: couldn't load your conversations. Check that your account has an active Gemini Enterprise license for this project, or contact your organization administrator.": "访问被拒绝：无法加载您的对话。请检查您的账户是否拥有此项目的有效 Gemini Enterprise 许可证，或联系组织管理员。",
+    "Each header name can be used only once.": "每个标头名称只能使用一次。",
+    "Remaining plugins in this bundle are blocked by organization policy.": "此组合包中的其余插件均已被组织策略阻止。",
+    "One-time Remote Control pairing link": "一次性远程控制配对链接",
+    "Your own OAuth client": "您自己的 OAuth 客户端",
+    "Local agents are disabled by your organization administrator.": "本地智能体已被您的组织管理员停用。",
+    "No remote devices are currently connected.": "当前没有已连接的远程设备。",
+    "Resume it to load this PDF.": "恢复环境以加载此 PDF。",
+    "Expand media (i)": "展开媒体 (i)",
+    "Clear auto-updated plugins": "清除已自动更新的插件",
+    "Your browser blocked the sign-in page. Select Sign in on the bundle's page to try again.": "您的浏览器阻止了登录页面。请在组合包页面选择“登录”重试。",
+    "Resuming…": "正在恢复…",
+    "Resume environment to load media": "恢复环境以加载媒体",
+    "Using computer · Thinking…": "正在使用电脑 · 思考中…",
+    "Unverified signature (may be unsigned or ad-hoc)": "未经验证的签名（可能未签名或为临时签名）",
+    "Paused: review changes to re-enable.": "已暂停：需要检查更改才能重新启用。",
+    "Starts a new sandbox, copying artifacts and uncommitted edits when the current sandbox is running.": "启动新沙盒，在当前沙盒正在运行时复制产物和未提交的编辑。",
+    "Previously used in this run": "本次运行中曾使用",
+    "Message not sent": "消息未发送",
+    "Resuming this chat's environment to load media.": "正在恢复此对话的环境以加载媒体。",
+    "Connected just now": "刚刚连接",
+    "This plugin view runs inside a conversation. Start a new conversation, then open it again.": "此插件视图需在对话中运行。请先新建对话，然后再重新打开。",
+    "This chat's environment is paused. Close this preview and click a tile to resume.": "此对话的环境已暂停。请关闭此预览并点击卡片以恢复。",
+    "Unpair this device? It will be disconnected and will need to pair again to connect.": "取消配对此设备？设备将断开连接，下次需要重新配对才能连接。",
+    "Disabled until you review and enable this plugin.": "在您检查并启用此插件前已保持停用。",
+    "Couldn't unpair the device. Try again, or turn off Remote Control in Settings.": "无法取消配对该设备。请重试，或在“设置”中关闭远程控制。",
+    "Review hooks before enabling": "启用前请先检查 Hooks",
+    "Allow, ask, or block websites the agent can visit in the browser or read directly (same list as Permissions). Browser subagent requires Google Chrome.": "允许、询问或阻止智能体在浏览器中访问或直接读取的网站（与“权限”共用同一列表）。浏览器子智能体需要 Google Chrome。",
+    "Display language for the application interface": "应用界面的显示语言",
+    "Voice dictation is busy right now. Try again in a few minutes.": "语音听写服务当前繁忙，请几分钟后再试。",
+    "MCP config file already exists. Try again.": "MCP 配置文件已存在，请重试。",
+    "Pair a new device": "配对新设备",
+    "Couldn't generate a new pairing code. Try again.": "无法生成新的配对码，请重试。",
+    "Configure your interface layout, chat input, application behavior, and workspace defaults.": "配置界面布局、对话输入、应用行为和工作区默认设置。",
+    "Using browser and computer": "正在使用浏览器和电脑",
+    "Register this redirect URI on your OAuth client:": "请在您的 OAuth 客户端上注册此重定向 URI：",
+    "Bundle contents updated": "组合包内容已更新",
+    "Client secret (optional)": "客户端密钥（可选）",
+    "Scroll to view more files": "滚动即可查看更多文件",
+    "Your organization's AI spending limit was reached. Ask your admin to raise it.": "已达到您组织的 AI 支出上限。请联系管理员提高限额。",
+    "Single-use for one device; using either the code or QR link expires both. Requests without a valid code or link are automatically denied.": "仅限单台设备一次性使用；使用配对码或二维码链接后两者均会失效。没有有效配对码或链接的请求将自动被拒绝。",
+    "Send the recorded audio clip alongside unedited dictated text for Gemini models.": "为 Gemini 模型同时发送录制的音频片段和未经编辑的听写文本。",
+    "Resume to load": "恢复以加载",
+    "Scan the QR code or enter the one-time code on your other device to pair automatically.": "在另一台设备上扫描二维码或输入一次性配对码即可自动配对。",
+    "Failed to cancel task": "取消任务失败",
+    "Only use MCP servers from developers you trust. Google does not control which tools developers make available and cannot verify that they will work as intended or that they won't change.": "请仅使用您信任的开发者提供的 MCP 服务器。Google 无法控制开发者提供哪些工具，也无法验证这些工具是否能按预期运行或不会发生变化。",
+    "Resume it to load this recording.": "恢复环境以加载此录音。",
+    "Device unpaired.": "设备已取消配对。",
+    "Configure voice mode and speech dictation preferences.": "配置语音模式和语音听写偏好设置。",
+    "Saved in unavailable projects": "保存在不可用项目中",
+    "Permissions & domains": "权限与域名",
+    "Unpair": "取消配对",
+    "Marketplace installs aren't available remotely. Open this chat on the paired computer to add this plugin.": "远程状态下无法从插件市场安装。请在已配对的电脑上打开此对话以添加该插件。",
+    "Web browsers can't be controlled by Computer Use. Browser Use isn't available to handle web pages right now.": "计算机使用无法控制网页浏览器。浏览器使用目前无法处理网页。",
+    "Cannot revert messages from before this conversation was forked": "无法还原此对话 Fork 之前的消息",
+    "Pairing code expired": "配对码已过期",
+    "Resume it to load this artifact.": "恢复环境以加载此产物。",
+    "Back to Permissions": "返回权限设置",
+    "Voice dictation isn't available for this account. If your organization manages your account, ask your admin to check your license.": "此账户暂不支持语音听写。如果您的账户由组织管理，请联系管理员检查许可证。",
+    "Resume it to load this image.": "恢复环境以加载此图片。",
+    "Add extra header": "添加额外标头",
+    "This chat's environment is paused. Click to resume and load this image.": "此对话的环境已暂停。点击以恢复并加载此图片。",
+    "Add custom server": "添加自定义服务器",
+    "Wait for the current response to finish before sending a message.": "请等待当前回复完成后再发送消息。",
+    "Allow, ask, or block websites the agent can visit in the browser or read directly (same list as Permissions). Browser subagent runs in the built-in browser, so no separate browser install is needed.": "允许、询问或阻止智能体在浏览器中访问或直接读取的网站（与“权限”共用同一列表）。浏览器子智能体运行在内置浏览器中，无需单独安装浏览器。",
+    "Paused: setup required to re-enable.": "已暂停：需要完成设置才能重新启用。",
+    "Could not find the MCP config file.": "无法找到 MCP 配置文件。",
+    "Show tool arguments": "显示工具参数",
+    "A remote device connected to this computer.": "有一台远程设备已连接到此计算机。",
+    "Automatic": "自动",
+    "Start a conversation to open this view": "新建对话以打开此视图",
+    "Use Browser Use for web pages": "使用“浏览器使用”处理网页",
+    "Billing for voice dictation needs attention. Ask your admin to check your organization's billing settings.": "语音听写的结算状态需要处理。请联系管理员检查组织的结算设置。",
+    "Browser Use unavailable": "浏览器使用不可用",
+    "You can always change this in Settings.": "您随时可以在“设置”中更改此设置。",
+    "Web browsers can't be controlled by Computer Use. Set up Browser Use in Browser Settings to handle web pages.": "计算机使用无法控制网页浏览器。请在“浏览器设置”中设置浏览器使用，以处理网页。",
+    "Removed": "已移除",
+    "readDir is not supported by the file system provider": "文件系统提供程序不支持 readDir",
+    "Resume it to load this media.": "恢复环境以加载此媒体。",
+    "Stop & send": "停止并发送",
+    "One list for all websites the agent can visit or read. Accessible from both Permissions and Browser.": "智能体可访问或读取的所有网站共用一份列表，可在“权限”和“浏览器”中同时管理。",
+    "Resume it to load this audio file.": "恢复环境以加载此音频文件。",
+    "Generate a one-time pairing code or QR link to connect another device.": "生成一次性配对码或二维码链接以连接另一台设备。",
+    "Accept suggestion (Tab)": "接受建议 (Tab)",
+    "The voice dictation quota for this account is used up. Try again later.": "此账户的语音听写配额已用完，请稍后再试。",
+    "Select element": "选择元素",
+    "File changes before the fork point can't be reverted because they belong to the original conversation.": "无法还原 Fork 点之前的文件更改，因为它们属于原对话。",
+    "Show details (i)": "显示详情 (i)",
+    "Resume it to browse workspace files.": "恢复环境以浏览工作区文件。",
+    "The list of remote devices is not available right now. Devices may still be connected.": "当前无法获取远程设备列表，设备可能仍处于连接状态。",
+    "Enter a name for each header.": "请为每个标头输入名称。",
+    "Needs review": "待检查",
+    "OAuth client": "OAuth 客户端",
+    "One-time link — don't share in chat": "一次性链接 — 请勿在对话中分享",
+    "Native audio dictation": "原生音频听写",
+    "Connect a tool that isn't in the store, like your company's own software or a server you're building.": "连接商店中没有的工具，例如您公司的自有软件或您正在构建的服务器。",
+    "Enter a valid URL that starts with https://": "请输入以 https:// 开头的有效 URL",
+    "This plugin may be uninstalled, disabled, or unavailable in your current conversation.": "此插件可能已卸载、停用，或在当前对话中不可用。",
+    "Fewer than 100 users": "少于 100 位用户",
+    "Previous 10-digit code was replaced. Earlier unused QR links stay valid until they expire.": "之前的 10 位配对码已被替换。更早生成但未使用的二维码链接在过期前仍然有效。",
+    "Used as this server's ID in mcp_config.json, in lowercase with hyphens (for example, \"My Server\" becomes \"my-server\").": "在 mcp_config.json 中用作此服务器的 ID，采用带连字符的小写格式（例如，“My Server”会变为“my-server”）。",
+    "Resuming environment to load media": "正在恢复环境以加载媒体",
+    "Fork in New Sandbox": "在新沙盒中 Fork",
+    "10-digit pairing code": "10 位配对码",
+    "Client ID": "客户端 ID",
+    "Auto-updated": "已自动更新",
+    "Preparing pairing code…": "正在准备配对码…",
+    "Generate new code": "生成新配对码",
+    "Click to resume": "点击恢复",
+    "Header names can't contain spaces or characters like : ( ) or @.": "标头名称不能包含空格或 : ( ) 或 @ 等字符。",
+    "Can't import cookies from this Chrome profile while it isn't the active, most recently used profile or while a work or managed profile is open. Close any work or managed Chrome windows, switch to this profile in Chrome, then try again.": "当此 Chrome 配置文件不是当前活跃且最近使用的配置文件，或者有工作或受管理的配置文件处于打开状态时，无法从中导入 Cookie。请关闭所有工作或受管理的 Chrome 窗口，在 Chrome 中切换到此配置文件，然后重试。",
+    "MCP config file contains invalid JSON. Fix the file and try again.": "MCP 配置文件包含无效的 JSON。请修复该文件并重试。",
+    "Unpairing…": "正在取消配对…",
+    "Sign-in method": "登录方式",
+    "Couldn't prepare a pairing code. Try again.": "无法准备配对码，请重试。",
+    "How this server appears in your list of MCP servers. You can change the suggested name.": "此服务器在您的 MCP 服务器列表中的显示方式。您可以更改建议的名称。",
+    "Your network blocked voice dictation. Ask your admin to allow HTTP/2 to the voice dictation service and exempt it from TLS inspection.": "您的网络阻止了语音听写。请联系管理员放行语音听写服务的 HTTP/2 连接并将其豁免于 TLS 检测。",
+    "Added plugins sync with Antigravity remote.": "已添加的插件会与 Antigravity 远程版同步。",
+    "Added plugins sync with Antigravity app.": "已添加的插件会与 Antigravity 应用同步。",
+    "Retry loading media": "重试加载媒体",
+    "Select the latest snapshot from the quick pick.": "从快速选择器中选择最新快照。",
+    "Go to Workspace > Restore to Snapshot in the top menu.": "在顶部菜单中前往“工作区 > 恢复到快照”。"
 };
 
   const coreWords = {
@@ -9391,8 +9535,59 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
           }
     }],
     [["updated"], (trimmed, text) => {
-      // 收紧 Updated 时间戳正则：仅后接明确时间词或月份数字才译为 "更新于"
-          if (/^Updated\s+(?:just now|today|yesterday|\d|a\s+(?:moment|few|minute|hour|day|week|month|year)|an\s+hour|last\s+|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i.test(trimmed)) {
+      let _rx;
+      if ((_rx = /^Updated (\d+) plugins?; (\d+) paused to review changes$/.exec(trimmed))) {
+            const fixed = '已更新 ' + _rx[1] + ' 个插件；' + _rx[2] + ' 个已暂停以供审查更改';
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Updated (\d+) plugins?$/.exec(trimmed))) {
+            const fixed = '已更新 ' + _rx[1] + ' 个插件';
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Updated (\d+) of (\d+), (\d+) failed:\s*(.+)$/.exec(trimmed))) {
+            const fixed = '已更新 ' + _rx[1] + ' 个（共 ' + _rx[2] + ' 个），' + _rx[3] + ' 个失败：' + _rx[4];
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Updated (\d+) sites?; couldn['’]t import ([^\r\n]{1,200})\.$/.exec(trimmed))) {
+            const fixed = '已更新 ' + _rx[1] + ' 个站点；无法导入 ' + _rx[2] + '。';
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Updated (\d+) sites?\.\s*No cookies found for ([^\r\n]{1,200}) in Chrome\.$/.exec(trimmed))) {
+            const fixed = '已更新 ' + _rx[1] + ' 个站点。在 Chrome 中未找到 ' + _rx[2] + ' 的 Cookie。';
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Updated (\d+) sites?\.$/.exec(trimmed))) {
+            const fixed = '已更新 ' + _rx[1] + ' 个站点。';
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Updated ([^\r\n]{1,100}); paused to review changes$/.exec(trimmed))) {
+            const fixed = '已更新“' + _rx[1] + '”；已暂停以供审查更改';
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Updated ([^\r\n]{1,100}) to (v?\d[\w.-]{0,30})$/.exec(trimmed))) {
+            const fixed = '已将“' + _rx[1] + '”更新至 ' + _rx[2];
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Updated in ([^\r\n]{1,120})$/.exec(trimmed))) {
+            const fixed = '已在 ' + _rx[1] + ' 中更新';
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Updated with ([^\r\n]{1,120})$/.exec(trimmed))) {
+            const fixed = '已随 ' + _rx[1] + ' 一同更新';
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      // 收紧 Updated 时间戳正则：仅后接明确时间词、日期或月份才译为 "更新于"
+          if (/^Updated\s+(?:just now|today|yesterday|\d+\s*(?:sec|min|hr|hour|day|wk|week|mo|month|yr|year|s\b|m\b|h\b|d\b|[秒分时天周月年])|\d{1,4}[-/:]\d{1,2}|a\s+(?:moment|few|minute|hour|day|week|month|year)|an\s+hour|last\s+|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i.test(trimmed)) {
             const fixed = trimmed.replace(/^Updated\s+(.+)$/i, (_m, rest) => '更新于 ' + rest)
               .replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\b/gi, (_m, mon, day) => {
                 const monMap = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
@@ -9674,7 +9869,17 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     }],
     [["add"], (trimmed, text) => {
       let _rx;
-      if ((_rx = /^Add bundle\s+(.+)$/i.exec(trimmed))) {
+      if ((_rx = /^Add bundle installs (\d+) plugins?;\s*the ones you already have stay as they are\.?$/i.exec(trimmed))) {
+            const fixed = '点击“添加组合包”将安装 ' + _rx[1] + ' 个插件；已安装的插件将保持不变。';
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Add bundle installs (\d+) plugins?\.?$/i.exec(trimmed))) {
+            const fixed = '点击“添加组合包”将安装 ' + _rx[1] + ' 个插件。';
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Add bundle\s+(?!installs\b)(.+)$/i.exec(trimmed))) {
             const fixed = applyAnchoredMatch(_rx, '添加组合包 $1');
             cacheSet(trimmed, fixed);
             return replaceTrimmed(text, trimmed, fixed);
@@ -10911,7 +11116,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     }],
     [["added"], (trimmed, text) => {
       let _rx;
-      if ((_rx = /^Added ([^.\r\n]{1,80})\.$/.exec(trimmed)) && !/\b(?:are|is|will|can|have|has|were|was)\b/i.test(_rx[1])) {
+      if ((_rx = /^Added ([^.\r\n]{1,80})\.$/.exec(trimmed)) && !/\b(?:are|is|will|can|have|has|were|was|sync|syncs)\b/i.test(_rx[1])) {
             const fixed = '已添加 ' + _rx[1] + '。';
             cacheSet(trimmed, fixed);
             return replaceTrimmed(text, trimmed, fixed);
@@ -14105,8 +14310,14 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
       }
     }],
     [["imported"], (trimmed, text) => {
-      if (/^Imported (\d+) cookies? from ([^\r\n]{1,100})$/.test(trimmed)) {
-        const fixed = trimmed.replace(/^Imported (\d+) cookies? from ([^\r\n]{1,100})$/, (_m, n, src) => padCjk('已从', src.trim(), '导入 ' + n + ' 条 Cookie'));
+      let _rx;
+      if ((_rx = /^Imported (\d+) cookies?\.?$/.exec(trimmed))) {
+        const fixed = '已导入 ' + _rx[1] + ' 条 Cookie' + (trimmed.endsWith('.') ? '。' : '');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Imported (\d+) cookies? from ([^\r\n]{1,100}?)(\.)?$/.exec(trimmed))) {
+        const fixed = padCjk('已从', _rx[2].trim(), '导入 ' + _rx[1] + ' 条 Cookie') + (_rx[3] ? '。' : '');
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
@@ -15790,6 +16001,390 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
+      if ((_rx = /^(\d+) auto-updated · (\d+) needs? setup$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 个已自动更新 · ' + _rx[2] + ' 个需要设置';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) auto-updated plugins? needs? setup$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 个自动更新的插件需要设置';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) plugins? auto-updated$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 个插件已自动更新';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) auto-updated$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 个已自动更新';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) plugin updates? available$/.exec(trimmed))) {
+        const fixed = '有 ' + _rx[1] + ' 项插件更新可用';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) updates? available$/.exec(trimmed))) {
+        const fixed = '有 ' + _rx[1] + ' 项可用更新';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) updates? failed:\s*(.+)$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 项更新失败：' + _rx[2];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) remote devices? connected to this computer\.$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 台远程设备已连接到此计算机。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) plugins?\. (All|Remaining) plugins(?: in this bundle)? are blocked by organization policy\.$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 个插件。' + (_rx[2] === 'All' ? '此组合包中的所有插件均已被组织策略阻止。' : '其余插件已被组织策略阻止。');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) plugins? blocked by organization policy (?:is|are) skipped\.$/.exec(trimmed))) {
+        const fixed = '系统将跳过 ' + _rx[1] + ' 个已被组织策略阻止的插件。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) removed$/.exec(trimmed))) {
+        const fixed = '移除 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["using"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Using computer · ([^\r\n·]{1,100}) · Thinking \((\d+)s\)…$/.exec(trimmed))) {
+        const fixed = '正在使用电脑 · ' + _rx[1].trim() + ' · 思考中（' + _rx[2] + ' 秒）…';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Using computer · ([^\r\n·]{1,100}) · Thinking…$/.exec(trimmed))) {
+        const fixed = '正在使用电脑 · ' + _rx[1].trim() + ' · 思考中…';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Using computer · Thinking \((\d+)s\)…$/.exec(trimmed))) {
+        const fixed = '正在使用电脑 · 思考中（' + _rx[1] + ' 秒）…';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Using computer · ([^\r\n·]{1,100}) · ([^\r\n]{1,120}) \((\d+)s\)$/.exec(trimmed))) {
+        const fixed = '正在使用电脑 · ' + _rx[1].trim() + ' · ' + _rx[2].trim() + '（' + _rx[3] + ' 秒）';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Using computer · ([^\r\n·]{1,100}) · ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '正在使用电脑 · ' + _rx[1].trim() + ' · ' + _rx[2].trim();
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Using computer · ([^\r\n]{1,120}) \((\d+)s\)$/.exec(trimmed))) {
+        const fixed = '正在使用电脑 · ' + _rx[1].trim() + '（' + _rx[2] + ' 秒）';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Using computer · ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '正在使用电脑 · ' + _rx[1].trim();
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Using computer \((\d+)s\)$/.exec(trimmed))) {
+        const fixed = '正在使用电脑（' + _rx[1] + ' 秒）';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["added", "adds", "removes", "removed"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Added ([^\r\n]{1,100}), but it failed to start$/.exec(trimmed))) {
+        const fixed = '已添加“' + _rx[1] + '”，但未能启动';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Added with update in ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '已在更新 ' + _rx[1] + ' 时添加';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Removed with update in ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '已在更新 ' + _rx[1] + ' 时移除';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Adds ([^\r\n·]{1,120}) · Removes ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '添加 ' + _rx[1].trim() + ' · 移除 ' + _rx[2].trim();
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Adds ([^\r\n]{1,120})$/.exec(trimmed)) && !/\b(?:a|an|the|to|for|with|from|into|when|if|that|which)\b/i.test(_rx[1])) {
+        const fixed = '添加 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Removes ([^\r\n]{1,120})$/.exec(trimmed)) && !/\b(?:a|an|the|to|for|with|from|into|when|if|that|which)\b/i.test(_rx[1])) {
+        const fixed = '移除 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["share", "send", "delete", "purchase", "foreground"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^(Share|Send|Delete|Purchase) in ([^\r\n]{1,60})$/.exec(trimmed))) {
+        const actMap = { Share: '分享', Send: '发送', Delete: '删除', Purchase: '购买' };
+        const fixed = '在 ' + _rx[2] + ' 中' + actMap[_rx[1]];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Foreground action in ([^\r\n]{1,80})$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 中的前台操作';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["update", "retry", "review", "setup", "new", "include"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Update all (\d+) plugins?$/.exec(trimmed))) {
+        const fixed = _rx[1] === '1' ? '更新 1 个插件' : '更新全部 ' + _rx[1] + ' 个插件';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Retry updating ([^\r\n]{1,100})$/.exec(trimmed))) {
+        const fixed = '重试更新“' + _rx[1] + '”';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Review setup for ([^\r\n]{1,100})$/.exec(trimmed))) {
+        const fixed = '检查“' + _rx[1] + '”的设置';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Setup required to finish updating (\d+) plugins?$/.exec(trimmed))) {
+        const fixed = '需要设置才能完成 ' + _rx[1] + ' 个插件的更新';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Setup required to finish updating ([^\r\n]{1,100})$/.exec(trimmed))) {
+        const fixed = '需要设置才能完成“' + _rx[1] + '”的更新';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^New version (v?\d[\w.-]{0,30})$/.exec(trimmed))) {
+        const fixed = '新版本 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Include ([^\r\n]{1,100}) in bundle$/.exec(trimmed))) {
+        const fixed = '在组合包中包含“' + _rx[1] + '”';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["expires", "zoom", "connected", "conversation", "cost", "input", "output", "cache", "turn", "tot"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Expires in (\d[\w:\s-]{0,30})$/.exec(trimmed))) {
+        const fixed = _rx[1].trim() + ' 后过期';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Zoom (\d+%), reset to fit$/.exec(trimmed))) {
+        const fixed = '缩放 ' + _rx[1] + '，重置为适合窗口';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Connected (\d+) (mins?|hrs?) ago$/.exec(trimmed))) {
+        const fixed = _rx[1] + (_rx[2].startsWith('hr') ? ' 小时前连接' : ' 分钟前连接');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Conversation:\s*([^\r\n]{1,200})$/.exec(trimmed))) {
+        const fixed = '所属对话：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Cost summary:\s*([^\r\n]{1,200})$/.exec(trimmed))) {
+        const fixed = '费用摘要：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(Input|Output|Cache):\s*([^\r\n]{1,40}) \/ 1M tokens$/.exec(trimmed))) {
+        const lbl = _rx[1] === 'Input' ? '输入' : _rx[1] === 'Output' ? '输出' : '缓存';
+        const fixed = lbl + '：' + _rx[2] + ' / 1M Token';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(Turn|Tot):\s*([^\s/]+\/[^\s]+)(?:\s+([^\r\n]{1,30}))?$/.exec(trimmed))) {
+        const lbl = _rx[1] === 'Turn' ? '本轮' : '总计';
+        const fixed = lbl + '：' + _rx[2] + (_rx[3] ? ' ' + _rx[3] : '');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["resuming", "resume", "allow", "always", "signed", "unpair", "unable", "an", "all", "remaining", "your", "searched", "searching", "header", "remove", "also", "maximum", "bring", "configure", "automatically"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^(Resuming|Resume) environment to load ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = (_rx[1] === 'Resuming' ? '正在恢复环境以加载 ' : '恢复环境以加载 ') + _rx[2];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Allow for (\d+) (minutes?|hours?)$/.exec(trimmed))) {
+        const fixed = '允许 ' + _rx[1] + (_rx[2].startsWith('hour') ? ' 小时' : ' 分钟');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Always isn['’]t offered for ([^\r\n]{1,100}): it runs as a standalone executable without an app bundle\.$/.exec(trimmed))) {
+        const fixed = '无法为 ' + _rx[1] + ' 提供“始终允许”：它以独立可执行文件运行，不含应用包。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Always allow '([^\r\n]{1,160})'$/.exec(trimmed))) {
+        const fixed = "始终允许 '" + _rx[1] + "'";
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Signed by ([^\r\n]{1,160})$/.exec(trimmed))) {
+        const fixed = '签名者：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Unpair ([^\r\n]{1,100}) \(([^\r\n]{1,60})\)$/.exec(trimmed))) {
+        const fixed = '取消配对 ' + _rx[1] + '（' + _rx[2] + '）';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Unable to load image:\s*(.+)$/.exec(trimmed))) {
+        const fixed = '无法加载图片：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^An MCP server with this URL is already configured:\s*([^\r\n]{1,120})\.$/.exec(trimmed))) {
+        const fixed = '已配置使用此 URL 的 MCP 服务器：' + _rx[1] + '。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(All|Remaining) plugins in this bundle are blocked by organization policy:\s*(.+)$/.exec(trimmed))) {
+        const fixed = (_rx[1] === 'All' ? '此组合包中的所有插件均已被组织策略阻止：' : '此组合包中的其余插件均已被组织策略阻止：') + _rx[2];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Your network blocked voice dictation\. Ask your admin to allow HTTP\/2 to ([^\s]+) and exempt it from TLS inspection\.$/.exec(trimmed))) {
+        const fixed = '您的网络阻止了语音听写。请联系管理员放行到 ' + _rx[1] + ' 的 HTTP/2 连接并将其豁免于 TLS 检测。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Your network blocked voice dictation\. Ask your admin to allow HTTP\/2 to ([^\s]+)\.$/.exec(trimmed))) {
+        const fixed = '您的网络阻止了语音听写。请联系管理员放行到 ' + _rx[1] + ' 的 HTTP/2 连接。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Your network blocked voice dictation\. Ask your admin to exempt ([^\s]+) from TLS inspection\.$/.exec(trimmed))) {
+        const fixed = '您的网络阻止了语音听写。请联系管理员将 ' + _rx[1] + ' 豁免于 TLS 检测。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Your network['’]s proxy blocked voice dictation\. Ask your admin to allow connections to ([^\s]+)\.$/.exec(trimmed))) {
+        const fixed = '您的网络代理阻止了语音听写。请联系管理员允许连接到 ' + _rx[1] + '。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(Searched|Searching) ([^\r\n]{1,100}) for "([^\r\n]{1,200})"$/.exec(trimmed))) {
+        const fixed = (_rx[1] === 'Searched' ? '已在 ' : '正在 ') + _rx[2] + ' 上搜索“' + _rx[3] + '”';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Header (\d+) (name|value)$/.exec(trimmed))) {
+        const fixed = '标头 ' + _rx[1] + (_rx[2] === 'name' ? ' 名称' : ' 值');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Remove header (\d+)$/.exec(trimmed))) {
+        const fixed = '移除标头 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Also saved in (\d+) projects?$/.exec(trimmed))) {
+        const fixed = '也已保存在 ' + _rx[1] + ' 个项目';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Also saved in ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '也已保存在 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Maximum (\d+) attachments? reached$/.exec(trimmed))) {
+        const fixed = '已达到 ' + _rx[1] + ' 个附件的上限';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Bring rules, skills, MCP servers, and recent local chats from other coding apps into ([^\r\n]{1,60})\.$/.exec(trimmed))) {
+        const fixed = '将其他编程应用中的规则、技能、MCP 服务器和近期本地对话导入到 ' + _rx[1] + '。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Configure remote control, network secrets, environment variables, and runtime settings for your local and ([^\r\n]{1,60}) environments\.$/.exec(trimmed))) {
+        const surfCn = SURFACE_MAP[_rx[1].trim().toLowerCase()] || _rx[1].trim();
+        const fixed = '配置本地和' + surfCn + '环境的远程控制、网络机密、环境变量与运行时设置。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Automatically create new ([^\r\n]{1,40}) and ([^\r\n]{1,40}) workspaces when the conversation starts(?:, and reuse ([^\r\n]{1,120}))?$/.exec(trimmed))) {
+        const fixed = '对话开始时自动创建新的 ' + _rx[1] + ' 和 ' + _rx[2] + ' 工作区' + (_rx[3] ? '，并复用 ' + _rx[3] : '');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["__other__"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^\+(\d+) added · (\d+) removed$/.exec(trimmed))) {
+        const fixed = '添加 +' + _rx[1] + ' · 移除 ' + _rx[2];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [null, (trimmed, text) => {
+      const len = trimmed.length;
+      if (len < 8 || len > 200) return;
+      const lastCh = trimmed.charCodeAt(len - 1);
+      if (lastCh !== 46 && lastCh !== 41 && lastCh !== 100 && lastCh !== 101) return;
+      let _rx;
+      if (lastCh === 46 && trimmed.includes("can't be controlled by Computer Use.")) {
+        if ((_rx = /^([^\r\n]{1,60}) can't be controlled by Computer Use\. Browser Use is disabled by your organization's administrator\.$/.exec(trimmed))) {
+          const fixed = '计算机使用无法控制 ' + _rx[1] + '。您的组织管理员已停用浏览器使用。';
+          cacheSet(trimmed, fixed);
+          return replaceTrimmed(text, trimmed, fixed);
+        }
+        if ((_rx = /^([^\r\n]{1,60}) can't be controlled by Computer Use\. Browser Use isn't available to handle web pages right now\.$/.exec(trimmed))) {
+          const fixed = '计算机使用无法控制 ' + _rx[1] + '。浏览器使用目前无法处理网页。';
+          cacheSet(trimmed, fixed);
+          return replaceTrimmed(text, trimmed, fixed);
+        }
+        if ((_rx = /^([^\r\n]{1,60}) can't be controlled by Computer Use\. Set up Browser Use in Browser Settings to handle web pages\.$/.exec(trimmed))) {
+          const fixed = '计算机使用无法控制 ' + _rx[1] + '。请在“浏览器设置”中设置浏览器使用，以处理网页。';
+          cacheSet(trimmed, fixed);
+          return replaceTrimmed(text, trimmed, fixed);
+        }
+      }
+      if (lastCh === 46 && trimmed.endsWith(' connected to this computer.') && !/[\u4e00-\u9fff]/.test(trimmed) && (_rx = /^([^\r\n]{1,80}) connected to this computer\.$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 已连接到此计算机。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if (lastCh === 41 && trimmed.endsWith(' (archived)') && !/[\u4e00-\u9fff]/.test(trimmed) && (_rx = /^([^\r\n]{1,120}) \(archived\)$/.exec(trimmed))) {
+        const fixed = _rx[1] + '（已归档）';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((lastCh === 100 || lastCh === 101) && (trimmed.endsWith(', completed') || trimmed.endsWith(', live')) && !/[\u4e00-\u9fff]/.test(trimmed) && (_rx = /^([^,.\r\n]{1,60}), (completed|live)$/.exec(trimmed))) {
+        const fixed = _rx[1] + (_rx[2] === 'completed' ? '，已完成' : '，实时');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
     }]
   ];
 
@@ -17326,7 +17921,16 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     'lsp-hover-signature',
     'markdown-frontmatter',
     'chat-mention-chip',
-    'feed-card-latest-reply'
+    'feed-card-latest-reply',
+    'computer-app-policy-path',
+    'permission-upload-file-label',
+    'permission-upload-file-path',
+    'permission-upload-file-stem',
+    'permission-upload-file-tail',
+    'configure-branches-folder-label',
+    'compact-media-caption',
+    'rc-pairing-code',
+    'custom-mcp-server-url-readonly'
   ]);
   const SUBAGENT_LABEL_WHITELIST = new Set(['subagent', '子智能体']);
   const PLUGIN_VIEW_TITLE_WHITELIST = new Set(['apps', '应用']);
@@ -17339,6 +17943,8 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
   const MARKDOWN_CARVED_OUT_TESTIDS = new Set([
     'html-selection-add-to-chat',
     'html-selection-comment',
+    'webview-picked-element-add-to-chat',
+    'webview-picked-element-comment',
     'agent-embed-open-button',
     'code-block-preview-toggle',
     'markdown-table-menu',
@@ -17347,7 +17953,9 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     'markdown-table-modal-close',
     'plugin-card-fallback',
     'chat-credential-card-action',
-    'chat-credential-card-scope'
+    'chat-credential-card-scope',
+    'chat-automation-card-enable',
+    'chat-automation-card-open'
   ]);
   const MARKDOWN_CARVED_OUT_SELECTOR = Array.from(MARKDOWN_CARVED_OUT_TESTIDS)
     .map(id => '[data-testid="' + id + '"]')
@@ -19536,13 +20144,17 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     if (mAriaFullScr) {
       return replaceTrimmed(text, trimmed, '全屏查看 ' + mAriaFullScr[1]);
     }
-    const mAriaVerb = trimmed.match(/^(Pause|Resume|Restart|Delete|Toggle|Reconnect|Disconnect|Enable|Connect|Close|Inspect|Focus|Capture|Untrust|Download) ([^\r\n]{1,120})$/);
+    const mAriaOpenAuto = trimmed.match(/^Open ([^\r\n]{1,120}) automation details$/);
+    if (mAriaOpenAuto) {
+      return replaceTrimmed(text, trimmed, '打开“' + mAriaOpenAuto[1] + '”自动化详情');
+    }
+    const mAriaVerb = trimmed.match(/^(Pause|Resume|Restart|Delete|Toggle|Reconnect|Disconnect|Enable|Connect|Close|Inspect|Focus|Capture|Untrust|Download|Update|Updating|Dismiss|Unpair) ([^\r\n]{1,120})$/);
     if (mAriaVerb) {
       const vMap = {
         Pause: '暂停', Resume: '恢复', Restart: '重启', Delete: '删除', Toggle: '切换',
         Reconnect: '重新连接', Disconnect: '断开连接：', Enable: '启用', Connect: '连接',
         Close: '关闭', Inspect: '检查', Focus: '切换到', Capture: '截取', Untrust: '取消信任',
-        Download: '下载'
+        Download: '下载', Update: '更新', Updating: '正在更新', Dismiss: '关闭', Unpair: '取消配对'
       };
       const pfx = vMap[mAriaVerb[1]];
       const fixed = pfx.endsWith('：') ? pfx + mAriaVerb[2] : pfx + ' ' + mAriaVerb[2];

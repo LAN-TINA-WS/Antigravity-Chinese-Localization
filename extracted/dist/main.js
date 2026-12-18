@@ -70,7 +70,6 @@ const guestPromptController_1 = require("./guestPromptController");
 const webviewBrowser_1 = require("./webviewBrowser");
 const mcpAppViews_1 = require("./mcpAppViews");
 const windowState_1 = require("./windowState");
-const browserEngine_1 = require("./browserEngine/browserEngine");
 const remoteWindowSecurity_1 = require("./remote/remoteWindowSecurity");
 const hostStores_1 = require("./remote/hostStores");
 const remoteManager_1 = require("./remote/remoteManager");
@@ -617,12 +616,14 @@ electron_1.app
                 void (0, browserViewerHandler_1.resetBrowserViewerSessions)();
                 (0, captureWindow_1.disposeCaptureWindow)();
                 mendelFlagSync?.onPortChanged(0);
+                (0, computer_1.resetComputerBrowserDeniedState)();
             },
             onPortChanged: (newPort) => {
                 lsExited = false;
                 void (0, browserViewerHandler_1.resetBrowserViewerSessions)();
                 (0, captureWindow_1.disposeCaptureWindow)();
                 mendelFlagSync?.onPortChanged(newPort);
+                (0, computer_1.resetComputerBrowserDeniedState)();
                 const newBaseUrl = `${constants_1.WINDOW_ORIGIN}:${newPort}`;
                 console.log(`[Auto-Restart] Port changed! Reloading all windows with URL: ${newBaseUrl}/`);
                 (0, mainClient_1.mainActuatorClientPortChanged)(newPort);
@@ -701,22 +702,16 @@ electron_1.app
                 return;
             }
             computerUseRegistered = true;
-            // The Agents pane's live preview signaling (P3-1), local Hub UI only
-            // (also registers the macOS TCC permission card on darwin).
+            // The Agents pane's live preview signaling (P3-1) and permissions IPC
+            // (platform-scoped via computerPermissionsIpcDeps), local Hub UI only.
             (0, previewIpc_1.registerComputerPreviewIpc)();
-            if (process.platform === 'win32') {
-                // P0-1B confirmation card IPC only; macOS TCC and P0-1A app-policy
-                // handlers stay off on Windows.
-                (0, permissionsIpc_1.registerComputerConfirmationIpc)();
-            }
+            (0, permissionsIpc_1.registerComputerPermissionsIpc)((0, computer_1.computerPermissionsIpcDeps)());
             (0, previewIpc_1.registerComputerStopIpc)(true);
             (0, computer_1.registerComputerUse)(); // `computer` actuator
         }
         else if (!enabled && computerUseRegistered) {
             computerUseRegistered = false;
-            if (process.platform === 'win32') {
-                (0, permissionsIpc_1.unregisterComputerConfirmationIpc)();
-            }
+            (0, permissionsIpc_1.unregisterComputerPermissionsIpc)();
             (0, previewIpc_1.unregisterComputerPreviewIpc)();
             (0, previewIpc_1.registerComputerStopIpc)(false);
             const unregisterPromise = (0, computer_1.unregisterComputerUse)()
@@ -1002,9 +997,6 @@ electron_1.app.on('before-quit', async (event) => {
                 console.error('Failed to close session connections:', err);
             }),
             (0, languageServer_1.killLanguageServer)(),
-            (0, browserEngine_1.closeAllBrowserSessions)().catch((err) => {
-                console.error('Failed to close browser sessions:', err);
-            }),
             sshClosed,
         ]);
         // The host bridge server comes down last, in reverse order of startup: the

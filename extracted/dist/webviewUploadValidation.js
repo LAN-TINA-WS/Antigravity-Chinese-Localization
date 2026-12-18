@@ -42,6 +42,7 @@ exports.resolveStagedUploadFilesMetadata = resolveStagedUploadFilesMetadata;
 exports.resolveValidatedStagedUploadFiles = resolveValidatedStagedUploadFiles;
 const fs = __importStar(require("fs"));
 const path = __importStar(require("path"));
+const guestFramePolicy_1 = require("./guestFramePolicy");
 /** Hard per-file upload size ceiling (50 MiB). */
 exports.MAX_UPLOAD_FILE_BYTES = 50 * 1024 * 1024;
 /** Hard combined upload size ceiling across all files in one call (100 MiB). */
@@ -55,7 +56,10 @@ const CITC_PATH_PREFIXES = [
     '/google_src/cloud',
     '/google_src/.symlinks/cloud',
 ];
-const PROTECTED_IDP_EXACT_HOSTS = 'accounts.google.com,myaccount.google.com,accounts.youtube.com,gds.google.com,login.corp.google.com,uberproxy-pen-redirect.corp.google.com,idp.prp.tpcpe.goog,login.microsoftonline.com,login.live.com,appleid.apple.com'.split(',');
+const PROTECTED_IDP_EXACT_HOSTS = [
+    ...'accounts.google.com,myaccount.google.com,accounts.youtube.com,gds.google.com,login.corp.google.com,uberproxy-pen-redirect.corp.google.com,idp.prp.tpcpe.goog,login.microsoftonline.com,login.live.com,appleid.apple.com'.split(','),
+    ...guestFramePolicy_1.PROTECTED_PASSWORD_MANAGER_HOSTS,
+];
 const PROTECTED_IDP_WILDCARD_SUFFIXES = '.okta.com,.oktapreview.com,.okta-emea.com,.auth0.com,.duosecurity.com,.onelogin.com,.pingidentity.com'.split(',');
 const PROTECTED_IDP_PUBLIC_HOSTS = 'developer.okta.com,docs.okta.com,help.okta.com,support.okta.com,status.okta.com,docs.auth0.com,developer.auth0.com,help.auth0.com,support.auth0.com,community.auth0.com,status.auth0.com'.split(',');
 const scriptErr = (error) => ({ ok: false, errorCode: 'SCRIPT_ERROR', error });

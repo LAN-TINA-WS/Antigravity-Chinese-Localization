@@ -29,6 +29,7 @@ exports.fallbackAppNameFromBundleId = fallbackAppNameFromBundleId;
 exports.validateFinalImageDataUrl = validateFinalImageDataUrl;
 exports.isSuppressionRefusal = isSuppressionRefusal;
 exports.finalScreenshotFromHelperReply = finalScreenshotFromHelperReply;
+const appIdCodec_1 = require("../computer/appIdCodec");
 const appTiers_1 = require("../computer/appTiers");
 /** Maximum retained finished apps per root conversation. */
 exports.MAX_FINAL_APPS_PER_CONVERSATION = 8;
@@ -58,8 +59,174 @@ exports.FINAL_SCREENSHOTS_ALL_ROOTS = '*';
 exports.MAX_SUPPRESSED_BUNDLE_BATCH = 32;
 const ROOT_ID_RE = /^[\x21-\x7e]{1,256}$/;
 const ACTOR_ID_RE = /^[\x21-\x7e]{1,128}$/;
-/** Reverse-DNS macOS `CFBundleIdentifier` (at least two dot-separated segments; allows `_`). */
-const STRICT_BUNDLE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*(\.[A-Za-z0-9][A-Za-z0-9_-]*)+$/;
+/**
+ * Defense-in-depth mirror of the canonical Windows denied and browser `.exe`
+ * lists (`windows_profile.go` / `desktophelper_windows/confinement_pure.cc`).
+ * Kept local here so `appTiers.ts` stays in 1:1 parity with `Confinement.swift`.
+ */
+const WINDOWS_DENIED_FINAL_EXES = new Set([
+    // Terminals, scripting, IDEs, password managers, system/security, Hub/helper.
+    'alacritty.exe',
+    'bash.exe',
+    'cmd.exe',
+    'conhost.exe',
+    'ghostty.exe',
+    'git-bash.exe',
+    'hyper.exe',
+    'kitty.exe',
+    'mintty.exe',
+    'openconsole.exe',
+    'powershell.exe',
+    'powershell_ise.exe',
+    'putty.exe',
+    'pwsh.exe',
+    'ssh.exe',
+    'tabby.exe',
+    'warp.exe',
+    'wezterm-gui.exe',
+    'wezterm.exe',
+    'windowsterminal.exe',
+    'wsl.exe',
+    'wt.exe',
+    'autohotkey.exe',
+    'autohotkey32.exe',
+    'autohotkey64.exe',
+    'cscript.exe',
+    'mshta.exe',
+    'node.exe',
+    'pad.console.host.exe',
+    'python.exe',
+    'pythonw.exe',
+    'schtasks.exe',
+    'taskeng.exe',
+    'wscript.exe',
+    'androidstudio64.exe',
+    'clion64.exe',
+    'code - insiders.exe',
+    'code-insiders.exe',
+    'code.exe',
+    'cursor.exe',
+    'devenv.exe',
+    'eclipse.exe',
+    'goland64.exe',
+    'idea64.exe',
+    'pycharm64.exe',
+    'rider64.exe',
+    'studio64.exe',
+    'sublime_text.exe',
+    'webstorm64.exe',
+    'windsurf.exe',
+    'zed.exe',
+    '1password.exe',
+    'agile1pagent.exe',
+    'bitwarden.exe',
+    'credwiz.exe',
+    'dashlane.exe',
+    'enpass.exe',
+    'keepass.exe',
+    'keepassxc.exe',
+    'lastpass.exe',
+    'nordpass.exe',
+    'protonpass.exe',
+    'roboform.exe',
+    'applicationframehost.exe',
+    'compmgmt.exe',
+    'consent.exe',
+    'control.exe',
+    'credentialuibroker.exe',
+    'devmgmt.exe',
+    'diskmgmt.exe',
+    'eventvwr.exe',
+    'gpedit.exe',
+    'lockapp.exe',
+    'logonui.exe',
+    'lusrmgr.exe',
+    'mmc.exe',
+    'msconfig.exe',
+    'msiexec.exe',
+    'msra.exe',
+    'mstsc.exe',
+    'netplwiz.exe',
+    'perfmon.exe',
+    'quickassist.exe',
+    'reg.exe',
+    'regedit.exe',
+    'resmon.exe',
+    'runas.exe',
+    'rundll32.exe',
+    'searchapp.exe',
+    'searchhost.exe',
+    'searchui.exe',
+    'sechealthui.exe',
+    'secpol.exe',
+    'securityhealthhost.exe',
+    'securityhealthsystray.exe',
+    'services.exe',
+    'shellexperiencehost.exe',
+    'smartscreen.exe',
+    'startmenuexperiencehost.exe',
+    'systemsettings.exe',
+    'taskmgr.exe',
+    'windowssecurity.exe',
+    'winlogon.exe',
+    'agy-desktop-helper.exe',
+    'antigravity - insiders.exe',
+    'antigravity companion.exe',
+    'antigravity dev.exe',
+    'antigravity.exe',
+    'electron.exe',
+    'jetski.exe',
+    // Browsers (embedded WebView2 msedgewebview2.exe and atlas.exe stay allowed).
+    'arc.exe',
+    'brave.exe',
+    'chatgpt-atlas.exe',
+    'chrome.exe',
+    'chromium.exe',
+    'comet.exe',
+    'dia.exe',
+    'duckduckgo.exe',
+    'firefox.exe',
+    'floorp.exe',
+    'iexplore.exe',
+    'librewolf.exe',
+    'msedge.exe',
+    'opera.exe',
+    'operagx.exe',
+    'orion.exe',
+    'safari.exe',
+    'sigmaos.exe',
+    'thorium.exe',
+    'tor.exe',
+    'vivaldi.exe',
+    'waterfox.exe',
+    'yandex.exe',
+    'zen.exe',
+]);
+const WINDOWS_DENIED_FINAL_EXE_PREFIXES = [
+    'autohotkey',
+    'antigravity',
+    'jetski',
+    'brave-',
+    'brave_',
+    'chrome-',
+    'chrome_',
+    'firefox-',
+    'firefox_',
+    'msedge-',
+    'msedge_',
+    'opera-',
+    'opera_',
+    'vivaldi-',
+    'vivaldi_',
+];
+function isWindowsDeniedFinalExe(bundleId) {
+    const lower = (0, appIdCodec_1.appIdKey)(bundleId);
+    if (!(0, appIdCodec_1.hasExecutableSuffix)(lower)) {
+        return false;
+    }
+    return (WINDOWS_DENIED_FINAL_EXES.has(lower) ||
+        WINDOWS_DENIED_FINAL_EXE_PREFIXES.some((p) => lower.startsWith(p)));
+}
 /** ECMA-262 maximum finite `Date` epoch timestamp (`±8.64e15` ms). */
 const MAX_DATE_MS = 8640000000000000;
 const DATA_URL_PREFIX_RE = /^data:image\/(png|jpeg|webp);base64,/;
@@ -79,14 +246,14 @@ function isFinalRootConversationId(v) {
         ROOT_ID_RE.test(v));
 }
 /**
- * Whether `bundleId` is a valid non-denied, non-browser macOS app bundle ID
- * eligible for post-control screenshot retention or `openFinishedApp`.
+ * Whether `bundleId` is a valid non-denied, non-browser canonical app ID
+ * (macOS bundle ID or Windows `.exe`) eligible for post-control screenshot
+ * retention or `openFinishedApp`.
  */
 function isEligibleFinalBundleId(bundleId) {
-    return (typeof bundleId === 'string' &&
-        appTiers_1.BUNDLE_ID_RE.test(bundleId) &&
-        STRICT_BUNDLE_ID_RE.test(bundleId) &&
-        (0, appTiers_1.appTierOf)(bundleId) !== 'denied');
+    return ((0, appIdCodec_1.isStrictDottedAppId)(bundleId) &&
+        (0, appTiers_1.appTierOf)(bundleId) !== 'denied' &&
+        !isWindowsDeniedFinalExe(bundleId));
 }
 /**
  * Whether `policyArgs.allowed_bundle_ids` explicitly permits `bundleId`
@@ -97,8 +264,7 @@ function isAllowedByPolicyArgs(bundleId, policyArgs) {
     if (!Array.isArray(allowed) || allowed.length === 0) {
         return false;
     }
-    const needle = bundleId.toLowerCase();
-    return allowed.some((entry) => typeof entry === 'string' && entry.toLowerCase() === needle);
+    return allowed.some((entry) => typeof entry === 'string' && (0, appIdCodec_1.sameAppId)(entry, bundleId));
 }
 /** Sanitizes a one-line plain-text label (control/bidi format chars stripped). */
 function sanitizeFinalPlainText(raw, maxChars) {
@@ -122,10 +288,10 @@ function sanitizeFinalPlainText(raw, maxChars) {
         .join('')
         .trimEnd()}…`;
 }
-/** Human-readable fallback app name from a verified reverse-DNS bundle ID. */
+/** Human-readable fallback app name from a verified canonical app ID. */
 function fallbackAppNameFromBundleId(bundleId) {
-    const tail = bundleId.split('.').pop() ?? bundleId;
-    return sanitizeFinalPlainText(tail, MAX_APP_NAME_CHARS) || bundleId;
+    return (sanitizeFinalPlainText((0, appIdCodec_1.formatAppIdLabel)(bundleId), MAX_APP_NAME_CHARS) ||
+        bundleId);
 }
 function decodedBase64Bytes(body) {
     if (body.length === 0 || body.length % 4 !== 0) {
@@ -198,11 +364,13 @@ const SUPPRESSION_ERROR_CODES = new Set([
     'PERMISSION_MISSING',
     'URL_BLOCKED',
     'URL_UNREADABLE',
+    'URL_NEEDS_PERMISSION',
 ]);
 const SUPPRESSION_REASONS = new Set([
     'WINDOW_PROTECTED',
     'SECURE_FIELD_REFUSED',
     'SECURE_FIELD',
+    'TARGET_ELEVATED',
 ]);
 /**
  * Whether a failed passive `window_screenshot` reply represents a privacy or
@@ -233,7 +401,7 @@ function isSuppressionRefusal(r) {
  * PNG payload safety; returns `undefined` if anything is missing or invalid.
  */
 function finalScreenshotFromHelperReply(input) {
-    if (!input.reply.ok) {
+    if (!input.reply.ok || input.reply['blank'] === true) {
         return undefined;
     }
     if (!isEligibleFinalBundleId(input.requestedBundleId)) {
@@ -248,7 +416,7 @@ function finalScreenshotFromHelperReply(input) {
         ? input.reply['bundle_id']
         : '';
     if (!isEligibleFinalBundleId(repliedBundle) ||
-        repliedBundle.toLowerCase() !== input.requestedBundleId.toLowerCase()) {
+        !(0, appIdCodec_1.sameAppId)(repliedBundle, input.requestedBundleId)) {
         return undefined;
     }
     const pngB64 = input.reply['png_b64'];
@@ -285,8 +453,8 @@ function finalScreenshotFromHelperReply(input) {
     const fallbackName = sanitizeFinalPlainText(input.fallbackAppName, MAX_APP_NAME_CHARS);
     const appName = helperAppName ||
         (fallbackName &&
-            fallbackName.toLowerCase() !== repliedBundle.toLowerCase() &&
-            !appTiers_1.BUNDLE_ID_RE.test(fallbackName)
+            !(0, appIdCodec_1.sameAppId)(fallbackName, repliedBundle) &&
+            !(0, appIdCodec_1.isAppId)(fallbackName)
             ? fallbackName
             : '') ||
         fallbackAppNameFromBundleId(repliedBundle);
@@ -390,7 +558,7 @@ class FinalScreenshotStore {
             ...(windowId ? { windowId } : {}),
         };
         const root = normalized.rootConversationId;
-        const key = normalized.bundleId.toLowerCase();
+        const key = (0, appIdCodec_1.appIdKey)(normalized.bundleId);
         let bucket = this.buckets.get(root);
         if (bucket) {
             // Touch conversation LRU order.
@@ -458,7 +626,7 @@ class FinalScreenshotStore {
         }
         const entry = this.buckets
             .get(rootConversationId)
-            ?.entries.get(bundleId.toLowerCase());
+            ?.entries.get((0, appIdCodec_1.appIdKey)(bundleId));
         if (!entry || !isEligibleFinalBundleId(entry.screenshot.bundleId)) {
             return undefined;
         }
@@ -469,16 +637,14 @@ class FinalScreenshotStore {
      * new active control run begins on that app, without marking it suppressed.
      */
     dropIfPresent(rootConversationId, bundleId) {
-        if (!isFinalRootConversationId(rootConversationId) ||
-            typeof bundleId !== 'string' ||
-            !appTiers_1.BUNDLE_ID_RE.test(bundleId)) {
+        if (!isFinalRootConversationId(rootConversationId) || !(0, appIdCodec_1.isAppId)(bundleId)) {
             return false;
         }
         const bucket = this.buckets.get(rootConversationId);
         if (!bucket) {
             return false;
         }
-        const key = bundleId.toLowerCase();
+        const key = (0, appIdCodec_1.appIdKey)(bundleId);
         const prev = bucket.entries.get(key);
         if (!prev) {
             return false;
@@ -500,13 +666,11 @@ class FinalScreenshotStore {
      * fallback frame for `bundleId` must also be discarded (privacy suppression).
      */
     suppress(rootConversationId, bundleId) {
-        if (!isFinalRootConversationId(rootConversationId) ||
-            typeof bundleId !== 'string' ||
-            !appTiers_1.BUNDLE_ID_RE.test(bundleId)) {
+        if (!isFinalRootConversationId(rootConversationId) || !(0, appIdCodec_1.isAppId)(bundleId)) {
             return;
         }
         const bucket = this.buckets.get(rootConversationId);
-        const key = bundleId.toLowerCase();
+        const key = (0, appIdCodec_1.appIdKey)(bundleId);
         const prev = bucket?.entries.get(key);
         if (bucket && prev) {
             bucket.entries.delete(key);
@@ -533,14 +697,14 @@ class FinalScreenshotStore {
         if (bundleId === undefined) {
             return this.clearConversation(rootConversationId);
         }
-        if (typeof bundleId !== 'string' || !appTiers_1.BUNDLE_ID_RE.test(bundleId)) {
+        if (!(0, appIdCodec_1.isAppId)(bundleId)) {
             return false;
         }
         const bucket = this.buckets.get(rootConversationId);
         if (!bucket) {
             return false;
         }
-        const key = bundleId.toLowerCase();
+        const key = (0, appIdCodec_1.appIdKey)(bundleId);
         const prev = bucket.entries.get(key);
         if (!prev) {
             return false;

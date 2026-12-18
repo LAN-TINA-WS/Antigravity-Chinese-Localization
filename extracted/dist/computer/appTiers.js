@@ -28,6 +28,12 @@ exports.HARD_DENIED_BUNDLE_IDS = new Set([
     'com.apple.Passwords',
     'com.1password.1password',
     'com.agilebits.onepassword7',
+    'com.bitwarden.desktop',
+    'com.dashlane.Dashlane',
+    'com.dashlane.dashlanephonefinal',
+    'com.lastpass.LastPass',
+    'com.lastpass.lastpassmacdesktop',
+    'com.keepersecurity.passwordmanager',
     // Terminals.
     'com.apple.Terminal',
     'com.googlecode.iterm2',
@@ -108,13 +114,16 @@ exports.BROWSER_BUNDLE_PREFIXES = [
     'org.mozilla.firefox.',
 ].map((b) => b.toLowerCase());
 /**
- * Standalone Web App shim prefixes (macOS 14+ Safari "Add to Dock" and Orion
- * Web Apps); mirrors desktop-helper/BrowserPolicy.swift `browserWebAppPrefixes`.
+ * Standalone Web App shim prefixes (macOS 14+ Safari and Safari Technology
+ * Preview "Add to Dock" Web Apps, Orion Web Apps, and Chromium app shims);
+ * mirrors desktop-helper/BrowserPolicy.swift `browserWebAppPrefixes`.
  */
 exports.BROWSER_WEB_APP_PREFIXES = [
     'com.apple.Safari.WebApp.',
+    'com.apple.SafariTechnologyPreview.WebApp.',
     'com.kagi.kagimacOS.WebApp.',
     'com.kagi.orion.WebApp.',
+    'org.chromium.Chromium.app.',
 ].map((b) => b.toLowerCase());
 /**
  * System archive-expansion and disk-image mounter utilities that stay denied
@@ -125,7 +134,8 @@ exports.HARD_DENIED_SYSTEM_UTILITY_BUNDLE_IDS = new Set(['com.apple.archiveutili
 /** Apps that are never "Always" besides browsers. */
 exports.NEVER_ALWAYS_BUNDLE_IDS = new Set(['com.apple.mail', 'com.apple.MobileSMS', 'com.apple.finder'].map((b) => b.toLowerCase()));
 /** A bundle id as macOS allows it (reverse DNS; no spaces or controls). */
-exports.BUNDLE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/;
+var appIdCodec_1 = require("./appIdCodec");
+Object.defineProperty(exports, "BUNDLE_ID_RE", { enumerable: true, get: function () { return appIdCodec_1.BUNDLE_ID_RE; } });
 /** Pure: the tier of a bundle id (case-insensitive, like macOS). */
 function appTierOf(bundleId) {
     const b = bundleId.toLowerCase();

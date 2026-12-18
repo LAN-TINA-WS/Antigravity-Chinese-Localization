@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.wcvBrowserRegistry = exports.WcvBrowserRegistry = exports.WCV_STOP_FIND_ACTIONS = exports.MAX_WCV_FIND_TEXT_LENGTH = exports.MAX_WCV_SELECTION_CONSOLE_MESSAGE_LENGTH = exports.MAX_WCV_CONSOLE_SOURCE_ID_LENGTH = exports.MAX_WCV_CONSOLE_MESSAGE_LENGTH = exports.NO_DRAG_USER_CSS = exports.WCV_GUEST_EVENT_CHANNEL = exports.DEFAULT_HIDDEN_WCV_BOUNDS = exports.SLOT_TRANSITION_RELEASE_TIMEOUT_MS = exports.DEFAULT_LOAD_SETTLED_REVEAL_TIMEOUT_MS = exports.FALLBACK_HIDDEN_WCV_MEMORY_BYTES = exports.DEFAULT_HIDDEN_WCV_MEMORY_BUDGET_BYTES = exports.DEFAULT_MIN_HIDDEN_WCV_TABS = exports.MAX_HIDDEN_WCV_TABS = void 0;
 exports.computeGuestMemoryBytesByWebContentsId = computeGuestMemoryBytesByWebContentsId;
 exports.normalizeWcvConsoleMessageEvent = normalizeWcvConsoleMessageEvent;
+exports.getLiveGuestWebContents = getLiveGuestWebContents;
 exports.isWcvGuestAgentActive = isWcvGuestAgentActive;
 const electron_1 = require("electron");
 const constants_1 = require("./constants");
@@ -230,9 +231,13 @@ function filterRestorableHistory(history) {
     });
     return index >= 0 ? { entries, index } : undefined;
 }
+function getLiveGuestWebContents(entry) {
+    const wc = entry.view.webContents;
+    return wc && !wc.isDestroyed() ? wc : undefined;
+}
 /** Captures a live guest's back/forward stack so eviction can restore it later. */
 function captureHistory(wc) {
-    if (wc.isDestroyed()) {
+    if (!wc || wc.isDestroyed()) {
         return undefined;
     }
     try {
@@ -307,6 +312,7 @@ class WcvBrowserRegistry {
         this.userMuteOverrides = new Map();
         this.bootstrappedBlankEntries = new WeakSet();
         this.externallyNavigatedEntries = new WeakSet();
+        this.guestListenerCleanups = new WeakMap();
         this.htmlFullscreenListeners = new Set();
         this.tabAcquiredListeners = new Set();
         this.clipVisibilityListeners = new Set();
@@ -320,7 +326,7 @@ class WcvBrowserRegistry {
         const isVis = (e) => Boolean(e &&
             e.parentWindow === win &&
             e.visible &&
-            !e.view.webContents.isDestroyed());
+            Boolean(getLiveGuestWebContents(e)));
         const reqKey = this.activeRequestedTabByWindow.get(win);
         const req = reqKey !== undefined ? this.entries.get(reqKey) : undefined;
         if (isVis(req)) {
@@ -358,7 +364,7 @@ class WcvBrowserRegistry {
         }
     }
     canHoldClipTarget(e) {
-        return !e.crashed && !e.lastLoadError && !e.view.webContents.isDestroyed();
+        return (!e.crashed && !e.lastLoadError && Boolean(getLiveGuestWebContents(e)));
     }
     isStreamKeepaliveEntry(entry) {
         return Boolean(entry.remoteStreamActive && this.canHoldClipTarget(entry));
@@ -407,7 +413,7 @@ class WcvBrowserRegistry {
             const win = entry.parentWindow;
             if (this.entries.get(entry.tabKey) !== entry ||
                 !entry.isSlotTransitioning ||
-                entry.view.webContents.isDestroyed()) {
+                !getLiveGuestWebContents(entry)) {
                 return;
             }
             entry.isSlotTransitioning = false;
@@ -504,7 +510,7 @@ class WcvBrowserRegistry {
         const active = this.getVisibleEntryForWindow(win);
         const streamedHidden = [];
         for (const e of this.getEntriesForWindow(win)) {
-            if (e !== active && !e.view.webContents.isDestroyed()) {
+            if (e !== active && getLiveGuestWebContents(e)) {
                 if (this.isStreamKeepaliveEntry(e)) {
                     if (!Array.isArray(clipView.children) ||
                         !clipView.children.includes(e.view)) {
@@ -601,8 +607,13 @@ class WcvBrowserRegistry {
         };
     }
     notifyClipVisibilityChanged(win, reason) {
-        for (const listener of this.clipVisibilityListeners) {
-            listener(win, reason);
+        for (const listener of [...this.clipVisibilityListeners]) {
+            try {
+                listener(win, reason);
+            }
+            catch {
+                // Isolate listener errors from guest lifecycle paths.
+            }
         }
     }
     /** Registers a listener notified when a guest enters or exits HTML fullscreen. */
@@ -632,9 +643,8 @@ class WcvBrowserRegistry {
             throw new Error(`Invalid WCV tabKey or partition: ${request.tabKey}`);
         }
         const existing = this.entries.get(request.tabKey);
-        if (existing &&
-            !existing.view.webContents.isDestroyed() &&
-            existing.partition === request.partition) {
+        const existingWc = existing ? getLiveGuestWebContents(existing) : undefined;
+        if (existing && existingWc && existing.partition === request.partition) {
             if (!existing.hubSender.isDestroyed() &&
                 existing.hubSender.id !== hubSender.id &&
                 existing.parentWindow !== parentWindow &&
@@ -659,8 +669,10 @@ class WcvBrowserRegistry {
             existing.parentWindow = parentWindow;
             existing.hubSender = hubSender;
             existing.lastShownAt = this.now();
+            if (oldWindow !== parentWindow) {
+                (0, utils_1.registerWindowWebContents)(parentWindow, existingWc);
+            }
             if (reparentClip) {
-                (0, utils_1.registerWindowWebContents)(parentWindow, existing.view.webContents);
                 this.ensureWindowMonitored(parentWindow);
                 (0, utils_1.getHubClipView)(oldWindow)?.removeChildView?.(existing.view);
                 contentViewOf(oldWindow)?.removeChildView?.(existing.view);
@@ -680,7 +692,7 @@ class WcvBrowserRegistry {
                 else if (!hadOldClip && Boolean((0, utils_1.getHubClipView)(parentWindow))) {
                     existing.clipRevealReady =
                         this.canHoldClipTarget(existing) &&
-                            !existing.view.webContents.isLoading?.() &&
+                            !existingWc.isLoading?.() &&
                             hasRevealableClipDoc(existing, existing.lastUrl);
                 }
                 this.parkHiddenView(existing);
@@ -690,8 +702,8 @@ class WcvBrowserRegistry {
                     this.notifyClipVisibilityChanged(parentWindow, 'tab-reparented');
                 }
             }
-            if ((0, guestNetworkController_1.isNetworkTrackableContents)(existing.view.webContents)) {
-                guestNetworkController_1.guestNetworkController.trackGuest(existing.view.webContents, {
+            if ((0, guestNetworkController_1.isNetworkTrackableContents)(existingWc)) {
+                guestNetworkController_1.guestNetworkController.trackGuest(existingWc, {
                     ownerId: hubSender.id,
                     sender: hubSender,
                 });
@@ -873,7 +885,7 @@ class WcvBrowserRegistry {
         if (targetWindow) {
             this.activeRequestedTabByWindow.set(targetWindow, tabKey);
         }
-        if (!entry || entry.view.webContents.isDestroyed()) {
+        if (!entry || !getLiveGuestWebContents(entry)) {
             if (targetWindow) {
                 this.detachVisibleSiblings(targetWindow);
                 if ((0, utils_1.getHubClipView)(targetWindow)) {
@@ -1067,10 +1079,11 @@ class WcvBrowserRegistry {
     recordNormalizedBoundsDip(entry, bounds, optionsDip) {
         const collapsed = !(typeof bounds.width === 'number' && Math.round(bounds.width) > 0) ||
             !(typeof bounds.height === 'number' && Math.round(bounds.height) > 0);
-        if (collapsed &&
-            !entry.htmlFullscreen &&
-            !entry.view.webContents.isDestroyed()) {
-            (0, isolatedWorldExec_1.dismissNativeGuestPopups)(entry.view.webContents, {
+        const popupWc = collapsed && !entry.htmlFullscreen
+            ? getLiveGuestWebContents(entry)
+            : undefined;
+        if (popupWc) {
+            (0, isolatedWorldExec_1.dismissNativeGuestPopups)(popupWc, {
                 onlyPopupControls: false,
                 shouldStillDismiss: () => {
                     const cur = entry.boundsDip;
@@ -1162,7 +1175,7 @@ class WcvBrowserRegistry {
             }
             return;
         }
-        if (entry.visible && !entry.view.webContents.isDestroyed()) {
+        if (entry.visible && getLiveGuestWebContents(entry)) {
             if (entry.htmlFullscreen) {
                 entry.appliedBoundsDip = undefined;
                 entry.view.setBounds(this.resolveFullscreenBounds(entry));
@@ -1204,7 +1217,7 @@ class WcvBrowserRegistry {
         if (!entry) {
             return;
         }
-        if (next && (entry.crashed || entry.view.webContents.isDestroyed())) {
+        if (next && (entry.crashed || !getLiveGuestWebContents(entry))) {
             return;
         }
         if (Boolean(entry.remoteStreamActive) === next) {
@@ -1227,7 +1240,7 @@ class WcvBrowserRegistry {
             }
         }
         else {
-            if (!entry.visible && !entry.view.webContents.isDestroyed()) {
+            if (!entry.visible && getLiveGuestWebContents(entry)) {
                 if (next) {
                     entry.view.setVisible?.(true);
                 }
@@ -1248,7 +1261,7 @@ class WcvBrowserRegistry {
         return Boolean(entry &&
             entry.remoteStreamActive &&
             !entry.crashed &&
-            !entry.view.webContents.isDestroyed());
+            Boolean(getLiveGuestWebContents(entry)));
     }
     /** Marks whether a remote viewer holds an active control grant on `tabKey`. */
     setRemoteControlActive(tabKey, active) {
@@ -1260,7 +1273,7 @@ class WcvBrowserRegistry {
         if (next &&
             (entry.crashed ||
                 entry.isAgentStepActive ||
-                entry.view.webContents.isDestroyed())) {
+                !getLiveGuestWebContents(entry))) {
             return;
         }
         if (Boolean(entry.remoteControlActive) === next) {
@@ -1279,7 +1292,7 @@ class WcvBrowserRegistry {
             entry.remoteControlActive &&
             !entry.crashed &&
             !entry.isAgentStepActive &&
-            !entry.view.webContents.isDestroyed());
+            Boolean(getLiveGuestWebContents(entry)));
     }
     /** Registers a listener invoked whenever local activity or an agent step revokes remote control on `tabKey`. */
     onRemoteControlRevoked(listener) {
@@ -1362,7 +1375,7 @@ class WcvBrowserRegistry {
      */
     resolvePromptHostContext(webContentsId) {
         const entry = this.byWebContentsId.get(webContentsId);
-        if (!entry || entry.view.webContents.isDestroyed()) {
+        if (!entry || !getLiveGuestWebContents(entry)) {
             return null;
         }
         return {
@@ -1383,11 +1396,13 @@ class WcvBrowserRegistry {
         const entry = this.byWebContentsId.get(webContentsId);
         return Boolean(entry &&
             (entry.isAgentStepActive || entry.pinned) &&
-            !entry.view.webContents.isDestroyed());
+            Boolean(getLiveGuestWebContents(entry)));
     }
     isGuestAgentActive(webContentsId) {
         const entry = this.byWebContentsId.get(webContentsId);
-        return Boolean(entry && entry.isAgentStepActive && !entry.view.webContents.isDestroyed());
+        return Boolean(entry &&
+            entry.isAgentStepActive &&
+            Boolean(getLiveGuestWebContents(entry)));
     }
     isTabEffectivelyMuted(tabKey, entry) {
         const userOverride = this.userMuteOverrides.get(tabKey);
@@ -1404,18 +1419,16 @@ class WcvBrowserRegistry {
     }
     isTabEffectivelyAudible(entry) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const wc = entry.view.webContents;
-        return Boolean(!wc.isDestroyed() &&
-            entry.visible &&
-            !this.isTabEffectivelyMuted(entry.tabKey, entry) &&
-            (entry.audible ?? wc.isCurrentlyAudible?.()));
+        const wc = getLiveGuestWebContents(entry);
+        return Boolean(wc && entry.visible && (entry.audible ?? wc.isCurrentlyAudible?.()));
     }
     syncAudioMuted(entry, emitEvent = false) {
         const prevEffectiveMuted = entry.lastEmittedAudioMuted;
         const prevEffectiveAudible = Boolean(entry.lastEmittedAudible);
         const nextEffectiveMuted = this.isTabEffectivelyMuted(entry.tabKey, entry);
-        if (!entry.view.webContents.isDestroyed()) {
-            entry.view.webContents.setAudioMuted?.(this.resolveAudioMuted(entry.tabKey, entry));
+        const wc = getLiveGuestWebContents(entry);
+        if (wc) {
+            wc.setAudioMuted?.(this.resolveAudioMuted(entry.tabKey, entry));
         }
         const nextEffectiveAudible = this.isTabEffectivelyAudible(entry);
         entry.lastEmittedAudioMuted = nextEffectiveMuted;
@@ -1460,14 +1473,14 @@ class WcvBrowserRegistry {
      */
     find(tabKey, text, options, token) {
         const entry = this.entries.get(tabKey);
+        const wc = entry ? getLiveGuestWebContents(entry) : undefined;
         if (!entry ||
+            !wc ||
             entry.crashed ||
             entry.isAgentStepActive ||
-            (0, guestAgentControl_1.isGuestAgentControlled)(entry.webContentsId) ||
-            entry.view.webContents.isDestroyed()) {
+            (0, guestAgentControl_1.isGuestAgentControlled)(entry.webContentsId)) {
             return;
         }
-        const wc = entry.view.webContents;
         if (typeof wc.findInPage !== 'function') {
             return;
         }
@@ -1513,8 +1526,9 @@ class WcvBrowserRegistry {
             return;
         }
         this.clearFindTokens(entry);
-        if (!entry.crashed && !entry.view.webContents.isDestroyed()) {
-            entry.view.webContents.stopFindInPage?.(action);
+        const wc = getLiveGuestWebContents(entry);
+        if (!entry.crashed && wc) {
+            wc.stopFindInPage?.(action);
         }
     }
     /**
@@ -1540,11 +1554,11 @@ class WcvBrowserRegistry {
     }
     noteExternalNavigationSettled(tabKey, succeeded) {
         const entry = this.entries.get(tabKey);
-        if (!entry || entry.view.webContents.isDestroyed()) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const wc = (entry ? getLiveGuestWebContents(entry) : undefined);
+        if (!entry || !wc) {
             return;
         }
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const wc = entry.view.webContents;
         if (wc.isLoading?.()) {
             return;
         }
@@ -1586,17 +1600,20 @@ class WcvBrowserRegistry {
         }
         entry.visible = false;
         guestPromptController_1.guestPromptController.cancelForGuest(entry.webContentsId);
-        (0, isolatedWorldExec_1.dismissNativeGuestPopups)(entry.view.webContents, {
+        const guestWc = entry.view.webContents;
+        (0, isolatedWorldExec_1.dismissNativeGuestPopups)(guestWc, {
             onlyPopupControls: false,
         });
-        (this.options.dialogController ?? guestDialogController_1.guestDialogController).disposeGuest(entry.view.webContents);
+        (this.options.dialogController ?? guestDialogController_1.guestDialogController).disposeGuest(guestWc);
         clipView?.removeChildView?.(entry.view);
         contentViewOf(ownerWindow)?.removeChildView?.(entry.view);
         this.entries.delete(tabKey);
         this.byWebContentsId.delete(entry.webContentsId);
+        this.detachGuestListeners(entry);
         guestWebMcpController_1.guestWebMcpController.noteGuestDisposed(entry.webContentsId);
-        if (!entry.view.webContents.isDestroyed()) {
-            entry.view.webContents.close?.();
+        const liveWc = getLiveGuestWebContents(entry);
+        if (liveWc) {
+            liveWc.close?.();
         }
         deviceChooser_1.deviceChooserController.cancelForGuest(entry.webContentsId);
         if (clipView) {
@@ -1653,11 +1670,11 @@ class WcvBrowserRegistry {
     }
     isRegisteredWcv(webContentsId) {
         const entry = this.byWebContentsId.get(webContentsId);
-        return Boolean(entry && !entry.view.webContents.isDestroyed());
+        return Boolean(entry && getLiveGuestWebContents(entry));
     }
     resolveDeviceChooserHost(webContentsId) {
         const entry = this.byWebContentsId.get(webContentsId);
-        return entry && !entry.view.webContents.isDestroyed()
+        return entry && getLiveGuestWebContents(entry)
             ? {
                 hostSender: entry.hubSender,
                 tabKey: entry.tabKey,
@@ -1670,7 +1687,7 @@ class WcvBrowserRegistry {
         const entry = this.byWebContentsId.get(webContentsId);
         return Boolean(senderId !== undefined &&
             entry &&
-            !entry.view.webContents.isDestroyed() &&
+            Boolean(getLiveGuestWebContents(entry)) &&
             entry.hubSender.id === senderId);
     }
     mutate(tabKey, fn) {
@@ -1698,7 +1715,8 @@ class WcvBrowserRegistry {
         return { x: 0, y: 0, width, height };
     }
     requestGuestExitDomFullscreen(wc) {
-        if (wc.isDestroyed?.() ||
+        if (!wc ||
+            wc.isDestroyed?.() ||
             typeof wc.executeJavaScriptInIsolatedWorld !== 'function') {
             return;
         }
@@ -1719,7 +1737,7 @@ class WcvBrowserRegistry {
             }
             for (const e of this.entries.values()) {
                 if (e.parentWindow === parentWindow &&
-                    !e.view.webContents.isDestroyed() &&
+                    Boolean(getLiveGuestWebContents(e)) &&
                     e.visible &&
                     e.htmlFullscreen) {
                     if ((0, utils_1.getHubClipView)(parentWindow)) {
@@ -1759,14 +1777,14 @@ class WcvBrowserRegistry {
         const wasFullscreen = Boolean(entry.htmlFullscreen);
         entry.htmlFullscreen = false;
         if (exitGuestDom) {
-            this.requestGuestExitDomFullscreen(entry.view.webContents);
+            this.requestGuestExitDomFullscreen(getLiveGuestWebContents(entry));
         }
         if (!wasFullscreen) {
             return;
         }
         const clipView = (0, utils_1.getHubClipView)(entry.parentWindow);
         if (clipView) {
-            if (!entry.view.webContents.isDestroyed()) {
+            if (getLiveGuestWebContents(entry)) {
                 entry.appliedBoundsDip = undefined;
                 if (exitGuestDom &&
                     !entry.visible &&
@@ -1779,12 +1797,20 @@ class WcvBrowserRegistry {
         }
         else if (entry.visible &&
             entry.boundsDip &&
-            !entry.view.webContents.isDestroyed()) {
+            Boolean(getLiveGuestWebContents(entry))) {
             entry.appliedBoundsDip = { ...entry.boundsDip };
             entry.view.setBounds(entry.boundsDip);
         }
-        for (const listener of this.htmlFullscreenListeners) {
-            listener(entry, false);
+        this.notifyHtmlFullscreenChanged(entry, false);
+    }
+    notifyHtmlFullscreenChanged(entry, active) {
+        for (const listener of [...this.htmlFullscreenListeners]) {
+            try {
+                listener(entry, active);
+            }
+            catch {
+                // Isolate listener errors from guest lifecycle paths.
+            }
         }
     }
     resolveHiddenBounds(entry) {
@@ -1814,7 +1840,7 @@ class WcvBrowserRegistry {
      */
     prepareHiddenCapture(tabKey) {
         const entry = this.entries.get(tabKey);
-        if (entry && !entry.visible && !entry.view.webContents.isDestroyed()) {
+        if (entry && !entry.visible && getLiveGuestWebContents(entry)) {
             this.parkHiddenView(entry);
         }
     }
@@ -1827,7 +1853,7 @@ class WcvBrowserRegistry {
         if (clipView) {
             this.clearClipRevealTimer(entry);
             deviceChooser_1.deviceChooserController.cancelForGuest(entry.webContentsId);
-            if (entry.view.webContents.isDestroyed()) {
+            if (!getLiveGuestWebContents(entry)) {
                 clipView.removeChildView?.(entry.view);
                 contentViewOf(win)?.removeChildView?.(entry.view);
             }
@@ -1848,7 +1874,7 @@ class WcvBrowserRegistry {
         entry.appliedBoundsDip = undefined;
         const contentView = contentViewOf(entry.parentWindow);
         deviceChooser_1.deviceChooserController.cancelForGuest(entry.webContentsId);
-        if (entry.view.webContents.isDestroyed()) {
+        if (!getLiveGuestWebContents(entry)) {
             contentView?.removeChildView?.(entry.view);
             return;
         }
@@ -1902,12 +1928,13 @@ class WcvBrowserRegistry {
         if (entry.htmlFullscreen) {
             this.clearHtmlFullscreen(entry, true);
         }
-        if (!entry.view.webContents.isDestroyed()) {
-            (0, isolatedWorldExec_1.dismissNativeGuestPopups)(entry.view.webContents, {
+        const wc = getLiveGuestWebContents(entry);
+        if (wc) {
+            (0, isolatedWorldExec_1.dismissNativeGuestPopups)(wc, {
                 onlyPopupControls: false,
                 shouldStillDismiss: () => !entry.visible,
             });
-            entry.view.webContents.setAudioMuted?.(true);
+            wc.setAudioMuted?.(true);
         }
         this.parkHiddenView(entry);
         const nextEffectiveAudible = this.isTabEffectivelyAudible(entry);
@@ -1932,18 +1959,21 @@ class WcvBrowserRegistry {
         if (idleHidden.length === 0) {
             return;
         }
-        const allGuests = [...this.entries.values()]
-            .filter((entry) => !entry.view.webContents.isDestroyed())
-            .map((entry) => {
+        const allGuests = [];
+        for (const entry of this.entries.values()) {
+            const wc = getLiveGuestWebContents(entry);
+            if (!wc) {
+                continue;
+            }
             let pid;
             try {
-                pid = entry.view.webContents.getOSProcessId?.();
+                pid = wc.getOSProcessId?.();
             }
             catch {
                 pid = undefined;
             }
-            return { webContentsId: entry.webContentsId, pid };
-        });
+            allGuests.push({ webContentsId: entry.webContentsId, pid });
+        }
         const bytesByWcId = this.computeGuestMemoryBytes(allGuests);
         const memoryOf = (entry) => bytesByWcId.get(entry.webContentsId) ?? fallbackBytes;
         let totalMemory = idleHidden.reduce((sum, e) => sum + memoryOf(e), 0);
@@ -1962,16 +1992,36 @@ class WcvBrowserRegistry {
                 partition: victim.partition,
                 hubSenderId: victim.hubSender.id,
                 parentWindow: victim.parentWindow,
-                history: captureHistory(victim.view.webContents),
+                history: captureHistory(getLiveGuestWebContents(victim)),
                 ...(victim.everAgentOwned ? { everAgentOwned: true } : {}),
                 ...(victim.defaultMuted ? { defaultMuted: true } : {}),
             });
             this.dispose(victim.tabKey, false);
         }
     }
+    detachGuestListeners(entry) {
+        const cleanup = this.guestListenerCleanups.get(entry);
+        if (!cleanup) {
+            return;
+        }
+        this.guestListenerCleanups.delete(entry);
+        cleanup();
+    }
     attachGuestListeners(entry) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const wc = entry.view.webContents;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const attached = [];
+        this.guestListenerCleanups.set(entry, () => {
+            const remove = wc.off ?? wc.removeListener;
+            if (typeof remove !== 'function') {
+                attached.length = 0;
+                return;
+            }
+            for (const [event, listener] of attached.splice(0)) {
+                remove.call(wc, event, listener);
+            }
+        });
         const injectNoDragCss = () => {
             if (!wc.isDestroyed()) {
                 void wc
@@ -1980,7 +2030,8 @@ class WcvBrowserRegistry {
             }
         };
         const emit = (type, extra) => {
-            if (!entry.hubSender.isDestroyed()) {
+            if (this.entries.get(entry.tabKey) === entry &&
+                !entry.hubSender.isDestroyed()) {
                 entry.hubSender.send(exports.WCV_GUEST_EVENT_CHANNEL, {
                     type,
                     ...this.toSnapshot(entry),
@@ -1989,7 +2040,10 @@ class WcvBrowserRegistry {
             }
         };
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const on = (event, listener) => wc.on?.(event, listener);
+        const on = (event, listener) => {
+            attached.push([event, listener]);
+            wc.on?.(event, listener);
+        };
         const forwardNavEvent = (type, resetError = false) => on(type, (details, url, isInPlace, isMainFrame = true) => {
             const navUrl = url ?? details?.url;
             const mainFrame = (details?.isMainFrame ?? isMainFrame) !== false;
@@ -2049,7 +2103,9 @@ class WcvBrowserRegistry {
         });
         on('did-start-loading', () => emit('did-start-loading'));
         on('did-stop-loading', () => {
-            const liveUrl = (wc.getURL?.() || '').trim();
+            const liveUrl = !wc.isDestroyed()
+                ? (wc.getURL?.() || '').trim()
+                : '';
             if (!wc.isDestroyed() &&
                 !wc.isLoading?.() &&
                 hasRevealableClipDoc(entry, liveUrl)) {
@@ -2138,10 +2194,10 @@ class WcvBrowserRegistry {
                 return;
             }
             entry.htmlFullscreen = true;
-            for (const listener of this.htmlFullscreenListeners) {
-                listener(entry, true);
-            }
-            if (entry.htmlFullscreen && entry.visible && !wc.isDestroyed()) {
+            this.notifyHtmlFullscreenChanged(entry, true);
+            if (entry.htmlFullscreen &&
+                entry.visible &&
+                Boolean(getLiveGuestWebContents(entry))) {
                 entry.appliedBoundsDip = undefined;
                 if ((0, utils_1.getHubClipView)(entry.parentWindow)) {
                     this.syncWindowClipAndEntryBounds(entry.parentWindow);
@@ -2225,7 +2281,8 @@ class WcvBrowserRegistry {
             }
             emit('render-process-gone', { reason: details?.reason ?? 'crashed' });
         });
-        wc.once?.('destroyed', () => {
+        const onDestroyed = () => {
+            this.detachGuestListeners(entry);
             this.clearFindTokens(entry);
             this.clearClipRevealTimer(entry);
             this.clearSlotTransitionTimer(entry);
@@ -2260,12 +2317,14 @@ class WcvBrowserRegistry {
                     }
                 }
             }
-        });
+        };
+        attached.push(['destroyed', onDestroyed]);
+        wc.once?.('destroyed', onDestroyed);
     }
     toSnapshot(entry) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const wc = entry.view.webContents;
-        const isAlive = !wc.isDestroyed();
+        const wc = getLiveGuestWebContents(entry);
+        const isAlive = Boolean(wc);
         const liveUrl = isAlive ? wc.getURL?.() || '' : '';
         const hasValidLiveUrl = Boolean(liveUrl) &&
             liveUrl !== 'about:blank' &&

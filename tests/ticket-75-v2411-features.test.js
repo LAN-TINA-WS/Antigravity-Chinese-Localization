@@ -836,6 +836,109 @@ for (const [en, zh] of [
   check('mobile-plugin-view-title 内置 Apps 正确译为 应用', appsMobileTitle.textContent, '应用');
 }
 
+// ---------------------------------------------------------------------------
+// 8. v2.42.0 版本适配、增量词条/动态规则、半译碰撞修复与新增用户内容护盾校验
+// ---------------------------------------------------------------------------
+check('v2.42.0 版本元数据对齐', compareSemver(curVer, '2.42.0') >= 0 && compareSemver(readyAsarVer, '2.42.0') >= 0, true);
+check(
+  'extractChangelogSection 精确提取 2.42.0 双语发布说明',
+  extractChangelogSection(changelogZh, '2.42.0').matchedExact && extractChangelogSection(changelogEn, '2.42.0').matchedExact,
+  true
+);
+for (const rel of [
+  'computer/desktopHelperDriver.js',
+  'computer/browserDeniedNotice.js',
+  'computerActuator/intentFacade.js',
+  'scriptJailLockdown.js',
+]) {
+  check(`v2.42.0 新增主进程模块已同步: dist/${rel}`, fs.existsSync(path.join(__dirname, '..', 'extracted', 'dist', rel)), true);
+}
+for (const [en, zh] of [
+  ['Display language for the application interface', '应用界面的显示语言'],
+  ['Native audio dictation', '原生音频听写'],
+  ['Fork in New Sandbox', '在新沙盒中 Fork'],
+  ['Stop current turn and send now', '停止当前轮次并立即发送'],
+  ['Retry loading media', '重试加载媒体'],
+  ['Added plugins sync with Antigravity remote.', '已添加的插件会与 Antigravity 远程版同步。'],
+  ['Added plugins sync with Antigravity app.', '已添加的插件会与 Antigravity 应用同步。'],
+  ['Updated 1 plugin', '已更新 1 个插件'],
+  ['Updated 3 plugins; 1 paused to review changes', '已更新 3 个插件；1 个已暂停以供审查更改'],
+  ['Updated 2 of 5, 1 failed: timeout', '已更新 2 个（共 5 个），1 个失败：timeout'],
+  ['Updated 2 sites.', '已更新 2 个站点。'],
+  ['Updated 2 sites; couldn\'t import example.com.', '已更新 2 个站点；无法导入 example.com。'],
+  ['Add bundle installs 2 plugins.', '点击“添加组合包”将安装 2 个插件。'],
+  ['Add bundle installs 3 plugins; the ones you already have stay as they are.', '点击“添加组合包”将安装 3 个插件；已安装的插件将保持不变。'],
+  ['Imported 2 cookies from Chrome.', '已从 Chrome 导入 2 条 Cookie。'],
+  ['Imported 1 cookie.', '已导入 1 条 Cookie。'],
+  ['Using computer · Chrome · Thinking (4s)…', '正在使用电脑 · Chrome · 思考中（4 秒）…'],
+  ['Using computer · Safari · Open tab (12s)', '正在使用电脑 · Safari · Open tab（12 秒）'],
+  ['Chrome can\'t be controlled by Computer Use. Browser Use is disabled by your organization\'s administrator.', '计算机使用无法控制 Chrome。您的组织管理员已停用浏览器使用。'],
+  ['Expires in 04:59', '04:59 后过期'],
+  ['Connected 3 mins ago', '3 分钟前连接'],
+  ['2 remote devices connected to this computer.', '2 台远程设备已连接到此计算机。'],
+  ['Output: $10.00 / 1M tokens', '输出：$10.00 / 1M Token'],
+  ['Turn: 1.2k/340 $0.02', '本轮：1.2k/340 $0.02'],
+  ['Tot: 12k/3.4k', '总计：12k/3.4k'],
+  ['+2 added · 1 removed', '添加 +2 · 移除 1'],
+  ['3 auto-updated · 1 needs setup', '3 个已自动更新 · 1 个需要设置'],
+  ['Update all 4 plugins', '更新全部 4 个插件'],
+  ['Allow for 15 minutes', '允许 15 分钟'],
+  ['Signed by Apple Inc.', '签名者：Apple Inc.'],
+  ['MyProject (archived)', 'MyProject（已归档）'],
+  ['Slack, live', 'Slack，实时'],
+]) {
+  const actual = translateString(en);
+  check(`v2.42.0 词条/规则: ${en}`, actual, zh);
+  check(`v2.42.0 幂等: ${en}`, translateString(actual), zh);
+}
+
+{
+  // v2.42.0 新增 9 个用户内容护盾：路径、上传文件名、分支文件夹、媒体标题、配对码、MCP URL 严禁误译
+  for (const tid of [
+    'computer-app-policy-path',
+    'permission-upload-file-label',
+    'permission-upload-file-path',
+    'permission-upload-file-stem',
+    'permission-upload-file-tail',
+    'configure-branches-folder-label',
+    'compact-media-caption',
+    'rc-pairing-code',
+    'custom-mcp-server-url-readonly',
+  ]) {
+    const node = mockEl('span', [mockText('Settings')], { 'data-testid': tid, title: 'Settings' });
+    translateNode(node);
+    check(`v2.42.0 用户内容护盾 [${tid}] 保护 Settings`, node.textContent === 'Settings' && node.getAttribute('title') === 'Settings', true);
+  }
+
+  // v2.42.0 Markdown 内嵌控件放行：chat-automation-card 按钮 & webview-picked-element 按钮
+  const autoOpenBtn = mockEl('button', [mockText('Open automation')], { 'data-testid': 'chat-automation-card-open' });
+  const autoEnableBtn = mockEl('button', [mockText('Enable')], { 'data-testid': 'chat-automation-card-enable' });
+  const autoName = mockEl('span', [mockText('Settings')]);
+  const pickedAdd = mockEl('button', [mockText('Add to Chat')], { 'data-testid': 'webview-picked-element-add-to-chat' });
+  const mdRoot = mockEl('div', [
+    mockEl('div', [autoName, autoEnableBtn, autoOpenBtn], { 'data-testid': 'chat-automation-card' }),
+    mockEl('div', [pickedAdd], { 'data-testid': 'webview-picked-element-actions' }),
+  ], { 'data-markdown-root': '' });
+  translateNode(mdRoot);
+  check('v2.42.0 Markdown 放行 chat-automation-card-open', autoOpenBtn.textContent, '打开自动化');
+  check('v2.42.0 Markdown 放行 chat-automation-card-enable', autoEnableBtn.textContent, '启用');
+  check('v2.42.0 Markdown 放行 webview-picked-element-add-to-chat', pickedAdd.textContent, '添加到对话');
+  check('v2.42.0 Markdown 保护 chat-automation-card 自定义名称', autoName.textContent, 'Settings');
+
+  // v2.42.0 aria-label 专属动词规则
+  const ariaBtn = mockEl('button');
+  for (const [label, expected] of [
+    ['Open Daily Sync automation details', '打开“Daily Sync”自动化详情'],
+    ['Dismiss Chrome', '关闭 Chrome'],
+    ['Update DemoPlugin', '更新 DemoPlugin'],
+    ['Unpair Pixel 9', '取消配对 Pixel 9'],
+  ]) {
+    ariaBtn.setAttribute('aria-label', label);
+    translateNode(ariaBtn);
+    check(`v2.42.0 aria-label: ${label}`, ariaBtn.getAttribute('aria-label'), expected);
+  }
+}
+
 console.log(`\n=== Ticket-75 测试结果: ${passed}/${total} 断言通过 ===`);
 if (passed !== total) {
   process.exit(1);

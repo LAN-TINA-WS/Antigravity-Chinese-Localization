@@ -4,6 +4,26 @@ This document tracks all version releases, core architecture adaptations, and fe
 
 ---
 
+<a id="v2420-2026-12-18"></a>
+## v2.42.0 (2026-12-18) — Full Official v2.42.0 Adaptation: Computer Use, Remote Control Pairing, Native Audio Dictation, Plugin Bundle Auto-Updates & Paused Environments, plus Auto-Restore Guard & Code/WSL Protections (PR #183 `@jchen0102`, PR #186 & PR #187 `@zzj2004`)
+
+### 1. Official v2.42.0 Teardown & Main-Process Architecture Sync
+- **Upstream `enable-i18n` Progress Audit**: Inspected official `v2.42.0` `language_server.exe` embedded web UI and `app.asar`: upstream expanded bundled locales from 16 to 30 and grew `i18n/zh-CN.json` to `7,311` keys (`7,003` CJK / `95.79%`, `245` still English), adding the Settings display-language string and `userCohort: ["google", "external"]`; however, `i18n` remains default-disabled (`enabled: false`, gated behind remote flag `enable-i18n`), so standard upgrades still render in English.
+- **Full Main-Process & Unpacked Parity**: Synced all `825` packed files (`211/211` `dist/*.js`: `+14` added including `computer/desktopHelperDriver.js`, `computer/browserDeniedNotice.js`, `computerActuator/intentFacade.js`, `scriptJailLockdown.js`; `-5` deprecated `browserEngine/*` & per-OS computer drivers removed; `80` updated) and `378/378` `app.asar.unpacked` files; Electron Fuses remain `101100011` and `localize.js` applies with **0 skips**.
+
+### 2. Full v2.42.0 Web UI Coverage, Zero Half-Translations & 9 New User-Content Shields
+- **Complete v2.42.0 Feature Coverage (`+144` net zero-duplicate entries, `+7` first-token-bucketed rule groups)**: Added full translations for Computer Use progress & org browser policy notices, Remote Control 10-digit/QR pairing & device management, Native Audio Dictation & network/TLS/quota errors, Plugin Bundle auto-updates, expanded Chrome Cookie Import templates, Paused Environment media/PDF/workspace resume prompts, Token Cost popover (`Input`/`Output`/`Cache` / `Turn` / `Tot`), Fork in New Sandbox, and Display Language Settings; resolved 5 half-translation collisions (`Updated N plugins/sites`, `Add bundle installs N plugins`, `Added plugins sync...`, `Retry loading media`, `Imported N cookies from Chrome.`).
+- **9 New User-Content Shields & 4 Markdown Widget Carve-Outs**: Protected `computer-app-policy-path`, `permission-upload-file-{label,path,stem,tail}`, `configure-branches-folder-label`, `compact-media-caption`, `rc-pairing-code`, and `custom-mcp-server-url-readonly` inside `V241_USER_CONTENT_TESTIDS`; carved out `chat-automation-card-{enable,open}` and `webview-picked-element-{add-to-chat,comment}` inside Markdown; expanded `translateAriaActionLabel` for automation details and `Update`/`Updating`/`Dismiss`/`Unpair` actions.
+- **Zero Regressions on Official `zh-CN.json`**: Verified **0** accidental modifications across all `7,003` CJK entries in upstream `v2.42.0` `zh-CN.json` while covering `203/308` remaining untranslated English strings.
+
+### 3. Community PR Integrations (PR #183, PR #186, PR #187)
+- **Built-in `zh-CN` Verification Guide (PR #183 `@jchen0102`)**: Added `docs/native-zh-cn-verification.md` and bilingual README links for window-level locale verification and offline dictionary compatibility checks.
+- **Auto-Restore Unlocalized Archive Guard (PR #186 `@zzj2004`)**: Reused `isLocalizedAsar` across candidate discovery, pre-flight checks, and pre-rename staging verification in `auto-restore.js` so misplaced official stock archives never shadow valid cached/remote patches or falsely report `RESTORED` (+4 regression tests).
+- **Empty Code Attribute Shield, WSL Distro Preservation & Native A11y Labels (PR #187 `@zzj2004`)**: Fixed empty-value `data-code=""` bypass via `hasCodeMarker()`, preserved user WSL distro names under `Connect to WSL`, fixed untitled `Open image 2 of 4, 3 more` parsing, added `<html lang="zh-CN">` to 5 standalone native HTML pages, and localized the Passkey QR code `aria-label`.
+- **Packaging & Verification**: Dictionary updated to **`6,886` keys (`0` duplicates, `0` case conflicts)**, `coreWords` **`118`**, `DYNAMIC_RULES` **`815` groups (`730` prefix-indexed + `85` wildcards)**, slim `app.asar.ready` **`10,729,525` bytes (`10.23 MiB`)** (`211/211` `dist/*.js` + `378/378` unpacked aligned), with **92/92 TDD suites 100% ALL GREEN**.
+
+---
+
 <a id="v2412-2026-12-17"></a>
 ## v2.41.2 (2026-12-17) — Official v2.41.2 Sync, 24.7x Faster Settings Tab Switching, macOS Session Preservation & Native Chinese Launcher (PR #176 `@renayorha`, Fixes #178, PR #179 & PR #180 `@jchen0102`)
 

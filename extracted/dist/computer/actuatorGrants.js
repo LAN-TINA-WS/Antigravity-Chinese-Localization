@@ -4,7 +4,7 @@
  * so the permission card never shows a grant the actuator lacks.
  *
  * The LS gates computer use on the grants in the actuator's Hello
- * (MacComputerSurfaceDriver.describe()):
+ * (DesktopHelperDriver.describe()):
  * - once the desktop helper has started, its own live read (AXIsProcessTrusted,
  *   CGPreflightScreenCaptureAccess in the running `serve`), which sees a
  *   grant removed in System Settings while the Hub runs;

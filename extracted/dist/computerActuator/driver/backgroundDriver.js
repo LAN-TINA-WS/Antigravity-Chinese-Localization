@@ -16,20 +16,23 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.supportsBackground = supportsBackground;
-exports.supportsMultiAgent = supportsMultiAgent;
-/** Whether `d` also implements {@link ComputerBackgroundDriver}. */
+/** Whether `d` also implements all 16 required {@link ComputerBackgroundDriver} methods. */
 function supportsBackground(d) {
     const b = d;
     return (typeof b.bindApp === 'function' &&
+        typeof b.openFile === 'function' &&
+        typeof b.axMenu === 'function' &&
+        typeof b.notePreviewTarget === 'function' &&
         typeof b.axSnapshot === 'function' &&
         typeof b.axPress === 'function' &&
         typeof b.axSetValue === 'function' &&
         typeof b.axSelect === 'function' &&
+        typeof b.clickRef === 'function' &&
+        typeof b.resolveApp === 'function' &&
+        typeof b.resolveApps === 'function' &&
+        typeof b.axKey === 'function' &&
+        typeof b.axType === 'function' &&
         typeof b.axScroll === 'function' &&
-        typeof b.windowScreenshot === 'function');
-}
-/** Whether `d` currently runs agents concurrently. */
-function supportsMultiAgent(d) {
-    const m = d;
-    return typeof m.multiAgent === 'function' && m.multiAgent() === true;
+        typeof b.windowScreenshot === 'function' &&
+        typeof b.flushBgPointerBatch === 'function');
 }

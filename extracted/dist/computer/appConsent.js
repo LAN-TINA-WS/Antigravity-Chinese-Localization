@@ -30,6 +30,8 @@ exports.sameIdentity = sameIdentity;
  * showing the card never touches the Keychain.
  */
 const crypto_1 = require("crypto");
+const appIdCodec_1 = require("./appIdCodec");
+const appIconFormat_1 = require("./appIconFormat");
 const appTiers_1 = require("./appTiers");
 exports.CONSENT_TOKEN_TTL_MS = 120000;
 exports.CONSENT_MIN_DWELL_MS = 500;
@@ -59,7 +61,7 @@ function sameIdentity(a, b) {
     const bi = storedIdentityOf(b);
     return (!!a.identity &&
         !!bi &&
-        a.bundleId.toLowerCase() === b.bundleId.toLowerCase() &&
+        (0, appIdCodec_1.sameAppId)(a.bundleId, b.bundleId) &&
         (a.identity.teamId ?? '') === (bi.teamId ?? '') &&
         (a.identity.platform === true) === (bi.platform === true));
 }
@@ -102,7 +104,7 @@ class AppConsent {
             token,
             bundleId: id.bundleId,
             name: id.appName.slice(0, 256),
-            iconDataUrl: id.iconPng ? `data:image/png;base64,${id.iconPng}` : null,
+            iconDataUrl: (0, appIconFormat_1.appIconDataUrlOf)(id.iconPng),
             tier,
             canAlways,
             identityVerified: !!identity,

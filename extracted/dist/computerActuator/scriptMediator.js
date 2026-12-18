@@ -18,10 +18,12 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ScriptRpcMediator = exports.INTERRUPTED = exports.CATCHABLE_CODES = exports.SCRIPT_LIMITS = void 0;
+exports.stripInternalFreezeTags = stripInternalFreezeTags;
 exports.scriptCode = scriptCode;
 const protobuf_1 = require("@bufbuild/protobuf");
 const computer_payload_pb_1 = require("../proto/computer_payload_pb");
 const computerOps_1 = require("./computerOps");
+const intentMediator_1 = require("./intentMediator");
 /** Script mode bounds (review P0-3, P1-1, P1-4; rt SM-4). */
 exports.SCRIPT_LIMITS = {
     maxSourceBytes: 64 * 1024,
@@ -51,14 +53,17 @@ exports.SCRIPT_LIMITS = {
 exports.CATCHABLE_CODES = new Set([
     'STALE_REF',
     'ELEMENT_NOT_FOUND',
+    'ELEMENT_DISABLED',
     'AX_ACTION_FAILED',
     'ACTION_NOT_SUPPORTED',
+    'NOT_IMPLEMENTED',
     'VALUE_NOT_APPLIED',
     'NO_AX_ACTION',
     'SELECTION_UNCHANGED',
     'NO_WINDOW',
     'WINDOW_MINIMIZED_OR_CLOSED',
     'WINDOW_OFF_DISPLAY',
+    'WINDOW_PROTECTED',
     'INVALID_ARGUMENT',
     // Window coordinates (app.click and co.).
     'NO_WINDOW_SCREENSHOT',
@@ -126,6 +131,7 @@ const ALL_METHODS = new Set([
  * gated ops): the next one of them asks the user first.
  */
 const GATED_METHODS = new Set([
+    'openFile',
     'axMenu',
     'axPress',
     'axSetValue',
@@ -138,8 +144,22 @@ const GATED_METHODS = new Set([
     'tripleClick',
     'rightClick',
     'middleClick',
+    'move',
+    'drag',
+    'scroll',
     'typeText',
     'keyCombo',
+]);
+/**
+ * Ops in `GATED_METHODS` that L3 `SensitiveGate` / `isGatedCall` cannot gate
+ * yet; fail closed with `GATE_UNSUPPORTED` instead of running unconfirmed or
+ * leaking `pendingApproval` to a later call.
+ */
+const UNGATED_L3_METHODS = new Set([
+    'openFile',
+    'move',
+    'drag',
+    'scroll',
 ]);
 /**
  * Reads (P0-3A). Everything else counts as mutating, so a method added later
@@ -216,6 +236,14 @@ function mods(v) {
         }
         return m;
     });
+}
+/** Strips internal helper freeze-code tags before surfacing error prose to callers. */
+function stripInternalFreezeTags(message) {
+    return message
+        .replace(/\(\s*E1_SOURCE_OCCLUDED_FROZEN\s*,\s*/g, '(')
+        .replace(/\s*\(\s*E1_SOURCE_OCCLUDED_FROZEN\s*\)/g, '')
+        .replace(/\bE1_SOURCE_OCCLUDED_FROZEN:\s*/g, '')
+        .trim();
 }
 /** Bytes of `s` (UTF-8), capped to `max` on a code point boundary. */
 function capUtf8(s, max) {
@@ -295,6 +323,12 @@ class ScriptRpcMediator {
         this.ledger = [];
         /** Per ledger entry: whether it was a read (evicted before mutations). */
         this.ledgerReads = [];
+        /** Per ledger entry: route (`via`) and `outcome`, evicted in lockstep with `ledger`. */
+        this.ledgerMeta = [];
+        /** True iff `failedOp` came from a host `{error}` (catchable) RPC reply. */
+        this.failedOpCatchable = false;
+        /** Set when the last RPC suppressed foreground escalation (e.g. readonly, BG-only app). */
+        this.fgSuppressed = false;
         this.total = 0;
         this.mutatingOps = 0;
         this.readOps = 0;
@@ -313,20 +347,68 @@ class ScriptRpcMediator {
         this.allowed = new Set(opts.allowedAppIds.map((a) => a.toLowerCase()));
         this.now = opts.now ?? (() => Date.now());
         this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+        if (opts.contractVersion === 2) {
+            this.intentRouter = new intentMediator_1.IntentRpcRouter();
+        }
     }
     /** The last <= 24 calls, in order. */
     completedOps() {
         return [...this.ledger];
+    }
+    /** Route (`via`) and `outcome` aligned 1:1 with {@link completedOps}. */
+    completedOpMeta() {
+        return this.ledgerMeta.map((m) => ({ ...m }));
+    }
+    /**
+     * The most recent failed (or interrupted) RPC since the last succeeding RPC
+     * (never contains typed text), or `undefined` if none. Cleared on a
+     * subsequent succeeding RPC so a caught UI miss is not blamed for a later
+     * unrelated JS error.
+     */
+    lastFailedOp() {
+        if (!this.failedOp) {
+            return undefined;
+        }
+        return {
+            ...this.failedOp,
+            attemptedRoutes: [...this.failedOp.attemptedRoutes],
+        };
+    }
+    /**
+     * Whether {@link lastFailedOp} originated from a host-returned catchable
+     * `{error}` reply (rather than `{kill}` or an interrupted in-flight call).
+     */
+    lastFailedOpWasCatchable() {
+        return this.failedOp !== undefined && this.failedOpCatchable;
+    }
+    /** Non-final substep metadata when the last RPC parked on `NEEDS_CONFIRMATION`. */
+    parkedPartial() {
+        return this.parkedPartialOp ? { ...this.parkedPartialOp } : undefined;
+    }
+    /** True when the last RPC intentionally suppressed foreground escalation. */
+    lastFgSuppressed() {
+        return this.fgSuppressed;
+    }
+    /** Attaches a 1-based script line number (from a parsed stack) to `lastFailedOp()`. */
+    setLastFailedOpLine(line) {
+        if (this.failedOp && Number.isInteger(line) && line >= 0) {
+            this.failedOp.line = line > 0 ? Math.min(line, 0xffffffff) : 0;
+        }
     }
     /** Annotates deferred-batch drag ledger entries (`seq >= sinceSeq`) on flush. */
     annotateBgBatchHints(sinceSeq, hints) {
         if (!hints.bgAmbiguous && !hints.repeatSuppressed) {
             return;
         }
-        for (const op of this.ledger) {
+        for (let i = 0; i < this.ledger.length; i++) {
+            const op = this.ledger[i];
             if (op.seq >= sinceSeq && op.method === 'drag' && op.status === 'ok') {
                 if (hints.bgAmbiguous) {
                     op.bgAmbiguous = true;
+                    op.outcome = 'ambiguous';
+                    if (this.ledgerMeta[i]) {
+                        this.ledgerMeta[i].outcome = 'ambiguous';
+                    }
                 }
                 if (hints.repeatSuppressed) {
                     op.repeatSuppressed = true;
@@ -369,34 +451,72 @@ class ScriptRpcMediator {
         }
         return new Promise((resolve) => this.idleWaiters.push(resolve));
     }
+    knownMethods() {
+        return this.intentRouter ? intentMediator_1.INTENT_METHOD_SET : ALL_METHODS;
+    }
     /**
      * Records each call still in flight as INTERRUPTED now (its own end is
      * then not recorded), so the ledger copied for the result lists it.
      */
     abandonInflight() {
+        const known = this.knownMethods();
         for (const c of this.inflight) {
+            if (!known.has(c.method)) {
+                continue;
+            }
             this.end(c, c.app, exports.INTERRUPTED);
+            if (!c.fatalBeforeAction && c.status === exports.INTERRUPTED) {
+                this.failedOpCatchable = false;
+                this.failedOp = {
+                    seq: c.seq ?? this.total,
+                    method: c.method,
+                    app: c.app,
+                    target: c.target,
+                    errorCode: exports.INTERRUPTED,
+                    message: 'INTERRUPTED: the script ended',
+                    line: 0,
+                    attemptedRoutes: [],
+                };
+            }
         }
     }
-    /** Writes `call`'s ledger entry once. */
+    /** Writes `call`'s ledger entry once; returns its assigned seq (or 0 if skipped/already recorded). */
     end(call, app, status, hints) {
+        if (app) {
+            call.app = app;
+        }
+        if (!this.knownMethods().has(call.method)) {
+            call.recorded = true;
+            return 0;
+        }
         if (!call.recorded) {
             call.recorded = true;
-            this.record(call.method, app, call.target, status, call.read === true, hints);
+            call.status = status;
+            call.seq = this.record(call.method, app, call.target, status, call.read === true, hints);
+            return call.seq;
         }
+        return 0;
     }
     record(method, app, target, status, read, hints) {
         this.total++;
+        const seq = this.total;
         this.ledger.push((0, protobuf_1.create)(computer_payload_pb_1.ComputerCompletedOpSchema, {
-            seq: this.total,
+            seq,
             method,
             app: capUtf8(app, 255),
             target: capUtf8(target, exports.SCRIPT_LIMITS.maxTargetBytes),
             status,
             ...(hints?.bgAmbiguous ? { bgAmbiguous: true } : {}),
             ...(hints?.repeatSuppressed ? { repeatSuppressed: true } : {}),
+            ...(hints?.via ? { via: hints.via } : {}),
+            ...(hints?.outcome ? { outcome: hints.outcome } : {}),
         }));
         this.ledgerReads.push(read);
+        this.ledgerMeta.push({
+            seq,
+            via: (0, intentMediator_1.sanitizeOpRoute)(hints?.via ?? (this.intentRouter ? '' : method)),
+            outcome: hints?.outcome ?? (0, intentMediator_1.outcomeForStatus)(status, hints?.bgAmbiguous),
+        });
         if (this.ledger.length > exports.SCRIPT_LIMITS.ledgerSize) {
             // Mutations are pinned (P0-3A): the oldest read goes first, so a run
             // of snapshots never hides a side effect; only a ledger of mutations
@@ -405,7 +525,9 @@ class ScriptRpcMediator {
             const drop = i >= 0 ? i : 0;
             this.ledger.splice(drop, 1);
             this.ledgerReads.splice(drop, 1);
+            this.ledgerMeta.splice(drop, 1);
         }
+        return seq;
     }
     /** `app`'s bundle id through resolveApp; `failed` if it couldn't tell. */
     async resolve(app) {
@@ -436,10 +558,79 @@ class ScriptRpcMediator {
         if (this.closed) {
             return ENDED;
         }
-        const call = { method, app: '', target: '', recorded: false };
+        this.parkedPartialOp = undefined;
+        this.fgSuppressed = false;
+        const known = this.knownMethods().has(method);
+        const call = { method, app: '', target: '', recorded: !known };
         this.inflight.add(call);
+        const prevFailedOp = this.failedOp;
         try {
-            return await this.handle(method, params, call);
+            const ans = await this.handle(method, params, call);
+            if ('result' in ans || (ans === ENDED && call.status === 'ok')) {
+                this.failedOp = undefined;
+                this.failedOpCatchable = false;
+            }
+            else if (!call.fatalBeforeAction) {
+                // Preserve a failedOp already recorded by handle() / recordFailedOp()
+                // during this call (e.g. intent-mode attemptedRoutes, seq, method, and
+                // target) instead of overwriting it.
+                const recordedDuringCall = this.failedOp !== undefined && this.failedOp !== prevFailedOp;
+                if (ans !== ENDED) {
+                    this.failedOpCatchable = 'error' in ans && !this.closed;
+                    if (!recordedDuringCall) {
+                        const err = 'kill' in ans ? ans.kill : ans.error;
+                        this.failedOp = {
+                            seq: known ? (call.seq ?? this.total + 1) : 0,
+                            method: known ? call.method : 'script',
+                            app: known ? call.app : '',
+                            target: known ? call.target : '',
+                            errorCode: err.code,
+                            message: err.message,
+                            line: 0,
+                            attemptedRoutes: call.attemptedRoutes?.length
+                                ? [...call.attemptedRoutes]
+                                : [],
+                        };
+                    }
+                    else if ('kill' in ans && this.failedOp) {
+                        // Sanitize via the shared wire-text helper before comparing or
+                        // overwriting so a raw >64 B, padded, or \t/\n/\r-bearing kill code
+                        // matches a pre-sanitized failedOp (recordFailedOp) instead of
+                        // clobbering it with unsanitized text.
+                        const killCode = (0, intentMediator_1.sanitizeWireText)(typeof ans.kill.code === 'string' ? ans.kill.code : '', intentMediator_1.MAX_FAILED_OP_ERROR_CODE_BYTES) || 'ACTION_FAILED';
+                        if (this.failedOp.errorCode !== killCode) {
+                            // e.g. catchable() upgraded a recorded failure to
+                            // TOO_MANY_CONSECUTIVE_ERRORS: keep op identity and routes.
+                            this.failedOp = {
+                                ...this.failedOp,
+                                errorCode: killCode,
+                                message: (0, intentMediator_1.sanitizeWireText)(typeof ans.kill.message === 'string' ? ans.kill.message : '', intentMediator_1.MAX_FAILED_OP_MESSAGE_BYTES),
+                            };
+                        }
+                    }
+                }
+                else if (recordedDuringCall) {
+                    this.failedOpCatchable = false;
+                }
+                else if (known && call.seq !== undefined && call.status) {
+                    this.failedOpCatchable = false;
+                    const statusCode = (0, intentMediator_1.sanitizeWireText)(call.status, intentMediator_1.MAX_FAILED_OP_ERROR_CODE_BYTES) ||
+                        'ACTION_FAILED';
+                    this.failedOp = {
+                        seq: call.seq,
+                        method: call.method,
+                        app: call.app,
+                        target: call.target,
+                        errorCode: statusCode,
+                        message: call.status === exports.INTERRUPTED
+                            ? 'INTERRUPTED: the script ended'
+                            : (0, intentMediator_1.sanitizeWireText)(call.errorMessage || `${statusCode}: the script ended`, intentMediator_1.MAX_FAILED_OP_MESSAGE_BYTES),
+                        line: 0,
+                        attemptedRoutes: [],
+                    };
+                }
+            }
+            return ans;
         }
         finally {
             this.inflight.delete(call);
@@ -453,13 +644,137 @@ class ScriptRpcMediator {
         }
     }
     async handle(method, params, call) {
-        if (!ALL_METHODS.has(method)) {
-            return {
-                kill: {
-                    code: 'PROTOCOL_VIOLATION',
-                    message: 'PROTOCOL_VIOLATION: unknown script call',
+        if (this.intentRouter) {
+            return this.intentRouter.handle(method, params, {
+                opts: this.opts,
+                hostOs: this.opts.hostOs ?? 'unknown',
+                backgroundOnlyAppIds: this.opts.backgroundOnlyAppIds,
+                allowXcodeKeys: () => typeof this.opts.allowXcodeKeys === 'function'
+                    ? this.opts.allowXcodeKeys()
+                    : this.opts.allowXcodeKeys === true,
+                lookupRef: this.opts.lookupRef,
+                screenshots: this.screenshots,
+                maxScreenshots: exports.SCRIPT_LIMITS.maxScreenshots,
+                maxAxSnapshotBytes: exports.SCRIPT_LIMITS.maxAxSnapshotBytes,
+                catchableCodes: exports.CATCHABLE_CODES,
+                interruptedCode: exports.INTERRUPTED,
+                endedAnswer: ENDED,
+                isClosed: () => this.closed,
+                isBound: (app) => app !== '' && this.boundApps.has(app.toLowerCase()),
+                markBound: (names) => {
+                    for (const name of names) {
+                        if (typeof name === 'string' && name) {
+                            this.boundApps.add(name.toLowerCase());
+                        }
+                    }
                 },
-            };
+                checkAxSnapshotBudget: () => this.axSnapshotBytes >= exports.SCRIPT_LIMITS.maxAxSnapshotBytes
+                    ? {
+                        kill: {
+                            code: 'OP_BUDGET_EXCEEDED',
+                            message: `OP_BUDGET_EXCEEDED: a script may read at most ${exports.SCRIPT_LIMITS.maxAxSnapshotBytes / 1024} KiB of snapshot text; narrow with windowId or end the script`,
+                        },
+                    }
+                    : undefined,
+                addAxSnapshotBytes: (bytes) => {
+                    this.axSnapshotBytes += bytes;
+                },
+                resetConsecutiveErrors: () => {
+                    this.consecutiveErrors = 0;
+                },
+                chargeOp: (read) => {
+                    if (read) {
+                        if (this.readOps >= exports.SCRIPT_LIMITS.maxReadOps) {
+                            return {
+                                kill: {
+                                    code: 'OP_BUDGET_EXCEEDED',
+                                    message: `OP_BUDGET_EXCEEDED: a script may make at most ${exports.SCRIPT_LIMITS.maxReadOps} reads (observe, wait, confirm, a repeated open)`,
+                                },
+                            };
+                        }
+                        this.readOps++;
+                        return undefined;
+                    }
+                    if (this.mutatingOps >= exports.SCRIPT_LIMITS.maxMutatingOps) {
+                        return {
+                            kill: {
+                                code: 'OP_BUDGET_EXCEEDED',
+                                message: `OP_BUDGET_EXCEEDED: a script may make at most ${exports.SCRIPT_LIMITS.maxMutatingOps} calls that act`,
+                            },
+                        };
+                    }
+                    this.mutatingOps++;
+                    return undefined;
+                },
+                refundOp: (read) => {
+                    if (read) {
+                        this.readOps--;
+                    }
+                    else {
+                        this.mutatingOps--;
+                    }
+                },
+                setCallContext: (app, target, read) => {
+                    call.app = app;
+                    call.target = target;
+                    if (read !== undefined) {
+                        call.read = read;
+                    }
+                },
+                markCallUnrecorded: () => {
+                    call.recorded = true;
+                    call.fatalBeforeAction = true;
+                },
+                resolveApp: (app) => this.resolve(app),
+                requireApp: (app) => this.requireApp(app),
+                paceInput: async () => {
+                    const wait = this.lastInputAt + exports.SCRIPT_LIMITS.minInputGapMs - this.now();
+                    if (wait > 0) {
+                        await this.sleep(wait);
+                    }
+                    this.lastInputAt = this.now();
+                },
+                takePendingApproval: () => {
+                    const a = this.pendingApproval;
+                    this.pendingApproval = undefined;
+                    return a;
+                },
+                restorePendingApproval: (approval) => {
+                    if (approval && !this.pendingApproval) {
+                        this.pendingApproval = approval;
+                    }
+                },
+                setPendingApproval: (approval) => {
+                    this.pendingApproval = approval;
+                },
+                recordEnd: (app, status, hints) => this.end(call, app, status, hints),
+                recordFailedOp: (op) => {
+                    this.failedOp = (0, intentMediator_1.sanitizeFailedOp)(op, intentMediator_1.INTENT_METHOD_SET);
+                },
+                recordParkedPartial: (partial) => {
+                    this.parkedPartialOp = { ...partial };
+                },
+                noteFgSuppressed: () => {
+                    this.fgSuppressed = true;
+                },
+                catchable: (code, message) => this.catchable(code, message),
+                mapScriptCode: (m, code, message) => scriptCode(m, code, message),
+                stripFreezeTags: (message) => stripInternalFreezeTags(message),
+            });
+        }
+        if (!ALL_METHODS.has(method)) {
+            const message = 'PROTOCOL_VIOLATION: unknown script call';
+            this.failedOp = (0, intentMediator_1.sanitizeFailedOp)({
+                seq: 0,
+                method: 'script',
+                app: '',
+                target: '',
+                errorCode: 'PROTOCOL_VIOLATION',
+                message,
+                line: 0,
+                attemptedRoutes: [],
+            }, ALL_METHODS);
+            return { kill: { code: 'PROTOCOL_VIOLATION', message } };
         }
         const p = params && typeof params === 'object' && !Array.isArray(params)
             ? params
@@ -794,6 +1109,22 @@ class ScriptRpcMediator {
                 : undefined;
             if (approval) {
                 this.pendingApproval = undefined;
+                if (UNGATED_L3_METHODS.has(method)) {
+                    const code = 'GATE_UNSUPPORTED';
+                    const message = `GATE_UNSUPPORTED: desktop.${method} cannot be confirmation-gated yet`;
+                    const seq = this.end(call, built.app, code);
+                    this.failedOp = (0, intentMediator_1.sanitizeFailedOp)({
+                        seq,
+                        method,
+                        app: built.app,
+                        target: call.target,
+                        errorCode: code,
+                        message,
+                        line: 0,
+                        attemptedRoutes: [],
+                    }, ALL_METHODS);
+                    return { kill: { code, message } };
+                }
             }
             const meta = {};
             if (method === 'clickRef') {
@@ -837,6 +1168,7 @@ class ScriptRpcMediator {
             // do not push `call` to the ledger or leave its op count charged, and kill
             // the script directly so catchable codes cannot mask the batch failure.
             call.recorded = true;
+            call.fatalBeforeAction = true;
             if (call.read) {
                 this.readOps--;
             }
@@ -857,22 +1189,44 @@ class ScriptRpcMediator {
             if (this.closed) {
                 // The end's fence stops a running call; the surface reports that as
                 // a takeover.
-                this.end(call, app, code === 'USER_TAKEOVER' || code === exports.INTERRUPTED ? exports.INTERRUPTED : code);
+                const status = code === 'USER_TAKEOVER' || code === exports.INTERRUPTED ? exports.INTERRUPTED : code;
+                if (status !== exports.INTERRUPTED) {
+                    call.errorMessage = stripInternalFreezeTags(text);
+                }
+                this.end(call, app, status);
                 return ENDED;
             }
             const hints = {
                 bgAmbiguous: a?.bgAmbiguous === true,
                 repeatSuppressed: a?.repeatSuppressed === true,
+                ...(out.via ? { via: out.via } : {}),
+                ...(out.outcome ? { outcome: out.outcome } : {}),
             };
-            this.end(call, app, code, hints);
+            call.attemptedRoutes = out.attemptedRoutes;
+            const seq = this.end(call, app, code, hints);
+            const cleanText = stripInternalFreezeTags(text);
+            this.failedOp = (0, intentMediator_1.sanitizeFailedOp)({
+                seq,
+                method,
+                app,
+                target: call.target,
+                errorCode: code,
+                message: cleanText,
+                line: 0,
+                attemptedRoutes: out.attemptedRoutes?.length
+                    ? [...out.attemptedRoutes]
+                    : [method],
+            }, ALL_METHODS);
             if (exports.CATCHABLE_CODES.has(code)) {
-                return this.catchable(code, text);
+                return this.catchable(code, cleanText);
             }
-            return { kill: { code, message: text } };
+            return { kill: { code, message: cleanText } };
         }
         this.end(call, app, 'ok', {
             bgAmbiguous: a?.bgAmbiguous === true,
             repeatSuppressed: a?.repeatSuppressed === true,
+            ...(out.via ? { via: out.via } : {}),
+            ...(out.outcome ? { outcome: out.outcome } : {}),
         });
         if (method === 'bindApp') {
             // Only a bind that worked makes the next bind of the app a read: one

@@ -4,6 +4,26 @@
 
 ---
 
+<a id="v2420-2026-12-18"></a>
+## v2.42.0 (2026-12-18) — 全面适配官方 2.42.0 大版本：计算机操作/远程控制配对/原生语音/插件组合包自动更新/暂停环境全覆盖，整合自动恢复安全校验、空属性代码区与 WSL 发行版保护（整合 PR #183 `@jchen0102`、PR #186 & PR #187 `@zzj2004`）
+
+### 1. 官方 v2.42.0 全面拆包核验与主进程架构同步
+- **官方 `enable-i18n` 进展核验**：实测拆包官方 `v2.42.0` `language_server.exe` 内嵌前端与 `app.asar`，官方语言包已由 16 种扩充至 30 种，`i18n/zh-CN.json` 扩展至 `7,311` 条（`7,003` 条含中文 / `95.79%`，`245` 条与英文相同），并在 `main.js` 新增设置页「显示语言（`Display language for the application interface`）」与 `userCohort: ["google", "external"]`；但 `i18n` 特性默认仍为 `enabled: false`（受服务端 `enable-i18n` 开关门控），普通用户升级后默认仍显示英文界面。
+- **全量主进程与解包一致同步**：完整同步官方 `v2.42.0` `app.asar` 全部 `825` 个打包文件（`211/211` `dist/*.js`：新增 `computer/desktopHelperDriver.js`、`computer/browserDeniedNotice.js`、`computerActuator/intentFacade.js`、`scriptJailLockdown.js` 等 14 个模块，移除上游废弃的 `browserEngine/*` 与分平台 `mac/windowsComputerDriver.js` 5 个模块，更新 80 个模块）与 `378/378` `app.asar.unpacked` 文件；Electron Fuses 保持 `101100011` 安全放行，`localize.js` 全量主进程补丁 **0 跳过**。
+
+### 2. Web UI v2.42.0 全量新增界面覆盖、半译碰撞清零与 9 项新用户内容护盾
+- **覆盖 v2.42.0 全部新增功能（+144 净增零重复词条、+7 组首词分桶动态规则）**：全面补齐计算机操作状态（`Using computer · ...` 与浏览器组织策略提示）、远程控制配对（10 位配对码、二维码链接、过期倒计时与取消配对）、原生音频语音听写与网络/TLS/配额错误提示、插件组合包与自动更新状态、Chrome Cookie 导入单节点扩展形态、暂停环境媒体/PDF/工作区恢复、Token 费用摘要浮层（`Input`/`Output`/`Cache` / `Turn` / `Tot`）、新沙盒 Fork 及显示语言设置文案；同步修复 `Updated N plugins/sites`、`Add bundle installs N plugins`、`Added plugins sync...`、`Retry loading media` 与 `Imported N cookies from Chrome.` 5 类半译碰撞。
+- **新增 9 项 v2.42.0 用户内容护盾与 4 项 Markdown 控件放行**：在 `V241_USER_CONTENT_TESTIDS` 中纳入 `computer-app-policy-path`、`permission-upload-file-{label,path,stem,tail}`、`configure-branches-folder-label`、`compact-media-caption`、`rc-pairing-code` 与 `custom-mcp-server-url-readonly`，防止本地路径、上传文件名、分支目录、媒体标题、配对码与 MCP URL 被误译；在 `MARKDOWN_CARVED_OUT_TESTIDS` 中精准放行 `chat-automation-card-{enable,open}` 与 `webview-picked-element-{add-to-chat,comment}`，并扩展 `translateAriaActionLabel` 支持自动化详情、关闭/更新/取消配对等无障碍动词。
+- **官方 `zh-CN.json` 7,003 条中文零误改**：对官方 `v2.42.0` `zh-CN.json` 全部 `7,003` 条中文消息全量实测 **0 误改**，并覆盖 `203/308` 条官方未译完英文残留。
+
+### 3. 整合社区高质量安全与体验 PR（PR #183、PR #186、PR #187）
+- **内置简中复测指南（PR #183 `@jchen0102`）**：新增 `docs/native-zh-cn-verification.md` 及双语 README 索引，提供同窗口语言核对与离线 `zh-CN.json` 兼容性复测脚本。
+- **自动恢复同版官方原包防误判（PR #186 `@zzj2004`）**：在 `auto-restore.js` 候选筛选、手动/云端预检与暂存替换前统一复用 `isLocalizedAsar` 核验汉化标记，避免误放的同版本官方原包遮蔽有效缓存或误报 `RESTORED`（+4 组回归用例）。
+- **代码区空属性保护、WSL 发行版原名与无障碍标签补全（PR #187 `@zzj2004`）**：以 `hasCodeMarker()` 修复 `data-code=""` 空值属性穿透；保护 `Connect to WSL` 子菜单中本机发行版原名不被误译；修复无标题 `Open image 2 of 4, 3 more` 媒体解析；为 5 个原生 HTML 独立页补齐 `<html lang="zh-CN">` 并汉化通行密钥二维码 `aria-label`。
+- **全量打包与验收**：词典更新至 **`6,886` 键（`0` 重复、`0` 大小写冲突）**，`coreWords` **`118` 词**，`DYNAMIC_RULES` **`815` 组（`730` 首词索引 + `85` 通配）**，瘦身规格 `app.asar.ready` 体积 **`10,729,525` 字节（`10.23 MiB`）**（`211/211` `dist/*.js` + `378/378` unpacked 精确对齐），全工程 **92/92 组 TDD 测试套件 100% ALL GREEN**。
+
+---
+
 <a id="v2412-2026-12-17"></a>
 ## v2.41.2 (2026-12-17) — 适配官方 2.41.2 版本、整合设置页 24.7x 切页性能优化、macOS 免改包防误杀与原生一键中文启动器（整合 PR #176 `@renayorha`、Fixes #178、PR #179 & PR #180 `@jchen0102`）
 

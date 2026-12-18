@@ -159,6 +159,12 @@ function updateMenuState(step) {
  */
 function initAutoUpdater(isHeadless, settingsService) {
     installingUpdate = false;
+    // On Linux only AppImages update themselves (.debs use apt).
+    if (process.platform === 'linux' && electron_1.app.isPackaged && !process.env.APPIMAGE) {
+        console.log('[AutoUpdater] Disabled: this install does not update itself.');
+        broadcastState({ type: types_1.UpdateState.Disabled });
+        return;
+    }
     // In dev mode (npm start), electron-updater skips checks because the app
     // isn't packaged. Force it to use the dev config file instead.
     if (!electron_1.app.isPackaged) {

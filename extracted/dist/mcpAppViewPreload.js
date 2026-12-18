@@ -2,8 +2,9 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 /**
  * Preload for MCP App view guests (mcpAppViews.ts): the `<webview>`'s main
- * frame, the bridge page at `agy-mcp-app://h-<id>/`. Runs sandboxed and only
- * in the main frame, so the app frame and pages it embeds never see it.
+ * frame, the bridge page at `agy-mcp-app://h-<id>/v/<view id>/`. Runs
+ * sandboxed and only in the main frame, so the app frame and pages it embeds
+ * never see it.
  *
  * Gives the bridge page one channel to the Hub page that owns the
  * `<webview>`: `send` posts to it (`ipc-message` on the element) and

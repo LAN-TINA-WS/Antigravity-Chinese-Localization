@@ -119,11 +119,14 @@ exports.DEFAULT_SCRIPT_ERROR_CODES = new Set([
     'SCRIPT_ERROR',
     'STALE_REF',
     'ELEMENT_NOT_FOUND',
+    'ELEMENT_DISABLED',
     'AX_ACTION_FAILED',
     'ACTION_NOT_SUPPORTED',
+    'NOT_IMPLEMENTED',
     'SELECTION_UNCHANGED',
     'NO_WINDOW',
     'WINDOW_OFF_DISPLAY',
+    'WINDOW_PROTECTED',
 ]);
 /** Default RSS probe: `ps -o rss= -p <pid>` (KiB), undefined on any error. */
 function defaultRssBytes(pid) {
@@ -292,6 +295,10 @@ class ScriptRun {
             this.fail(code, message, false);
             return;
         }
+        if (this.runOptions.mode === 'fg') {
+            this.fail('ACTION_NOT_SUPPORTED', 'foreground script mode is not registered on this runner', false);
+            return;
+        }
         let child;
         try {
             child = (this.runnerOptions.spawnFn ?? defaultSpawn)(this.runnerOptions.binaryPath, [], { stdio: ['pipe', 'pipe', 'pipe'], env: {} });
@@ -334,7 +341,14 @@ class ScriptRun {
         this.rssTimer = setInterval(() => {
             void this.pollRss();
         }, exports.RSS_POLL_INTERVAL_MS);
-        this.writeLine({ type: 'run', source: this.source });
+        const runMsg = { type: 'run', source: this.source };
+        if (this.runOptions.contractVersion === 2) {
+            runMsg['contractVersion'] = 2;
+        }
+        if (this.runOptions.mode !== undefined) {
+            runMsg['mode'] = this.runOptions.mode;
+        }
+        this.writeLine(runMsg);
     }
     abort(code, message) {
         if (this.settled) {

@@ -14,7 +14,7 @@ var __exportStar = (this && this.__exportStar) || function(m, exports) {
     for (var p in m) if (p !== "default" && !Object.prototype.hasOwnProperty.call(exports, p)) __createBinding(exports, m, p);
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.createNodeActuatorClient = exports.startDesktopHost = void 0;
+exports.MAX_PORT_IN_FLIGHT_FRAMES = exports.MAX_PORT_IN_FLIGHT_BYTES = exports.createLocalPreviewPort = exports.createNodeActuatorClient = exports.startDesktopHost = void 0;
 /**
  * The desktop host (P3): the `computer` actuator, its helper and its live
  * preview, without Electron. See host.ts.
@@ -23,5 +23,9 @@ var host_1 = require("./host");
 Object.defineProperty(exports, "startDesktopHost", { enumerable: true, get: function () { return host_1.startDesktopHost; } });
 var actuatorClient_1 = require("./actuatorClient");
 Object.defineProperty(exports, "createNodeActuatorClient", { enumerable: true, get: function () { return actuatorClient_1.createNodeActuatorClient; } });
+var localPreviewPort_1 = require("./localPreviewPort");
+Object.defineProperty(exports, "createLocalPreviewPort", { enumerable: true, get: function () { return localPreviewPort_1.createLocalPreviewPort; } });
+Object.defineProperty(exports, "MAX_PORT_IN_FLIGHT_BYTES", { enumerable: true, get: function () { return localPreviewPort_1.MAX_PORT_IN_FLIGHT_BYTES; } });
+Object.defineProperty(exports, "MAX_PORT_IN_FLIGHT_FRAMES", { enumerable: true, get: function () { return localPreviewPort_1.MAX_PORT_IN_FLIGHT_FRAMES; } });
 __exportStar(require("./finalScreenshots"), exports);
 __exportStar(require("./protocol"), exports);

@@ -58,7 +58,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.RtcSender = exports.MAX_VIEWER_KEYFRAMES_PER_S = exports.COMPLIANCE_KEYFRAME_COOLDOWN_MS = exports.REMOTE_VIEWER_CAP = exports.H264_FALLBACK_VIEWER_CAP = exports.MAX_SDP_BYTES = exports.REMOTE_GRACE_MS = exports.SESSION_TTL_MS = exports.MAX_SESSIONS = exports.MIN_SUPPORTED_H264_LEVEL = exports.isSupportedH264ReceiveLevel = void 0;
+exports.RtcSender = exports.E3_KEYFRAME_RETRY_MS = exports.E3_TRANSPORT_STALL_MS = exports.MAX_VIEWER_KEYFRAMES_PER_S = exports.COMPLIANCE_KEYFRAME_COOLDOWN_MS = exports.REMOTE_VIEWER_CAP = exports.H264_FALLBACK_VIEWER_CAP = exports.MAX_SDP_BYTES = exports.REMOTE_GRACE_MS = exports.SESSION_TTL_MS = exports.MAX_SESSIONS = exports.MIN_SUPPORTED_H264_LEVEL = exports.isSupportedH264ReceiveLevel = void 0;
 exports.isLoopbackAddress = isLoopbackAddress;
 exports.loopbackOnlySdp = loopbackOnlySdp;
 exports.noRawHostSdp = noRawHostSdp;
@@ -606,6 +606,10 @@ function negotiatedH264ReceiveLevel(offerSdp, answerSdp, receiver, mids) {
 }
 /** Viewer keyframe requests honored per session per second. */
 exports.MAX_VIEWER_KEYFRAMES_PER_S = 4;
+/** How long helper frames may arrive with 0 forwarded / stuck awaitingKey before E3_TRANSPORT_STALLED. */
+exports.E3_TRANSPORT_STALL_MS = 1500;
+/** Minimum interval between E3 auto-keyframe requests per stream. */
+exports.E3_KEYFRAME_RETRY_MS = 1500;
 class RtcSender {
     constructor(transport, hooks, now = () => Date.now(), opts = {}) {
         this.transport = transport;
@@ -626,54 +630,70 @@ class RtcSender {
         this.activeSpsLevel = new Map();
         /** Stream id -> last timestamp a post-ack compliance-recovery IDR was requested. */
         this.lastComplianceKeyAt = new Map();
+        /** Per-(session, stream) E3 transport stall state (helper frames arriving but not forwarded). */
+        this.transportHealth = new Map();
+        /** Per-streamId last timestamp an E3 auto-keyframe was requested (deduplicated across sessions). */
+        this.lastE3KeyframeAt = new Map();
+        /** Latest helper `stream_health` per streamId (replayed on `onDcOpen` / slot bind / un-gate, pruned in `setStreams`). */
+        this.latestHelperHealth = new Map();
+        /** Latest host (E3) `stream_health` per `${sessionId}\0${streamId}` (replayed on remote un-gate, pruned on close/slot loss/setStreams). */
+        this.latestHostHealth = new Map();
+        /** Stream IDs that were blocked for remote sessions (`remoteGated` or `redacted`) at the end of the last `setStreams` (immutable against in-place `PreviewStream` mutation). */
+        this.remoteBlockedStreams = new Set();
+        /** `${sessionId}\0${source}\0${streamId}` keys where a remote session received a degraded state and still owes a `HEALTHY` replay on un-gating. */
+        this.remoteDeliveredDegraded = new Set();
         /** Monotonic configure-generation counter incremented on every aggregate cap step-down. */
         this.demandConfigGen = 0;
         this.log = hooks.log ?? (() => { });
         this.slots = (0, protocol_1.clampVideoSlots)(opts.slots ?? protocol_1.DEFAULT_VIDEO_SLOTS);
-        transport.setEvents({
+        transport?.setEvents({
             onState: (id, state) => {
                 if (state === 'failed' || state === 'closed') {
                     this.close(id);
                 }
             },
             onDcOpen: (id) => this.onDcOpen(id),
-            onDcMessage: (id, data) => {
-                const s = this.sessions.get(id);
-                if (!s) {
-                    return;
-                }
-                const m = (0, protocol_1.parseViewerMessage)(data);
-                if (!m) {
-                    this.log('[DesktopHost] dropped a viewer message (not allowed)');
-                    return;
-                }
-                if (m.t === 'keyframe') {
-                    this.viewerKeyframe(s, m.streamId);
-                    return;
-                }
-                if (m.t === 'takeOver' || m.t === 'handBack') {
-                    // Idempotent in the host; capped here like keyframes (UC-7).
-                    const now = this.now();
-                    s.controlAsks = s.controlAsks.filter((t) => now - t < 1000);
-                    if (s.controlAsks.length >= exports.MAX_VIEWER_KEYFRAMES_PER_S) {
-                        return;
-                    }
-                    s.controlAsks.push(now);
-                }
-                this.hooks.onControl(m, id, s.kind === 'remote' ? s.root : undefined);
-            },
+            onDcMessage: (id, data) => this.handleViewerMessage(id, data),
             onKeyframe: (id) => {
                 if (this.sessions.has(id)) {
                     this.hooks.onNeedKeyframe();
                 }
             },
             onReset: () => {
-                // The sidecar died with every session in it.
-                for (const id of [...this.sessions.keys()]) {
-                    this.close(id, false);
+                // The sidecar died with every WebRTC session in it; direct local port
+                // sessions do not run through the sidecar and stay alive.
+                for (const s of [...this.sessions.values()]) {
+                    if (!s.localPort) {
+                        this.close(s.id, false);
+                    }
                 }
             },
         });
+    }
+    handleViewerMessage(id, data) {
+        const s = this.sessions.get(id);
+        if (!s) {
+            return;
+        }
+        const m = (0, protocol_1.parseViewerMessage)(data);
+        if (!m) {
+            this.log('[DesktopHost] dropped a viewer message (not allowed)');
+            return;
+        }
+        if (m.t === 'keyframe') {
+            this.viewerKeyframe(s, m.streamId);
+            return;
+        }
+        if (m.t === 'takeOver' || m.t === 'handBack') {
+            // Idempotent in the host; capped here like keyframes (UC-7).
+            const now = this.now();
+            s.controlAsks = s.controlAsks.filter((t) => now - t < 1000);
+            if (s.controlAsks.length >= exports.MAX_VIEWER_KEYFRAMES_PER_S) {
+                return;
+            }
+            s.controlAsks.push(now);
+        }
+        this.hooks.onControl(m, id, s.kind === 'remote' ? s.root : undefined);
     }
     get sessionCount() {
         return this.sessions.size;
@@ -681,8 +701,77 @@ class RtcSender {
     hasSession(id) {
         return this.sessions.has(id);
     }
+    /** A local session over a direct MessagePort (no WebRTC / sidecar spawn). */
+    openLocalPort(port, opts = {}) {
+        const rawLevel = opts.maxH264Level;
+        const requestedLevel = typeof rawLevel === 'number' && Number.isInteger(rawLevel)
+            ? rawLevel
+            : undefined;
+        const cap = h264LevelPreviewCap(requestedLevel);
+        if (!cap) {
+            port.close();
+            throw new Error('INVALID_LEVEL: requested H.264 level is below Level 2.0');
+        }
+        try {
+            this.reserve();
+        }
+        catch (err) {
+            port.close();
+            throw err;
+        }
+        const id = crypto.randomBytes(16).toString('hex');
+        const mids = Array.from({ length: this.slots }, (_, i) => (0, protocol_1.slotMid)(i));
+        try {
+            port.setEvents({
+                onMessage: (data) => this.handleViewerMessage(id, data),
+                onClose: () => this.close(id, false),
+                onDrained: () => {
+                    if (this.sessions.has(id)) {
+                        this.hooks.onNeedKeyframe();
+                    }
+                },
+            });
+            const s = this.add({
+                id,
+                kind: 'local',
+                root: '',
+                deviceId: '',
+                mids,
+                offerSdp: '',
+                cap,
+                expiresAt: this.now() + exports.SESSION_TTL_MS,
+                localPort: port,
+            });
+            this.onDcOpen(id);
+            if (s.closed) {
+                throw new Error('preview port closed during open');
+            }
+            this.log(`[DesktopHost] preview port session ${id.slice(0, 8)} opened (${mids.length} slots, maxH264Level=${cap.maxH264Level ?? H264_FALLBACK_LEVEL})`);
+            return { sessionId: id, type: 'port', mids };
+        }
+        catch (err) {
+            try {
+                if (this.sessions.has(id)) {
+                    this.close(id, false);
+                }
+                else {
+                    port.close();
+                }
+            }
+            catch {
+                // preserve the original openLocalPort error after evicting/closing
+            }
+            throw err;
+        }
+        finally {
+            this.opening--;
+        }
+    }
     /** A local session: a non-trickle offer with loopback candidates only. */
     async open() {
+        if (!this.transport) {
+            throw new Error('the preview needs the agy-desktop-rtc sidecar');
+        }
         this.reserve();
         const id = crypto.randomBytes(16).toString('hex');
         try {
@@ -717,7 +806,7 @@ class RtcSender {
     /** Applies the local viewer's (non-trickle) answer, loopback only. */
     async answer(sessionId, sdp) {
         const s = this.sessions.get(sessionId);
-        if (!s || s.kind !== 'local') {
+        if (!s || s.kind !== 'local' || s.localPort || !this.transport) {
             throw new Error('unknown preview session');
         }
         if (typeof sdp !== 'string' || Buffer.byteLength(sdp) > exports.MAX_SDP_BYTES) {
@@ -776,6 +865,9 @@ class RtcSender {
         }
         if (!this.rootRunning(o.root)) {
             throw new Error('NO_STREAMS: no computer agent of that conversation is running');
+        }
+        if (!this.transport) {
+            throw new Error('NO_STREAMS: the preview needs the agy-desktop-rtc sidecar');
         }
         this.reserve();
         try {
@@ -846,8 +938,27 @@ class RtcSender {
         }
         s.closed = true;
         this.sessions.delete(sessionId);
-        if (tellTransport) {
-            this.transport.close(sessionId);
+        const prefix = `${sessionId}\0`;
+        for (const key of [...this.transportHealth.keys()]) {
+            if (key.startsWith(prefix)) {
+                this.transportHealth.delete(key);
+            }
+        }
+        for (const key of [...this.latestHostHealth.keys()]) {
+            if (key.startsWith(prefix)) {
+                this.latestHostHealth.delete(key);
+            }
+        }
+        for (const key of [...this.remoteDeliveredDegraded]) {
+            if (key.startsWith(prefix)) {
+                this.remoteDeliveredDegraded.delete(key);
+            }
+        }
+        if (s.localPort) {
+            s.localPort.close();
+        }
+        else if (tellTransport) {
+            this.transport?.close(sessionId);
         }
         this.log(`[DesktopHost] preview session ${sessionId.slice(0, 8)} closed`);
         this.emitDemand();
@@ -921,28 +1032,178 @@ class RtcSender {
     }
     /** The streams changed: slots, `streams` messages, keyframes. */
     setStreams(streams) {
+        const wasBlockedIds = new Set(this.remoteBlockedStreams);
         this.streams = [...streams];
         if (this.streams.length > 0) {
             this.lastEmptyStatsKey = undefined;
         }
+        const liveIds = new Set(streams.map((s) => s.streamId));
         for (const id of [...this.lastMeta.keys()]) {
-            if (!streams.some((s) => s.streamId === id)) {
+            if (!liveIds.has(id)) {
                 this.lastMeta.delete(id);
             }
         }
         for (const id of [...this.activeSpsLevel.keys()]) {
-            if (!streams.some((s) => s.streamId === id)) {
+            if (!liveIds.has(id)) {
                 this.activeSpsLevel.delete(id);
             }
         }
         for (const id of [...this.lastComplianceKeyAt.keys()]) {
-            if (!streams.some((s) => s.streamId === id)) {
+            if (!liveIds.has(id)) {
                 this.lastComplianceKeyAt.delete(id);
             }
         }
+        for (const id of [...this.lastE3KeyframeAt.keys()]) {
+            if (!liveIds.has(id)) {
+                this.lastE3KeyframeAt.delete(id);
+            }
+        }
+        for (const key of [...this.transportHealth.keys()]) {
+            const sid = key.slice(key.indexOf('\0') + 1);
+            if (!liveIds.has(sid)) {
+                this.transportHealth.delete(key);
+            }
+        }
+        for (const key of [...this.latestHostHealth.keys()]) {
+            const sid = key.slice(key.indexOf('\0') + 1);
+            if (!liveIds.has(sid)) {
+                this.latestHostHealth.delete(key);
+            }
+        }
+        for (const id of [...this.latestHelperHealth.keys()]) {
+            if (!liveIds.has(id)) {
+                this.latestHelperHealth.delete(id);
+            }
+        }
+        for (const key of [...this.remoteDeliveredDegraded]) {
+            const sid = key.slice(key.lastIndexOf('\0') + 1);
+            if (!liveIds.has(sid)) {
+                this.remoteDeliveredDegraded.delete(key);
+            }
+        }
+        const streamById = new Map(this.streams.map((st) => [st.streamId, st]));
         for (const s of this.sessions.values()) {
-            this.assignSlots(s);
+            const added = this.assignSlots(s);
             this.sendTo(s, this.streamsMessage(s));
+            if (!s.dcOpen) {
+                continue;
+            }
+            // Replay active degraded helper health for streams newly bound into a slot.
+            const replayedAdded = new Set();
+            for (const sid of added) {
+                const latest = this.latestHelperHealth.get(sid);
+                if (latest && latest.code !== 'HEALTHY') {
+                    this.sendHealthToSession(s, latest);
+                    replayedAdded.add(sid);
+                }
+            }
+            // Replay latest helper and host health independently when a remote stream
+            // transitions out of `remoteGated`/`redacted` (including in-place mutation)
+            // so neither source stays stuck on a stale degraded state.
+            if (s.kind === 'remote') {
+                for (const sl of s.slots) {
+                    if (!sl.streamId) {
+                        continue;
+                    }
+                    const cur = streamById.get(sl.streamId);
+                    const wasBlocked = wasBlockedIds.has(sl.streamId);
+                    const nowBlocked = Boolean(cur?.remoteGated || cur?.state === 'redacted');
+                    if (!wasBlocked || nowBlocked) {
+                        continue;
+                    }
+                    if (!replayedAdded.has(sl.streamId)) {
+                        const latestHelper = this.latestHelperHealth.get(sl.streamId);
+                        const helperKey = `${s.id}\0helper\0${sl.streamId}`;
+                        if (latestHelper &&
+                            (latestHelper.code !== 'HEALTHY' ||
+                                this.remoteDeliveredDegraded.has(helperKey))) {
+                            this.sendHealthToSession(s, latestHelper);
+                        }
+                    }
+                    const latestHost = this.latestHostHealth.get(`${s.id}\0${sl.streamId}`);
+                    const hostKey = `${s.id}\0host\0${sl.streamId}`;
+                    if (latestHost &&
+                        (latestHost.code !== 'HEALTHY' ||
+                            this.remoteDeliveredDegraded.has(hostKey))) {
+                        this.sendHealthToSession(s, latestHost);
+                    }
+                }
+            }
+        }
+        this.remoteBlockedStreams.clear();
+        for (const st of this.streams) {
+            if (st.remoteGated || st.state === 'redacted') {
+                this.remoteBlockedStreams.add(st.streamId);
+            }
+        }
+    }
+    remoteSafeHealthMsg(ev) {
+        return {
+            v: 1,
+            t: 'stream_health',
+            streamId: ev.streamId,
+            code: ev.code,
+            state: ev.state,
+            source: ev.source,
+            tsMs: ev.tsMs,
+            ...(ev.occPct !== undefined ? { occPct: ev.occPct } : {}),
+            ...(ev.recoveredFrom ? { recoveredFrom: ev.recoveredFrom } : {}),
+        };
+    }
+    sendHealthToSession(s, ev) {
+        if (!s.dcOpen) {
+            return;
+        }
+        const carries = s.slots.some((sl) => sl.streamId === ev.streamId);
+        if (!carries) {
+            return;
+        }
+        if (s.kind === 'remote') {
+            const stream = this.streams.find((x) => x.streamId === ev.streamId);
+            if (stream?.remoteGated || stream?.state === 'redacted') {
+                return;
+            }
+            const rKey = `${s.id}\0${ev.source}\0${ev.streamId}`;
+            if (ev.code === 'HEALTHY') {
+                this.remoteDeliveredDegraded.delete(rKey);
+            }
+            else {
+                this.remoteDeliveredDegraded.add(rKey);
+            }
+            this.sendTo(s, this.remoteSafeHealthMsg(ev));
+        }
+        else {
+            this.sendTo(s, { v: 1, t: 'stream_health', ...ev });
+        }
+    }
+    /** Forwards a structured `stream_health` event to sessions carrying that stream. */
+    emitStreamHealth(ev, targetSessionId) {
+        if (ev.streamId.length === 0 ||
+            !this.streams.some((x) => x.streamId === ev.streamId)) {
+            return;
+        }
+        if (ev.source === 'host') {
+            this.log(`[DesktopHost] stream_health source=host stream=${ev.streamId} code=${ev.code} state=${ev.state}` +
+                (ev.reason ? ` reason=${ev.reason}` : ''));
+            if (targetSessionId) {
+                const s = this.sessions.get(targetSessionId);
+                if (s && s.slots.some((sl) => sl.streamId === ev.streamId)) {
+                    this.latestHostHealth.set(`${s.id}\0${ev.streamId}`, ev);
+                }
+            }
+        }
+        else {
+            this.latestHelperHealth.set(ev.streamId, ev);
+        }
+        if (targetSessionId) {
+            const s = this.sessions.get(targetSessionId);
+            if (s) {
+                this.sendHealthToSession(s, ev);
+            }
+            return;
+        }
+        for (const s of this.sessions.values()) {
+            this.sendHealthToSession(s, ev);
         }
     }
     /** One frame: the access unit to every session carrying it, plus meta. */
@@ -979,22 +1240,33 @@ class RtcSender {
         let forwarded = false;
         let dropped = false;
         let needCompliantKey = false;
+        let e3RequestedKey = false;
+        const now = this.now();
         for (const s of this.sessions.values()) {
             const idx = s.slots.findIndex((x) => x.streamId === stream.streamId);
             if (idx < 0) {
                 continue;
             }
             const slot = s.slots[idx];
+            const thKey = `${s.id}\0${stream.streamId}`;
+            const clearPendingTimer = () => {
+                const th = this.transportHealth.get(thKey);
+                if (th) {
+                    th.unforwardedSince = undefined;
+                }
+            };
             if (s.offerSdp !== '') {
                 // An unanswered local offer cannot receive RTP yet; wait until answer()
                 // negotiates its receive level.
                 slot.awaitingKey = true;
+                clearPendingTimer();
                 continue;
             }
             if (s.kind === 'remote' && stream.remoteGated) {
                 // The local user is in control (and may be typing): remote viewers
                 // see nothing until it is handed back. Resume at the next IDR.
                 slot.awaitingKey = true;
+                clearPendingTimer();
                 continue;
             }
             const requiredGen = Math.max(slot.minConfigGen, s.minConfigGen);
@@ -1004,17 +1276,58 @@ class RtcSender {
                 // Pre-step-down AU encoded before preview_configure was acknowledged:
                 // drop and wait for configure ack before requesting a compliant IDR.
                 slot.awaitingKey = true;
+                clearPendingTimer();
                 continue;
             }
             const maxLevel = s.cap.maxH264Level ?? H264_FALLBACK_LEVEL;
             if (!(0, previewManager_1.isSupportedH264ReceiveLevel)(maxLevel)) {
                 slot.awaitingKey = true;
+                clearPendingTimer();
                 continue;
             }
+            const recordSessionStall = (reason) => {
+                let th = this.transportHealth.get(thKey);
+                if (!th) {
+                    th = { unforwardedSince: now, stalled: false, lastNotifiedAt: 0 };
+                    this.transportHealth.set(thKey, th);
+                }
+                const unforwardedSince = th.unforwardedSince ?? now;
+                th.unforwardedSince = unforwardedSince;
+                if (now - unforwardedSince < exports.E3_TRANSPORT_STALL_MS) {
+                    return;
+                }
+                if (!th.stalled || now - th.lastNotifiedAt >= exports.E3_KEYFRAME_RETRY_MS) {
+                    th.stalled = true;
+                    th.lastNotifiedAt = now;
+                    this.emitStreamHealth({
+                        streamId: stream.streamId,
+                        code: 'E3_TRANSPORT_STALLED',
+                        state: 'degraded',
+                        source: 'host',
+                        reason,
+                        tsMs: now,
+                    }, s.id);
+                }
+                const lastStreamKeyAt = this.lastE3KeyframeAt.get(stream.streamId);
+                if (!e3RequestedKey &&
+                    (lastStreamKeyAt === undefined ||
+                        now - lastStreamKeyAt >= exports.E3_KEYFRAME_RETRY_MS)) {
+                    e3RequestedKey = true;
+                    this.lastE3KeyframeAt.set(stream.streamId, now);
+                    this.lastComplianceKeyAt.set(stream.streamId, now);
+                    if (this.hooks.onStreamKeyframe) {
+                        this.hooks.onStreamKeyframe(stream.streamId);
+                    }
+                    else {
+                        this.hooks.onNeedKeyframe();
+                    }
+                }
+            };
             const spsCompliant = auLevel !== undefined &&
                 (0, previewManager_1.h264LevelRank)(auLevel) <= (0, previewManager_1.h264LevelRank)(maxLevel);
             if (!spsCompliant || !frameFitsViewerCap(r.widthPx, r.heightPx, s.cap)) {
                 slot.awaitingKey = true;
+                recordSessionStall('awaiting_keyframe_stuck');
                 if (r.key || !spsCompliant) {
                     needCompliantKey = true;
                 }
@@ -1022,17 +1335,47 @@ class RtcSender {
             }
             if (slot.awaitingKey) {
                 if (!r.key) {
+                    recordSessionStall('awaiting_keyframe_stuck');
                     continue; // a decoder can't start mid-GOP
                 }
                 slot.awaitingKey = false;
             }
-            if (this.transport.sendSample(s.id, idx, r.tsMs, r.key, r.payload)) {
+            const accepted = s.localPort
+                ? s.localPort.sendFrame({
+                    mid: s.mids[idx],
+                    streamId: stream.streamId,
+                    tsMs: r.tsMs,
+                    key: r.key,
+                    widthPx: r.widthPx,
+                    heightPx: r.heightPx,
+                    payload: r.payload,
+                })
+                : (this.transport?.sendSample(s.id, idx, r.tsMs, r.key, r.payload) ??
+                    false);
+            if (accepted) {
                 forwarded = true;
+                const th = this.transportHealth.get(thKey);
+                if (th) {
+                    const wasStalled = th.stalled;
+                    th.unforwardedSince = undefined;
+                    th.stalled = false;
+                    if (wasStalled) {
+                        this.emitStreamHealth({
+                            streamId: stream.streamId,
+                            code: 'HEALTHY',
+                            state: 'healthy',
+                            source: 'host',
+                            recoveredFrom: 'E3_TRANSPORT_STALLED',
+                            tsMs: now,
+                        }, s.id);
+                    }
+                }
             }
             else {
                 // Dropped (transport backed up or down): resume at the next IDR.
                 slot.awaitingKey = true;
                 dropped = true;
+                recordSessionStall('zero_forwarded');
             }
         }
         if (forwarded) {
@@ -1044,11 +1387,13 @@ class RtcSender {
                 this.lastComplianceKeyAt.delete(stream.streamId);
             }
         }
-        if (dropped) {
-            this.hooks.onNeedKeyframe();
-        }
-        else if (needCompliantKey) {
-            this.requestComplianceKeyframe(stream.streamId);
+        if (!e3RequestedKey) {
+            if (dropped) {
+                this.hooks.onNeedKeyframe();
+            }
+            else if (needCompliantKey) {
+                this.requestComplianceKeyframe(stream.streamId);
+            }
         }
     }
     /**
@@ -1058,6 +1403,9 @@ class RtcSender {
      */
     statsLine(stats) {
         const pairs = [...this.sessions.values()].map((s) => {
+            if (s.localPort) {
+                return `${s.kind}:port`;
+            }
             const st = stats.find((x) => x.sessionId === s.id);
             return `${s.kind}:${st ? st.pair : 'none'}`;
         });
@@ -1177,6 +1525,12 @@ class RtcSender {
     }
     assignSlots(s) {
         let needKey = false;
+        const prevCarried = new Set();
+        for (const sl of s.slots) {
+            if (sl.streamId) {
+                prevCarried.add(sl.streamId);
+            }
+        }
         const want = this.streamsFor(s);
         for (let i = 0; i < s.slots.length; i++) {
             const id = want[i]?.streamId ?? '';
@@ -1187,9 +1541,28 @@ class RtcSender {
                 needKey = needKey || !!id;
             }
         }
+        const nowCarried = new Set();
+        const added = [];
+        for (const sl of s.slots) {
+            if (sl.streamId) {
+                nowCarried.add(sl.streamId);
+                if (!prevCarried.has(sl.streamId)) {
+                    added.push(sl.streamId);
+                }
+            }
+        }
+        for (const oldId of prevCarried) {
+            if (!nowCarried.has(oldId)) {
+                this.transportHealth.delete(`${s.id}\0${oldId}`);
+                this.latestHostHealth.delete(`${s.id}\0${oldId}`);
+                this.remoteDeliveredDegraded.delete(`${s.id}\0helper\0${oldId}`);
+                this.remoteDeliveredDegraded.delete(`${s.id}\0host\0${oldId}`);
+            }
+        }
         if (needKey) {
             this.hooks.onNeedKeyframe();
         }
+        return added;
     }
     /**
      * A viewer's keyframe request: only for a stream the session carries, at
@@ -1294,6 +1667,10 @@ class RtcSender {
             if (m) {
                 this.sendTo(s, m.msg);
             }
+            const h = this.latestHelperHealth.get(sl.streamId);
+            if (h && h.code !== 'HEALTHY') {
+                this.sendHealthToSession(s, h);
+            }
         }
         this.hooks.onNeedKeyframe();
     }
@@ -1336,7 +1713,12 @@ class RtcSender {
             this.log(`[DesktopHost] dropped an oversized ${m.t} message`);
             return;
         }
-        this.transport.dcSend(s.id, json);
+        if (s.localPort) {
+            s.localPort.sendControl(json);
+        }
+        else {
+            this.transport?.dcSend(s.id, json);
+        }
     }
     armTimers() {
         if (!this.statsTimer) {
@@ -1355,6 +1737,11 @@ class RtcSender {
                 }
                 else {
                     this.lastEmptyStatsKey = undefined;
+                }
+                const hasRtc = [...this.sessions.values()].some((s) => !s.localPort);
+                if (!hasRtc || !this.transport) {
+                    this.log(this.statsLine([]));
+                    return;
                 }
                 void this.transport
                     .stats()

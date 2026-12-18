@@ -6,6 +6,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.BRIDGE_SCRIPT = exports.UNATTACHED_VIEW_TTL_MS = exports.MAX_MCP_APP_DOCUMENT_BYTES = exports.MCP_APP_VIEW_PRELOAD_PATH = exports.MCP_APP_VIEW_CREATE_CHANNEL = exports.MCP_APP_VIEWS_ARG = exports.MCP_APP_VIEW_PARTITION_PREFIX = exports.MCP_APP_VIEW_SCHEME = void 0;
 exports.isMcpAppViewSession = isMcpAppViewSession;
 exports.partitionForServer = partitionForServer;
+exports.serverOriginAuthorityId = serverOriginAuthorityId;
 exports.handleMcpAppViewRequest = handleMcpAppViewRequest;
 exports.createMcpAppView = createMcpAppView;
 exports.installMcpAppViewAttachPolicy = installMcpAppViewAttachPolicy;
@@ -30,6 +31,15 @@ exports.resetMcpAppViewsForTesting = resetMcpAppViewsForTesting;
  *
  * and partners can allowlist `frame-ancestors agy-mcp-app:`.
  *
+ * For a remote HTTPS MCP server, `<id>` is the first 32 hex digits of the
+ * SHA-256 of the server URL's origin (e.g. of `https://mcp.example.com`), so a
+ * partner can allowlist only its own server's apps:
+ *
+ *     frame-ancestors agy-mcp-app://h-<id> agy-mcp-app://a-<id>
+ *
+ * For other servers (stdio, plain HTTP) `<id>` is random per view. Either way
+ * each view lives under a random path, `/v/<view id>/`, on both authorities.
+ *
  * The Hub page registers each app document over IPC
  * ({@link MCP_APP_VIEW_CREATE_CHANNEL}) and gets back the guest's `src` and
  * `partition`. The bridge page relays the MCP Apps JSON-RPC messages between
@@ -37,7 +47,7 @@ exports.resetMcpAppViewsForTesting = resetMcpAppViewsForTesting;
  * preload (`ipcRenderer.sendToHost` / `<webview>.send`), so the main process
  * never sees them.
  *
- * Each authority pair is random per view, and each MCP server gets its own
+ * Each view's path is random, and each MCP server gets its own
  * persistent partition: a login inside an app (e.g. to Figma) survives
  * remounts, while two servers' apps never share cookies or storage.
  *
@@ -66,6 +76,7 @@ exports.MCP_APP_VIEW_PRELOAD_PATH = node_path_1.default.join(__dirname, 'mcpAppV
 /** Largest app document accepted (MCP App bundles inline their scripts). */
 exports.MAX_MCP_APP_DOCUMENT_BYTES = 16 * 1024 * 1024;
 const MAX_SERVER_NAME_LENGTH = 512;
+const MAX_SERVER_ORIGIN_LENGTH = 2048;
 const MAX_ALLOW_LENGTH = 2048;
 /** How long a view may wait for its `<webview>` before it is dropped. */
 exports.UNATTACHED_VIEW_TTL_MS = 60000;
@@ -74,7 +85,7 @@ const GRANTED_PERMISSIONS = new Set([
     'clipboard-sanitized-write',
     'fullscreen',
 ]);
-const viewsByAuthority = new Map();
+const viewsById = new Map();
 const handledPartitions = new Set();
 const mcpAppSessions = new WeakSet();
 let creatingMcpAppSession = false;
@@ -99,11 +110,38 @@ function partitionForServer(serverName) {
     const digest = (0, node_crypto_1.createHash)('sha256').update(serverName).digest('hex');
     return `${exports.MCP_APP_VIEW_PARTITION_PREFIX}${digest.slice(0, 32)}`;
 }
+/**
+ * The `<id>` of the `h-<id>` / `a-<id>` authorities for a remote HTTPS MCP
+ * server's apps: the first 32 hex digits of the SHA-256 of its URL's origin,
+ * e.g. of `https://mcp.example.com`. Undefined unless `serverOrigin` is exactly
+ * an HTTPS origin as the URL Standard serializes it (lowercase, no path, no
+ * default port), so partners can compute the same value from their URL.
+ */
+function serverOriginAuthorityId(serverOrigin) {
+    let parsed;
+    try {
+        parsed = new URL(serverOrigin);
+    }
+    catch {
+        return undefined;
+    }
+    if (parsed.protocol !== 'https:' || parsed.origin !== serverOrigin) {
+        return undefined;
+    }
+    return (0, node_crypto_1.createHash)('sha256').update(serverOrigin).digest('hex').slice(0, 32);
+}
+const VIEW_PATH = /^\/v\/([0-9a-f]{32})\/(bridge\.js)?$/;
+function viewPath(view) {
+    return `/v/${view.id}/`;
+}
 function viewHostUrl(view) {
-    return `${exports.MCP_APP_VIEW_SCHEME}://${view.hostAuthority}/`;
+    return `${exports.MCP_APP_VIEW_SCHEME}://${view.hostAuthority}${viewPath(view)}`;
 }
 function viewAppOrigin(view) {
     return `${exports.MCP_APP_VIEW_SCHEME}://${view.appAuthority}`;
+}
+function viewAppUrl(view) {
+    return `${viewAppOrigin(view)}${viewPath(view)}`;
 }
 function escapeHtmlAttribute(value) {
     return value
@@ -121,13 +159,14 @@ exports.BRIDGE_SCRIPT = `(() => {
   'use strict';
   const host = window.agyMcpAppHost;
   const appOrigin = document.body.dataset.appOrigin;
-  if (!host || !appOrigin) {
+  const appUrl = document.body.dataset.appUrl;
+  if (!host || !appOrigin || !appUrl || !appUrl.startsWith(appOrigin + '/')) {
     return;
   }
   const frame = document.createElement('iframe');
   frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
   frame.allow = document.body.dataset.allow || '';
-  frame.src = appOrigin + '/';
+  frame.src = appUrl;
   window.addEventListener('message', (event) => {
     if (event.source !== frame.contentWindow || event.origin !== appOrigin) {
       return;
@@ -153,8 +192,9 @@ function bridgeDocument(view) {
         'background:transparent}iframe{display:block;border:0;width:100%;' +
         'height:100%}</style></head>' +
         `<body data-app-origin="${escapeHtmlAttribute(viewAppOrigin(view))}"` +
+        ` data-app-url="${escapeHtmlAttribute(viewAppUrl(view))}"` +
         ` data-allow="${escapeHtmlAttribute(view.allow)}">` +
-        '<script src="/bridge.js"></script></body></html>');
+        '<script src="bridge.js"></script></body></html>');
 }
 const COMMON_HEADERS = {
     'Cache-Control': 'no-store',
@@ -163,8 +203,9 @@ const COMMON_HEADERS = {
 };
 /**
  * Serves `agy-mcp-app://` for one partition: the bridge page and its script
- * on a view's host authority, the app document on its app authority. Only
- * views created for `partition`; everything else is 404.
+ * under a view's path on its host authority, the app document under the same
+ * path on its app authority. Only views created for `partition`; everything
+ * else is 404.
  */
 function handleMcpAppViewRequest(request, partition) {
     if (request.method !== 'GET') {
@@ -177,15 +218,18 @@ function handleMcpAppViewRequest(request, partition) {
     catch {
         return new Response(null, { status: 404 });
     }
-    const view = viewsByAuthority.get(url.hostname);
+    const match = VIEW_PATH.exec(url.pathname);
+    const view = match ? viewsById.get(match[1]) : undefined;
     if (url.protocol !== `${exports.MCP_APP_VIEW_SCHEME}:` ||
+        !match ||
         !view ||
         view.partition !== partition) {
         return new Response(null, { status: 404 });
     }
+    const isBridgeScript = match[2] !== undefined;
     const hostOrigin = `${exports.MCP_APP_VIEW_SCHEME}://${view.hostAuthority}`;
     if (url.hostname === view.hostAuthority) {
-        if (url.pathname === '/') {
+        if (!isBridgeScript) {
             return new Response(bridgeDocument(view), {
                 status: 200,
                 headers: {
@@ -204,18 +248,15 @@ function handleMcpAppViewRequest(request, partition) {
                 },
             });
         }
-        if (url.pathname === '/bridge.js') {
-            return new Response(exports.BRIDGE_SCRIPT, {
-                status: 200,
-                headers: {
-                    ...COMMON_HEADERS,
-                    'Content-Type': 'text/javascript; charset=utf-8',
-                },
-            });
-        }
-        return new Response(null, { status: 404 });
+        return new Response(exports.BRIDGE_SCRIPT, {
+            status: 200,
+            headers: {
+                ...COMMON_HEADERS,
+                'Content-Type': 'text/javascript; charset=utf-8',
+            },
+        });
     }
-    if (url.pathname !== '/') {
+    if (url.hostname !== view.appAuthority || isBridgeScript) {
         return new Response(null, { status: 404 });
     }
     // The document carries its own CSP <meta> (connect/resource/frame
@@ -273,8 +314,7 @@ function dropView(view) {
         clearTimeout(view.unattachedTimer);
         view.unattachedTimer = undefined;
     }
-    viewsByAuthority.delete(view.hostAuthority);
-    viewsByAuthority.delete(view.appAuthority);
+    viewsById.delete(view.id);
 }
 const watchedOwners = new Set();
 function watchOwner(owner) {
@@ -285,7 +325,7 @@ function watchOwner(owner) {
     const ownerId = owner.id;
     owner.once('destroyed', () => {
         watchedOwners.delete(ownerId);
-        for (const view of new Set(viewsByAuthority.values())) {
+        for (const view of [...viewsById.values()]) {
             if (view.ownerId === ownerId) {
                 dropView(view);
             }
@@ -305,22 +345,27 @@ function createMcpAppView(owner, request) {
     if (owner.isDestroyed?.()) {
         throw new Error('Owner WebContents is destroyed');
     }
-    const { document, allow = '', serverName, } = (request ?? {});
+    const { document, allow = '', serverName, serverOrigin = '', } = (request ?? {});
     if (!isString(document) ||
         Buffer.byteLength(document, 'utf8') > exports.MAX_MCP_APP_DOCUMENT_BYTES ||
         !isString(allow) ||
         allow.length > MAX_ALLOW_LENGTH ||
         !isString(serverName) ||
         serverName.length === 0 ||
-        serverName.length > MAX_SERVER_NAME_LENGTH) {
+        serverName.length > MAX_SERVER_NAME_LENGTH ||
+        !isString(serverOrigin) ||
+        serverOrigin.length > MAX_SERVER_ORIGIN_LENGTH) {
         throw new Error('Invalid MCP App view request');
     }
     const id = (0, node_crypto_1.randomBytes)(16).toString('hex');
+    // Not an HTTPS origin (e.g. a stdio server): an authority of its own.
+    const authorityId = (serverOrigin && serverOriginAuthorityId(serverOrigin)) || id;
     const partition = partitionForServer(serverName);
     ensurePartition(partition);
     const view = {
-        hostAuthority: `h-${id}`,
-        appAuthority: `a-${id}`,
+        id,
+        hostAuthority: `h-${authorityId}`,
+        appAuthority: `a-${authorityId}`,
         partition,
         document,
         allow,
@@ -332,8 +377,7 @@ function createMcpAppView(owner, request) {
         }
     }, exports.UNATTACHED_VIEW_TTL_MS);
     view.unattachedTimer.unref?.();
-    viewsByAuthority.set(view.hostAuthority, view);
-    viewsByAuthority.set(view.appAuthority, view);
+    viewsById.set(view.id, view);
     watchOwner(owner);
     return { src: viewHostUrl(view), partition, origin: viewAppOrigin(view) };
 }
@@ -349,7 +393,8 @@ function viewForHostUrl(url) {
     catch {
         return undefined;
     }
-    const view = viewsByAuthority.get(parsed.hostname);
+    const match = VIEW_PATH.exec(parsed.pathname);
+    const view = match && !match[2] ? viewsById.get(match[1]) : undefined;
     return view && viewHostUrl(view) === url ? view : undefined;
 }
 /**
@@ -491,7 +536,7 @@ function registerMcpAppViewIpc() {
 }
 /** Clears all views and partitions. Tests only. */
 function resetMcpAppViewsForTesting() {
-    for (const view of new Set(viewsByAuthority.values())) {
+    for (const view of [...viewsById.values()]) {
         dropView(view);
     }
     handledPartitions.clear();

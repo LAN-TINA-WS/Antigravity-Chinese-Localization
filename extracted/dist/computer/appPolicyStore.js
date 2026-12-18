@@ -66,6 +66,7 @@ exports.canonicalEntries = canonicalEntries;
 const crypto_1 = require("crypto");
 const nodeFs = __importStar(require("fs"));
 const path = __importStar(require("path"));
+const appIdCodec_1 = require("./appIdCodec");
 const appTiers_1 = require("./appTiers");
 exports.MAX_APP_POLICIES = 64;
 const FORMAT = 1;
@@ -96,8 +97,7 @@ function validEntry(e) {
     }
     const o = e;
     const id = o['identity'];
-    return (typeof o['bundleId'] === 'string' &&
-        appTiers_1.BUNDLE_ID_RE.test(o['bundleId']) &&
+    return ((0, appIdCodec_1.isAppId)(o['bundleId']) &&
         typeof o['name'] === 'string' &&
         o['name'].length <= 256 &&
         (o['policy'] === 'always' || o['policy'] === 'never') &&
@@ -172,7 +172,7 @@ class AppPolicyStore {
         if (tier === 'denied') {
             return 'never';
         }
-        const e = this.entries.find((x) => x.bundleId.toLowerCase() === bundleId.toLowerCase());
+        const e = this.entries.find((x) => (0, appIdCodec_1.sameAppId)(x.bundleId, bundleId));
         if (!e) {
             return 'ask';
         }
@@ -193,9 +193,7 @@ class AppPolicyStore {
      * Keychain access.
      */
     set(bundleId, choice, meta) {
-        if (typeof bundleId !== 'string' ||
-            !appTiers_1.BUNDLE_ID_RE.test(bundleId) ||
-            !['always', 'never', 'ask'].includes(choice)) {
+        if (!(0, appIdCodec_1.isAppId)(bundleId) || !['always', 'never', 'ask'].includes(choice)) {
             return { ok: false, reason: 'invalid' };
         }
         const tier = (0, appTiers_1.appTierOf)(bundleId);
@@ -208,8 +206,8 @@ class AppPolicyStore {
         this.load();
         // A file that didn't verify is replaced by the user's next choice.
         const base = this.st === 'ok' ? this.entries : [];
-        const others = base.filter((e) => e.bundleId.toLowerCase() !== bundleId.toLowerCase());
-        const prior = base.find((e) => e.bundleId.toLowerCase() === bundleId.toLowerCase());
+        const others = base.filter((e) => !(0, appIdCodec_1.sameAppId)(e.bundleId, bundleId));
+        const prior = base.find((e) => (0, appIdCodec_1.sameAppId)(e.bundleId, bundleId));
         let next = others;
         if (choice !== 'ask') {
             if (others.length >= exports.MAX_APP_POLICIES) {
@@ -246,7 +244,7 @@ class AppPolicyStore {
             return { ok: true };
         }
         const t = (this.deps.now ?? Date.now)();
-        const i = this.entries.findIndex((e) => e.bundleId.toLowerCase() === bundleId.toLowerCase());
+        const i = this.entries.findIndex((e) => (0, appIdCodec_1.sameAppId)(e.bundleId, bundleId));
         const e = this.entries[i];
         if (!e ||
             (e.lastUsedAt !== undefined && t - e.lastUsedAt < minIntervalMs)) {

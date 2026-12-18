@@ -49,18 +49,12 @@ exports.setFocused = setFocused;
 const protobuf_1 = require("@bufbuild/protobuf"); // from //third_party/javascript/bufbuild_protobuf
 const actuator_pb_1 = require("../proto/actuator_pb"); // from //third_party/jetski/actuator_pb:actuator_ts_proto
 const computer_payload_pb_1 = require("../proto/computer_payload_pb"); // from //third_party/jetski/cortex/ext/plugins/computer/computerpb:computer_payload_ts_proto
+const driver_1 = require("./driver");
+Object.defineProperty(exports, "HANDLER_CONFINEMENT_VERSION", { enumerable: true, get: function () { return driver_1.HANDLER_CONFINEMENT_VERSION; } });
 /** The wire actuator type (actuator_pb `actuator_type`). */
 exports.COMPUTER_ACTUATOR_TYPE = 'computer';
 /** The wire actuator type version (actuator_pb `actuator_type_version`). */
 exports.COMPUTER_ACTUATOR_TYPE_VERSION = 1;
-/**
- * App-confinement level this layer forwards (R4): 1 = allowed apps (§9 lock)
- * plus WINDOW_OFF_DISPLAY; 2 = 1 + the browser page policy (R3 minimal) and
- * browser_pages / blocked_host back; 3 = 2 + background actions (bind_app,
- * AX snapshot/actions, window capture), each confined like input. The Hello
- * advertises min(surface, this).
- */
-exports.HANDLER_CONFINEMENT_VERSION = 3;
 /** The level a batch with only foreground (or neutral) actions needs. */
 exports.FOREGROUND_CONFINEMENT_VERSION = 2;
 /** The level a batch with any background action needs. */
@@ -180,7 +174,7 @@ function toProtoGeometry(d) {
  */
 function confinementVersion(info, max) {
     const surface = info.appConfinementVersion;
-    let v = Math.min(Number.isInteger(surface) && surface > 0 ? surface : 0, exports.HANDLER_CONFINEMENT_VERSION);
+    let v = Math.min(Number.isInteger(surface) && surface > 0 ? surface : 0, driver_1.HANDLER_CONFINEMENT_VERSION);
     if (max !== undefined && Number.isInteger(max) && max >= 0) {
         v = Math.min(v, max);
     }
@@ -461,6 +455,12 @@ const MENU_DENIED_BUNDLE_IDS = new Set([
     'com.apple.passwords',
     'com.1password.1password',
     'com.agilebits.onepassword7',
+    'com.bitwarden.desktop',
+    'com.dashlane.dashlane',
+    'com.dashlane.dashlanephonefinal',
+    'com.lastpass.lastpass',
+    'com.lastpass.lastpassmacdesktop',
+    'com.keepersecurity.passwordmanager',
     'com.apple.terminal',
     'com.googlecode.iterm2',
     'dev.warp.warp-stable',
@@ -500,8 +500,10 @@ const MENU_DENIED_BUNDLE_PREFIXES = [
     'com.vivaldi.vivaldi.',
     'org.mozilla.firefox.',
     'com.apple.safari.webapp.',
+    'com.apple.safaritechnologypreview.webapp.',
     'com.kagi.kagimacos.webapp.',
     'com.kagi.orion.webapp.',
+    'org.chromium.chromium.app.',
     'com.google.antigravity',
     'com.google.jetski',
 ];

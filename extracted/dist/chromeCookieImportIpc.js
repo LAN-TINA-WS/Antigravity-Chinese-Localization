@@ -42,8 +42,9 @@ function readPlainProperty(value, key) {
 }
 function sanitizeListCookieSitesResult(result) {
     const status = readPlainProperty(result, 'status');
-    if (status === 'remote_debugging_required') {
-        return { status: 'remote_debugging_required', sites: [] };
+    if (status === 'remote_debugging_required' ||
+        status === 'cdp_profile_ineligible') {
+        return { status, sites: [] };
     }
     const rawSites = readPlainProperty(result, 'sites');
     if (status === 'ok' && Array.isArray(rawSites)) {
@@ -73,7 +74,9 @@ function sanitizeImportCookiesResult(result) {
         importedCount > 0) {
         return { status: 'imported', importedCount };
     }
-    if (status === 'empty' || status === 'remote_debugging_required') {
+    if (status === 'empty' ||
+        status === 'remote_debugging_required' ||
+        status === 'cdp_profile_ineligible') {
         return { status, importedCount: 0 };
     }
     return { status: 'error', importedCount: 0 };

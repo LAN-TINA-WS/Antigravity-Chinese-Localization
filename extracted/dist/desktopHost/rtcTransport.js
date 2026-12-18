@@ -30,7 +30,7 @@ class SidecarRtcTransport {
     /** Host platform override for tests (default: process.platform). */
     platform) {
         this.log = log;
-        this.proc = new desktopHelper_1.DesktopHelper(binaryPath, log, [], {
+        this.proc = new desktopHelper_1.JsonLinesProcess(binaryPath, log, [], {
             mediaOut: true,
             name: 'DesktopRtc',
             ...(env ? { env } : {}),

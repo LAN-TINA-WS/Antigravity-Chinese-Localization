@@ -1,52 +1,17 @@
 "use strict";
-var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    var desc = Object.getOwnPropertyDescriptor(m, k);
-    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
-      desc = { enumerable: true, get: function() { return m[k]; } };
-    }
-    Object.defineProperty(o, k2, desc);
-}) : (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    o[k2] = m[k];
-}));
-var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
-    Object.defineProperty(o, "default", { enumerable: true, value: v });
-}) : function(o, v) {
-    o["default"] = v;
-});
-var __importStar = (this && this.__importStar) || (function () {
-    var ownKeys = function(o) {
-        ownKeys = Object.getOwnPropertyNames || function (o) {
-            var ar = [];
-            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
-            return ar;
-        };
-        return ownKeys(o);
-    };
-    return function (mod) {
-        if (mod && mod.__esModule) return mod;
-        var result = {};
-        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
-        __setModuleDefault(result, mod);
-        return result;
-    };
-})();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ATTENTION_MAX_ACTORS = exports.PERMISSIONS_CHANNELS = void 0;
 exports.parkedConfirmationResponse = parkedConfirmationResponse;
 exports.parseAttentionSnapshot = parseAttentionSnapshot;
-exports.defaultPermissionGuide = defaultPermissionGuide;
-exports.unregisterComputerConfirmationIpc = unregisterComputerConfirmationIpc;
-exports.registerComputerConfirmationIpc = registerComputerConfirmationIpc;
 exports.unregisterComputerPermissionsIpc = unregisterComputerPermissionsIpc;
 exports.registerComputerPermissionsIpc = registerComputerPermissionsIpc;
 /**
  * @fileoverview IPC for the Hub UI's macOS permission onboarding card
  * (preload `window.agyComputerPreview.getPermissions`, `openPermissionSettings`,
  * `closePermissionGuide` and `relaunchApp`), and the cards' attention
- * snapshot for the menu bar status item (`syncAgentAttention`, P0-2). Registered with the computer preview IPC, so only while
- * computer use is on.
+ * snapshot for the menu bar status item (`syncAgentAttention`, P0-2).
+ * Registered by main.ts while computer use is on; onboarding and P0-1A
+ * app-policy channels are opt-in via {@link PermissionsIpcDeps}.
  *
  * Only the top frame of a Hub UI window may call it (not popups, webview
  * guests or subframes). Reading the grants is passive (Electron's TCC queries;
@@ -64,15 +29,14 @@ exports.registerComputerPermissionsIpc = registerComputerPermissionsIpc;
  * beside System Settings, always starting with the drag tile; a grant read
  * that sees the pane flip on closes it.
  */
-const fs = __importStar(require("fs"));
 const electron_1 = require("electron");
 const utils_1 = require("../utils");
-const gate_1 = require("./gate");
 const index_1 = require("./index");
+const appIconFormat_1 = require("./appIconFormat");
+const appIdCodec_1 = require("./appIdCodec");
 const appTiers_1 = require("./appTiers");
 const appConsent_1 = require("./appConsent");
 const parkedOps_1 = require("../computerActuator/parkedOps");
-const permissionGuide_1 = require("./permissionGuide");
 const permissions_1 = require("./permissions");
 const previewViewers_1 = require("./previewViewers");
 exports.PERMISSIONS_CHANNELS = Object.freeze({
@@ -165,7 +129,7 @@ function registerConfirmationHandlers(check, isFocused, deps) {
     // choice; the op runs only once the LS also sends EXECUTE with its nonce.
     const getParked = deps.getParked ?? index_1.getParkedConfirmation;
     const confirmParked = deps.confirmParked ?? index_1.confirmParkedOp;
-    electron_1.ipcMain.handle(exports.PERMISSIONS_CHANNELS.getParkedConfirmation, (e, displayId) => {
+    handleChannel(exports.PERMISSIONS_CHANNELS.getParkedConfirmation, (e, displayId) => {
         check(e);
         if (typeof displayId !== 'string' || !parkedOps_1.DISPLAY_ID_RE.test(displayId)) {
             return null;
@@ -173,7 +137,7 @@ function registerConfirmationHandlers(check, isFocused, deps) {
         const v = getParked(displayId, e.sender.id);
         return v ? parkedConfirmationResponse(v) : null;
     });
-    electron_1.ipcMain.handle(exports.PERMISSIONS_CHANNELS.confirmParkedOp, (e, displayId, choice) => {
+    handleChannel(exports.PERMISSIONS_CHANNELS.confirmParkedOp, (e, displayId, choice) => {
         check(e);
         if (typeof displayId !== 'string' ||
             !parkedOps_1.DISPLAY_ID_RE.test(displayId) ||
@@ -187,26 +151,6 @@ function registerConfirmationHandlers(check, isFocused, deps) {
         return confirmParked(displayId, choice, e.sender.id);
     });
 }
-function existingHelperPath() {
-    const p = (0, index_1.desktopHelperPath)();
-    return fs.existsSync(p) ? p : undefined;
-}
-/** The guide with the real helper, app bundle and Hub quit. */
-function defaultPermissionGuide(onQuit = (cb) => (0, index_1.onComputerUseTeardown)(cb)) {
-    return new permissionGuide_1.PermissionGuide({
-        helperPath: existingHelperPath,
-        app: () => (0, permissionGuide_1.resolveGuideApp)(process.execPath, electron_1.app.isPackaged),
-        fallbackName: () => electron_1.app.getName(),
-        env: () => (0, gate_1.helperEnv)(process.env, electron_1.app.isPackaged),
-        // The confirmed quit / computer-use teardown only (not 'before-quit', which
-        // runs before the Cmd+Q confirmation, so Cancel would close the guide too).
-        onQuit,
-    });
-}
-const defaultReadGrants = () => ({
-    accessibility: electron_1.systemPreferences.isTrustedAccessibilityClient(false),
-    screenRecording: electron_1.systemPreferences.getMediaAccessStatus('screen') === 'granted',
-});
 /**
  * A local Hub window (never an SSH remote window) showing the Hub UI (not a
  * page it navigated to). Independent of the preview, so onboarding works with
@@ -225,168 +169,17 @@ function defaultRelaunch() {
     electron_1.app.quit();
 }
 let cleanupPermissionsIpc;
-/**
- * Removes only the P0-1B confirmation IPC handlers (used on Windows, where
- * macOS TCC and P0-1A app-policy handlers are not registered).
- */
-function unregisterComputerConfirmationIpc() {
-    electron_1.ipcMain.removeHandler?.(exports.PERMISSIONS_CHANNELS.getParkedConfirmation);
-    electron_1.ipcMain.removeHandler?.(exports.PERMISSIONS_CHANNELS.confirmParkedOp);
+const registeredChannels = new Set();
+function handleChannel(channel, listener) {
+    electron_1.ipcMain.handle(channel, listener);
+    registeredChannels.add(channel);
 }
-/**
- * Registers only the P0-1B sensitive-action confirmation IPC handlers without
- * touching macOS-only TCC APIs, PermissionGuide, or P0-1A app policies.
- */
-function registerComputerConfirmationIpc(deps = {}) {
-    unregisterComputerConfirmationIpc();
-    const check = makeHubUiCheck(deps.isHubUi ?? defaultIsHubUi);
-    const isFocused = deps.isFocused ?? defaultIsFocused;
-    registerConfirmationHandlers(check, isFocused, deps);
-}
-/** Removes all computer-permissions IPC handlers and tears down active state. */
-function unregisterComputerPermissionsIpc() {
-    const cleanup = cleanupPermissionsIpc;
-    cleanupPermissionsIpc = undefined;
-    cleanup?.();
-    for (const channel of Object.values(exports.PERMISSIONS_CHANNELS)) {
-        electron_1.ipcMain.removeHandler?.(channel);
-    }
-}
-/** Registers the handlers; samples the grants now. */
-function registerComputerPermissionsIpc(deps = {}) {
-    unregisterComputerPermissionsIpc();
-    const tracker = new permissions_1.PermissionTracker(deps.readGrants ?? defaultReadGrants);
-    const isHubUi = deps.isHubUi ?? defaultIsHubUi;
-    const openExternal = deps.openExternal ?? ((url) => electron_1.shell.openExternal(url));
-    const relaunch = deps.relaunch ?? defaultRelaunch;
-    const refreshHello = deps.refreshHello ?? index_1.refreshComputerHello;
-    const readGrants = deps.readGrants ?? defaultReadGrants;
-    const unsubTeardowns = [];
-    const guide = deps.guide ??
-        defaultPermissionGuide((cb) => {
-            unsubTeardowns.push((0, index_1.onComputerUseTeardown)(cb));
-        });
-    const grants = deps.grants ?? index_1.actuatorGrants;
-    /** What the card shows now (no TCC read but the Hub's passive one). */
-    const cardGrants = () => grants.card((0, permissions_1.readGrantsSafely)(readGrants));
-    /**
-     * Bumped by every Open and close-guide: an Open whose
-     * `await openExternal` was overtaken (a close or a newer Open meanwhile)
-     * shows no guide, so no guide outlives a close and only the newest Open's
-     * pane gets one.
-     */
-    let generation = 0;
-    let policyWriteEpoch = 0;
-    let guideShown = false;
-    /** What an Open reports: the pane's grant, read passively; never asks. */
-    const paneState = (pane) => {
-        const granted = cardGrants()[pane];
-        return {
-            registered: granted ? 'already-granted' : 'skipped',
-            promptedThisSession: false,
-        };
-    };
-    const check = makeHubUiCheck(isHubUi);
-    let last = tracker.track(cardGrants());
-    electron_1.ipcMain.handle(exports.PERMISSIONS_CHANNELS.get, async (e) => {
-        check(e);
-        // Every check re-reads the helper's grants (the ones the LS gates on),
-        // which can change without the Hub's own read flipping. The card waits
-        // for that refresh (bounded) when what it would show changed, so the LS
-        // sees the new grants before the card offers to continue (not a stale
-        // PERMISSION_MISSING on the next Hello timer), and whenever it would
-        // show both granted: the card stops polling once ready, so a grant the
-        // helper has seen removed since the last Hello must show on this read,
-        // not stick at "Ready".
-        const before = cardGrants();
-        const refreshed = refreshHello().catch(() => { });
-        if (before.accessibility !== last.accessibility ||
-            before.screenRecording !== last.screenRecording ||
-            (before.accessibility && before.screenRecording)) {
-            let timer;
-            await Promise.race([
-                refreshed,
-                new Promise((resolve) => {
-                    timer = setTimeout(resolve, REFRESH_HELLO_TIMEOUT_MS);
-                }),
-            ]);
-            clearTimeout(timer);
-        }
-        // The latest Hello's grants, read after the refresh: a grant the helper
-        // has seen removed shows missing even while the Hub's own (cached) read
-        // still says granted.
-        const now = tracker.track(cardGrants());
-        // A pane granted since the last read: its guide is done (Screen
-        // Recording's only close path; the guide sees Accessibility itself).
-        for (const pane of ['accessibility', 'screenRecording']) {
-            if (now[pane] && !last[pane]) {
-                guide.setGranted(pane);
-            }
-        }
-        last = now;
-        // The pane's name on this Mac (macOS 27: Device Control and Data Access).
-        return {
-            ...now,
-            accessibilityPaneName: (0, permissions_1.accessibilityPaneName)((0, permissions_1.currentMacOSMajor)()),
-        };
-    });
-    electron_1.ipcMain.handle(exports.PERMISSIONS_CHANNELS.openSettings, async (e, pane) => {
-        check(e);
-        // Validated before anything runs: only the two named panes.
-        const url = (0, permissions_1.permissionPaneUrl)(pane);
-        const p = pane;
-        const mine = ++generation;
-        let result = paneState(p);
-        await openExternal(url);
-        if (mine !== generation) {
-            // Overtaken while System Settings opened: the close or the newer
-            // Open decides about the guide; this one leaves it alone.
-            return { ...result, guide: 'unavailable', appName: guide.appName() };
-        }
-        // Granted while System Settings opened: report the fresh read
-        // (already-granted, as if it had been granted before) and show no guide.
-        if (result.registered !== 'already-granted') {
-            result = paneState(p);
-        }
-        if (result.registered === 'already-granted') {
-            // Nothing to add or turn on: no guide over System Settings (nor the
-            // other pane's, beside this one).
-            guideShown = false;
-            guide.close();
-            return { ...result, guide: 'unavailable', appName: guide.appName() };
-        }
-        // Nothing asked macOS to list the app, so the guide starts with the
-        // drag tile (its text also covers an app that is already listed).
-        guideShown = true;
-        return { ...result, ...guide.show(p, 'add') };
-    });
-    electron_1.ipcMain.handle(exports.PERMISSIONS_CHANNELS.closeGuide, (e) => {
-        check(e);
-        generation++;
-        guideShown = false;
-        guide.close();
-    });
+function registerSyncAttentionHandler(check, syncAttention) {
     // Attention snapshots, one per renderer. A renderer that reloads,
     // navigates, crashes or goes away waits on nothing (its next snapshot, if
     // any, restores what is still up).
-    const syncAttention = deps.syncAttention ?? index_1.syncComputerAgentAttention;
     const watched = new Map();
-    cleanupPermissionsIpc = () => {
-        generation++;
-        policyWriteEpoch++;
-        if (guideShown) {
-            guideShown = false;
-            guide.close();
-        }
-        for (const unsub of unsubTeardowns.splice(0)) {
-            unsub();
-        }
-        for (const detach of watched.values()) {
-            detach();
-        }
-        watched.clear();
-    };
-    electron_1.ipcMain.handle(exports.PERMISSIONS_CHANNELS.syncAttention, (e, state) => {
+    handleChannel(exports.PERMISSIONS_CHANNELS.syncAttention, (e, state) => {
         check(e);
         const snapshot = parseAttentionSnapshot(state);
         const wc = e.sender;
@@ -413,124 +206,287 @@ function registerComputerPermissionsIpc(deps = {}) {
         }
         syncAttention(source, snapshot);
     });
+    return () => {
+        for (const detach of watched.values()) {
+            detach();
+        }
+        watched.clear();
+    };
+}
+/** Removes active computer-permissions IPC handlers and tears down active state. */
+function unregisterComputerPermissionsIpc() {
+    const cleanup = cleanupPermissionsIpc;
+    cleanupPermissionsIpc = undefined;
+    try {
+        cleanup?.();
+    }
+    finally {
+        for (const channel of registeredChannels) {
+            electron_1.ipcMain.removeHandler?.(channel);
+        }
+        registeredChannels.clear();
+    }
+}
+/**
+ * Registers confirmation and attention-sync IPC handlers, plus optional
+ * onboarding (sampling grants now) and P0-1A app-policy handlers.
+ */
+function registerComputerPermissionsIpc(deps = {}) {
+    unregisterComputerPermissionsIpc();
+    const isHubUi = deps.isHubUi ?? defaultIsHubUi;
+    const check = makeHubUiCheck(isHubUi);
+    let policyWriteEpoch = 0;
+    let cleanupOnboarding;
+    if (deps.onboarding) {
+        const { readGrants } = deps.onboarding;
+        const tracker = new permissions_1.PermissionTracker(readGrants);
+        const openExternal = deps.openExternal ?? ((url) => electron_1.shell.openExternal(url));
+        const relaunch = deps.relaunch ?? defaultRelaunch;
+        const refreshHello = deps.refreshHello ?? index_1.refreshComputerHello;
+        const { guide, dispose: disposeGuide } = deps.onboarding.createGuide();
+        const grants = deps.grants ?? index_1.actuatorGrants;
+        /** What the card shows now (no TCC read but the Hub's passive one). */
+        const cardGrants = () => grants.card((0, permissions_1.readGrantsSafely)(readGrants));
+        /**
+         * Bumped by every Open and close-guide: an Open whose
+         * `await openExternal` was overtaken (a close or a newer Open meanwhile)
+         * shows no guide, so no guide outlives a close and only the newest Open's
+         * pane gets one.
+         */
+        let generation = 0;
+        let guideShown = false;
+        /** What an Open reports: the pane's grant, read passively; never asks. */
+        const paneState = (pane) => {
+            const granted = cardGrants()[pane];
+            return {
+                registered: granted ? 'already-granted' : 'skipped',
+                promptedThisSession: false,
+            };
+        };
+        let last = tracker.track(cardGrants());
+        handleChannel(exports.PERMISSIONS_CHANNELS.get, async (e) => {
+            check(e);
+            // Every check re-reads the helper's grants (the ones the LS gates on),
+            // which can change without the Hub's own read flipping. The card waits
+            // for that refresh (bounded) when what it would show changed, so the LS
+            // sees the new grants before the card offers to continue (not a stale
+            // PERMISSION_MISSING on the next Hello timer), and whenever it would
+            // show both granted: the card stops polling once ready, so a grant the
+            // helper has seen removed since the last Hello must show on this read,
+            // not stick at "Ready".
+            const before = cardGrants();
+            const refreshed = refreshHello().catch(() => { });
+            if (before.accessibility !== last.accessibility ||
+                before.screenRecording !== last.screenRecording ||
+                (before.accessibility && before.screenRecording)) {
+                let timer;
+                await Promise.race([
+                    refreshed,
+                    new Promise((resolve) => {
+                        timer = setTimeout(resolve, REFRESH_HELLO_TIMEOUT_MS);
+                    }),
+                ]);
+                clearTimeout(timer);
+            }
+            // The latest Hello's grants, read after the refresh: a grant the helper
+            // has seen removed shows missing even while the Hub's own (cached) read
+            // still says granted.
+            const now = tracker.track(cardGrants());
+            // A pane granted since the last read: its guide is done (Screen
+            // Recording's only close path; the guide sees Accessibility itself).
+            for (const pane of ['accessibility', 'screenRecording']) {
+                if (now[pane] && !last[pane]) {
+                    guide.setGranted(pane);
+                }
+            }
+            last = now;
+            // The pane's name on this Mac (macOS 27: Device Control and Data Access).
+            return {
+                ...now,
+                accessibilityPaneName: (0, permissions_1.accessibilityPaneName)((0, permissions_1.currentMacOSMajor)()),
+            };
+        });
+        handleChannel(exports.PERMISSIONS_CHANNELS.openSettings, async (e, pane) => {
+            check(e);
+            // Validated before anything runs: only the two named panes.
+            const url = (0, permissions_1.permissionPaneUrl)(pane);
+            const p = pane;
+            const mine = ++generation;
+            let result = paneState(p);
+            await openExternal(url);
+            if (mine !== generation) {
+                // Overtaken while System Settings opened: the close or the newer
+                // Open decides about the guide; this one leaves it alone.
+                return { ...result, guide: 'unavailable', appName: guide.appName() };
+            }
+            // Granted while System Settings opened: report the fresh read
+            // (already-granted, as if it had been granted before) and show no guide.
+            if (result.registered !== 'already-granted') {
+                result = paneState(p);
+            }
+            if (result.registered === 'already-granted') {
+                // Nothing to add or turn on: no guide over System Settings (nor the
+                // other pane's, beside this one).
+                guideShown = false;
+                guide.close();
+                return { ...result, guide: 'unavailable', appName: guide.appName() };
+            }
+            // Nothing asked macOS to list the app, so the guide starts with the
+            // drag tile (its text also covers an app that is already listed).
+            guideShown = true;
+            return { ...result, ...guide.show(p, 'add') };
+        });
+        handleChannel(exports.PERMISSIONS_CHANNELS.closeGuide, (e) => {
+            check(e);
+            generation++;
+            guideShown = false;
+            guide.close();
+        });
+        let relaunching = false;
+        handleChannel(exports.PERMISSIONS_CHANNELS.relaunch, (e) => {
+            check(e);
+            if (!relaunching) {
+                relaunching = true;
+                relaunch();
+            }
+        });
+        cleanupOnboarding = () => {
+            generation++;
+            try {
+                if (guideShown) {
+                    guideShown = false;
+                    guide.close();
+                }
+            }
+            finally {
+                disposeGuide?.();
+            }
+        };
+    }
+    const syncAttention = deps.syncAttention ?? index_1.syncComputerAgentAttention;
+    const detachSyncAttention = registerSyncAttentionHandler(check, syncAttention);
+    cleanupPermissionsIpc = () => {
+        detachSyncAttention();
+        policyWriteEpoch++;
+        cleanupOnboarding?.();
+    };
     const isFocused = deps.isFocused ?? defaultIsFocused;
     registerConfirmationHandlers(check, isFocused, deps);
-    // P0-1A: persistent app permissions. Reads are passive (and never touch
-    // the Keychain unless a policy file exists); writes come only from the
-    // Hub UI's focused top frame with a user gesture (the preload checks the
-    // activation), never from an agent or a page.
-    const policies = deps.appPolicies ?? index_1.appPolicies;
-    const codeIdentity = deps.codeIdentity ?? index_1.computerCodeIdentity;
-    electron_1.ipcMain.handle(exports.PERMISSIONS_CHANNELS.getAppPolicies, async (e, opts) => {
-        check(e);
-        const s = policies();
-        const list = s.list();
-        // Icons only when Settings' section asks (it may start the helper):
-        // read-only code_identity, never launching an app, null on any miss.
-        const withIcons = !!opts &&
-            typeof opts === 'object' &&
-            opts['icons'] === true;
-        const icons = withIcons
-            ? await Promise.all(list.map((x) => codeIdentity(x.bundleId, { icon: true }).then((id) => id?.iconPng &&
-                id.bundleId.toLowerCase() === x.bundleId.toLowerCase()
-                ? `data:image/png;base64,${id.iconPng}`
-                : null, () => null)))
-            : [];
-        const apps = list.map((x, i) => ({
-            bundleId: x.bundleId,
-            name: x.name,
-            iconDataUrl: icons[i] ?? null,
-            policy: x.policy,
-            tier: (0, appTiers_1.appTierOf)(x.bundleId),
-            identityVerified: !!(x.identity?.teamId || x.identity?.platform),
-            lastUsedAt: x.lastUsedAt ?? null,
-        }));
-        return { status: s.status(), apps };
-    });
-    electron_1.ipcMain.handle(exports.PERMISSIONS_CHANNELS.setAppPolicy, async (e, bundleId, choice, name) => {
-        check(e);
-        if (!isFocused(e.sender)) {
-            return { ok: false, reason: 'not_focused' };
-        }
-        if (typeof bundleId !== 'string' ||
-            !appTiers_1.BUNDLE_ID_RE.test(bundleId) ||
-            (choice !== 'always' && choice !== 'never' && choice !== 'ask')) {
-            return { ok: false, reason: 'invalid' };
-        }
-        const meta = {
-            name: typeof name === 'string' ? name.slice(0, 256) : bundleId,
-        };
-        if (choice !== 'always') {
-            policyWriteEpoch++;
-            return policies().set(bundleId, choice, meta);
-        }
-        // "Always" binds to the signing identity read now (read-only helper
-        // code_identity); an app that can't be verified stays "ask".
-        if ((0, appTiers_1.appTierOf)(bundleId) !== 'normal') {
-            policyWriteEpoch++;
-            return policies().set(bundleId, choice, meta); // the store refuses
-        }
-        const epochBefore = policyWriteEpoch;
-        const genBefore = policies().generation?.();
-        const storeEpochBefore = policies().mutationEpoch?.();
-        let id;
-        try {
-            id = await codeIdentity(bundleId, {});
-        }
-        catch (_e) {
-            id = undefined;
-        }
-        const identity = id && id.bundleId.toLowerCase() === bundleId.toLowerCase()
-            ? (0, appConsent_1.storedIdentityOf)(id)
-            : undefined;
-        if (!identity || !id) {
-            return { ok: false, reason: 'cannot_always' };
-        }
-        if (policyWriteEpoch !== epochBefore ||
-            (genBefore !== undefined && policies().generation?.() !== genBefore) ||
-            (storeEpochBefore !== undefined &&
-                policies().mutationEpoch?.() !== storeEpochBefore)) {
-            return { ok: false, reason: 'unavailable' };
-        }
-        policyWriteEpoch++;
-        return policies().set(bundleId, choice, { name: id.appName, identity });
-    });
-    // P0-1A H2: the consent card. Only the Hub UI's own top frame fetches a
-    // token and records the choice; appConsent.ts checks the token, dwell and
-    // identity, the preload the user activation.
-    const consent = deps.appConsent ?? index_1.appConsent;
-    electron_1.ipcMain.handle(exports.PERMISSIONS_CHANNELS.getAppConsent, (e, appKey) => {
-        check(e);
-        return consent().view(appKey, e.sender.id);
-    });
-    electron_1.ipcMain.handle(exports.PERMISSIONS_CHANNELS.setAppPolicyFromCard, async (e, token, choice) => {
-        check(e);
-        if (!isFocused(e.sender)) {
-            return { ok: false, reason: 'not_focused' };
-        }
-        const epochBefore = policyWriteEpoch;
-        const r = await consent().choose(token, choice, e.sender.id, {
-            beforeWrite: () => policyWriteEpoch === epochBefore,
+    if (deps.includeAppPolicies) {
+        // P0-1A: persistent app permissions. Reads are passive (and never touch
+        // the Keychain unless a policy file exists); writes come only from the
+        // Hub UI's focused top frame with a user gesture (the preload checks the
+        // activation), never from an agent or a page.
+        const policies = deps.appPolicies ?? index_1.appPolicies;
+        const codeIdentity = deps.codeIdentity ?? index_1.computerCodeIdentity;
+        const getAppIcon = deps.getAppIcon ?? index_1.getComputerAppIcon;
+        handleChannel(exports.PERMISSIONS_CHANNELS.getAppPolicies, async (e, opts) => {
+            check(e);
+            const s = policies();
+            const list = s.list();
+            // Icons only when Settings' section asks (passive cached lookup via
+            // getAppIcon; never cold-spawns the helper on a miss, never launches an
+            // app, and returns null on any miss, unverified entry, or denied id).
+            const withIcons = !!opts &&
+                typeof opts === 'object' &&
+                opts['icons'] === true;
+            const icons = withIcons
+                ? await Promise.all(list.map((x) => !(0, appIconFormat_1.isValidAppIconBundleId)(x.bundleId)
+                    ? Promise.resolve(null)
+                    : getAppIcon(x.bundleId).then((icon) => icon &&
+                        (0, appIconFormat_1.isValidAppIconBundleId)(icon.bundleId) &&
+                        (0, appIdCodec_1.sameAppId)(icon.bundleId, x.bundleId)
+                        ? (0, appIconFormat_1.parseAppIconDataUrl)(icon.iconDataUrl)
+                        : null, () => null)))
+                : [];
+            const apps = list.map((x, i) => ({
+                bundleId: x.bundleId,
+                name: x.name,
+                iconDataUrl: icons[i] ?? null,
+                policy: x.policy,
+                tier: (0, appTiers_1.appTierOf)(x.bundleId),
+                identityVerified: !!(x.identity?.teamId || x.identity?.platform),
+                lastUsedAt: x.lastUsedAt ?? null,
+            }));
+            return { status: s.status(), apps };
         });
-        if (r.ok) {
+        handleChannel(exports.PERMISSIONS_CHANNELS.setAppPolicy, async (e, bundleId, choice, name) => {
+            check(e);
+            if (!isFocused(e.sender)) {
+                return { ok: false, reason: 'not_focused' };
+            }
+            if (!(0, appIdCodec_1.isAppId)(bundleId) ||
+                (choice !== 'always' && choice !== 'never' && choice !== 'ask')) {
+                return { ok: false, reason: 'invalid' };
+            }
+            const meta = {
+                name: typeof name === 'string' ? name.slice(0, 256) : bundleId,
+            };
+            if (choice !== 'always') {
+                policyWriteEpoch++;
+                return policies().set(bundleId, choice, meta);
+            }
+            // "Always" binds to the signing identity read now (read-only helper
+            // code_identity); an app that can't be verified stays "ask".
+            if ((0, appTiers_1.appTierOf)(bundleId) !== 'normal') {
+                policyWriteEpoch++;
+                return policies().set(bundleId, choice, meta); // the store refuses
+            }
+            const epochBefore = policyWriteEpoch;
+            const genBefore = policies().generation?.();
+            const storeEpochBefore = policies().mutationEpoch?.();
+            let id;
+            try {
+                id = await codeIdentity(bundleId, {});
+            }
+            catch (_e) {
+                id = undefined;
+            }
+            const identity = id && (0, appIdCodec_1.sameAppId)(id.bundleId, bundleId)
+                ? (0, appConsent_1.storedIdentityOf)(id)
+                : undefined;
+            if (!identity || !id) {
+                return { ok: false, reason: 'cannot_always' };
+            }
+            if (policyWriteEpoch !== epochBefore ||
+                (genBefore !== undefined &&
+                    policies().generation?.() !== genBefore) ||
+                (storeEpochBefore !== undefined &&
+                    policies().mutationEpoch?.() !== storeEpochBefore)) {
+                return { ok: false, reason: 'unavailable' };
+            }
             policyWriteEpoch++;
-        }
-        return r;
-    });
-    electron_1.ipcMain.handle(exports.PERMISSIONS_CHANNELS.revokeAllAlways, (e) => {
-        check(e);
-        if (!isFocused(e.sender)) {
-            return { ok: false, reason: 'not_focused' };
-        }
-        policyWriteEpoch++;
-        return policies().revokeAllAlways();
-    });
-    let relaunching = false;
-    electron_1.ipcMain.handle(exports.PERMISSIONS_CHANNELS.relaunch, (e) => {
-        check(e);
-        if (!relaunching) {
-            relaunching = true;
-            relaunch();
-        }
-    });
+            return policies().set(bundleId, choice, { name: id.appName, identity });
+        });
+        // P0-1A H2: the consent card. Only the Hub UI's own top frame fetches a
+        // token and records the choice; appConsent.ts checks the token, dwell and
+        // identity, the preload the user activation.
+        const consent = deps.appConsent ?? index_1.appConsent;
+        handleChannel(exports.PERMISSIONS_CHANNELS.getAppConsent, (e, appKey) => {
+            check(e);
+            return consent().view(appKey, e.sender.id);
+        });
+        handleChannel(exports.PERMISSIONS_CHANNELS.setAppPolicyFromCard, async (e, token, choice) => {
+            check(e);
+            if (!isFocused(e.sender)) {
+                return { ok: false, reason: 'not_focused' };
+            }
+            const epochBefore = policyWriteEpoch;
+            const r = await consent().choose(token, choice, e.sender.id, {
+                beforeWrite: () => policyWriteEpoch === epochBefore,
+            });
+            if (r.ok) {
+                policyWriteEpoch++;
+            }
+            return r;
+        });
+        handleChannel(exports.PERMISSIONS_CHANNELS.revokeAllAlways, (e) => {
+            check(e);
+            if (!isFocused(e.sender)) {
+                return { ok: false, reason: 'not_focused' };
+            }
+            policyWriteEpoch++;
+            return policies().revokeAllAlways();
+        });
+    }
 }

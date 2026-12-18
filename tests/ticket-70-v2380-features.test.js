@@ -134,7 +134,10 @@ const expectedNewModules = [
   'computer/appTiers.js',
   'computer/computerTray.js',
   'computer/desktopTrayController.js',
-  'computer/windowsComputerDriver.js',
+  // v2.42.0 官方已用统一 desktopHelperDriver.js 替代分平台 windowsComputerDriver.js / macComputerDriver.js
+  fs.existsSync(path.join(distDir, 'computer/desktopHelperDriver.js'))
+    ? 'computer/desktopHelperDriver.js'
+    : 'computer/windowsComputerDriver.js',
   'computerActuator/appAdmission.js',
   'computerActuator/axDiff.js',
   'computerActuator/parkedOps.js',

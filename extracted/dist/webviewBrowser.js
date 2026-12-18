@@ -1114,6 +1114,7 @@ function downloadWebviewImage(wc, rawUrl) {
     }
 }
 const hostByGuestContents = new WeakMap();
+const pendingClipboardPromptWindows = new WeakSet();
 const hostGetterByGuestContents = new WeakMap();
 function resolveGuestHost(wc) {
     return hostGetterByGuestContents.get(wc)?.() ?? hostByGuestContents.get(wc);
@@ -2550,7 +2551,37 @@ function configureWebviewBrowserContents(contents, options) {
     }
     ensureSessionDownloadListener(guestSession);
     configureGuestUserAgent(contents, guestSession);
-    (0, guestPermissionPolicy_1.configureSessionAgentPermissionPolicy)(guestSession);
+    (0, guestPermissionPolicy_1.configureSessionAgentPermissionPolicy)(guestSession, {
+        promptClipboardRead: async (wc, origin) => {
+            if (process.env.ELECTRON_OZONE_PLATFORM_HINT === 'headless') {
+                return false;
+            }
+            const parent = (0, utils_1.resolveHubWindowFromWebContents)(wc);
+            if (!parent ||
+                parent.isDestroyed() ||
+                pendingClipboardPromptWindows.has(parent)) {
+                return false;
+            }
+            const promptOptions = {
+                type: 'question',
+                buttons: ['Allow', 'Block'],
+                defaultId: 1,
+                cancelId: 1,
+                noLink: true,
+                title: 'Clipboard access',
+                message: `${origin} wants to read your clipboard.`,
+                detail: 'Only allow clipboard access if you expect this site to paste text or data.',
+            };
+            pendingClipboardPromptWindows.add(parent);
+            try {
+                const result = await electron_1.dialog.showMessageBox(parent, promptOptions);
+                return result.response === 0;
+            }
+            finally {
+                pendingClipboardPromptWindows.delete(parent);
+            }
+        },
+    });
     (0, guestCrossSiteCredentials_1.configureSessionCrossSiteCredentialPolicy)(guestSession);
     const webContentsId = contents.id;
     const openExternal = options?.openExternal ?? ((url) => electron_1.shell.openExternal(url));

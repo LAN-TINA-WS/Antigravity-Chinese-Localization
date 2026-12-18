@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.wcvZOrderController = exports.WcvZOrderController = exports.MAX_VIEWPORT_DIMENSION = exports.NON_ELEVATED_POPUP_SUPPRESSION_CSS = exports.POPUP_GUARD_ISOLATED_WORLD_ID = exports.PRESS_OP_TIMEOUT_MS = exports.POINTERDOWN_PROBE_TIMEOUT_MS = exports.HOVER_PROBE_TIMEOUT_MS = exports.PINCH_GESTURE_TIMEOUT_MS = exports.CDP_CAPTURE_TIMEOUT_MS = exports.CAPTURE_RETRY_MS = exports.WCV_HUB_PROBE_POINT_RESPONSE_CHANNEL = exports.WCV_HUB_PROBE_POINT_CHANNEL = exports.WCV_HUB_CURSOR_HOLE_STATE_CHANNEL = exports.WCV_CURSOR_CHANGED_CHANNEL = exports.WCV_SHORTCUT_FORWARDED_CHANNEL = exports.WCV_Z_ORDER_CHANGED_CHANNEL = void 0;
 exports.resolveMacEditingCommands = resolveMacEditingCommands;
+exports.isBlockedAgentPasteKeyEvent = isBlockedAgentPasteKeyEvent;
 exports.mapElectronCursorToCss = mapElectronCursorToCss;
 const electron_1 = require("electron");
 const catcherChannels_1 = require("./catcherChannels");
@@ -145,8 +146,9 @@ function isProtectedViewportOverrideUrl(rawUrl) {
 const MAC_EDITING_COMMANDS = {
     'Meta+KeyA': ['selectAll'],
     'Meta+KeyC': ['copy'],
-    'Meta+KeyV': ['paste'],
-    'Shift+Alt+Meta+KeyV': ['pasteAndMatchStyle'],
+    // Paste commands ('Meta+KeyV', 'Shift+Alt+Meta+KeyV') are intentionally
+    // omitted so synthetic CDP key events cannot paste the OS clipboard into a
+    // guest page; direct human typing still goes through native AppKit.
     'Meta+KeyX': ['cut'],
     'Meta+KeyZ': ['undo'],
     'Shift+Meta+KeyZ': ['redo'],
@@ -234,6 +236,33 @@ function resolveMacEditingCommands(params) {
     parts.push(code);
     const matched = MAC_EDITING_COMMANDS[parts.join('+')];
     return matched ? [...matched] : undefined;
+}
+/**
+ * Reports whether a synthetic CDP `Input.dispatchKeyEvent` payload invokes a
+ * clipboard paste command or shortcut (`Control/Meta+V`, `Shift+Insert`,
+ * `Paste`, or explicit Blink `paste*` editor commands).
+ */
+function isBlockedAgentPasteKeyEvent(params) {
+    if (Array.isArray(params.commands) &&
+        params.commands.some((cmd) => typeof cmd === 'string' && /^paste/i.test(cmd.trim()))) {
+        return true;
+    }
+    const key = (params.key ?? '').trim().toLowerCase();
+    const code = (params.code ?? '').trim().toLowerCase();
+    if (key === 'paste' || code === 'paste') {
+        return true;
+    }
+    const mods = params.modifiers ?? 0;
+    const hasControlOrMeta = (mods & 6) !== 0;
+    const hasShift = (mods & 8) !== 0;
+    if (hasControlOrMeta &&
+        (code === 'keyv' || key === 'v' || params.windowsVirtualKeyCode === 86)) {
+        return true;
+    }
+    return (hasShift &&
+        (code === 'insert' ||
+            key === 'insert' ||
+            params.windowsVirtualKeyCode === 45));
 }
 const VALID_CSS_CURSORS = new Set([
     'alias',
@@ -463,7 +492,8 @@ class WcvZOrderController {
         wc.setIgnoreMenuShortcuts?.(rec.zOrder === 0 || Boolean(entry.isAgentStepActive));
     }
     handleHtmlFullscreenChanged(entry, active) {
-        if (entry.view.webContents.isDestroyed()) {
+        const wc = (0, wcvBrowserRegistry_1.getLiveGuestWebContents)(entry);
+        if (!wc) {
             if (!active && !entry.parentWindow.isDestroyed?.()) {
                 this.reconcileWindow(entry.parentWindow, 'leave-html-full-screen');
             }
@@ -477,7 +507,7 @@ class WcvZOrderController {
             }
             this.setUserElevationLatch(entry, rec, true);
             this.reconcileWindow(entry.parentWindow, 'enter-html-full-screen');
-            entry.view.webContents.focus?.();
+            wc.focus?.();
             return;
         }
         this.reconcileWindow(entry.parentWindow, 'leave-html-full-screen');
@@ -625,7 +655,8 @@ class WcvZOrderController {
         for (const entry of this.registry.getEntriesForWindow(win)) {
             const rec = this.ensureRecord(entry);
             const skipCrashedClipGuest = this.isCrashedClipEntry(entry);
-            if (!entry.visible || entry.view.webContents.isDestroyed()) {
+            const liveWc = (0, wcvBrowserRegistry_1.getLiveGuestWebContents)(entry);
+            if (!entry.visible || !liveWc) {
                 const prev = rec.zOrder;
                 const rev = hasCatcher && rec.userElevationLatch;
                 focusRevoked || (focusRevoked = this.blurOnHide(entry, rec, rev));
@@ -645,7 +676,7 @@ class WcvZOrderController {
                     this.syncTabFocusEmulation(entry, rec);
                 }
                 if (!skipCrashedClipGuest &&
-                    !entry.view.webContents.isDestroyed() &&
+                    liveWc &&
                     (clipView || this.viewportOverrides.has(entry.tabKey))) {
                     void this.applyViewportOverride(entry).catch(() => undefined);
                 }
@@ -700,7 +731,7 @@ class WcvZOrderController {
                 this.registry.exitHtmlFullscreen?.(entry.tabKey);
             }
             if (prev === 1 && desired === 0 && !skipCrashedClipGuest) {
-                (0, isolatedWorldExec_1.dismissNativeGuestPopups)(entry.view.webContents, {
+                (0, isolatedWorldExec_1.dismissNativeGuestPopups)(liveWc, {
                     onlyPopupControls: true,
                     shouldStillDismiss: () => rec.zOrder === 0,
                 });
@@ -792,7 +823,7 @@ class WcvZOrderController {
     }
     fireHover(k, x, y, m, oob = false, done) {
         const e = !this.disposed ? this.registry.getEntry(k) : undefined;
-        const isOk = () => Boolean(e && !e.crashed && !e.view.webContents.isDestroyed());
+        const isOk = () => Boolean(e && !e.crashed && (0, wcvBrowserRegistry_1.getLiveGuestWebContents)(e));
         if (!isOk() || (!oob && !e.visible)) {
             if (done) {
                 void Promise.resolve().then(done);
@@ -951,7 +982,7 @@ class WcvZOrderController {
             if (e &&
                 e.webContentsId === p.webContentsId &&
                 !e.crashed &&
-                !e.view.webContents.isDestroyed() &&
+                (0, wcvBrowserRegistry_1.getLiveGuestWebContents)(e) &&
                 seq === p.commitSeq) {
                 const ev = {
                     type: 'mouseReleased',
@@ -1055,8 +1086,8 @@ class WcvZOrderController {
         const finishBlur = () => {
             if (e && rec?.pendingLeaveBlur && rec.webContentsId === id) {
                 rec.pendingLeaveBlur = false;
-                const wc = e.view.webContents;
-                if (!this.disposed && !w.isDestroyed?.() && !wc.isDestroyed()) {
+                const wc = (0, wcvBrowserRegistry_1.getLiveGuestWebContents)(e);
+                if (!this.disposed && !w.isDestroyed?.() && wc) {
                     const hasGrant = Boolean(this.findFocusGrantedVisibleTab(w));
                     const hub = hasGrant ? null : (0, utils_1.getHubWebContents)(w);
                     if (hub && !hub.isDestroyed?.() && !hub.isFocused?.()) {
@@ -1067,10 +1098,10 @@ class WcvZOrderController {
                 }
             }
         };
-        if (e &&
-            e.webContentsId === id &&
-            !e.crashed &&
-            !e.view.webContents.isDestroyed()) {
+        const liveWc = e && e.webContentsId === id && !e.crashed
+            ? (0, wcvBrowserRegistry_1.getLiveGuestWebContents)(e)
+            : undefined;
+        if (e && liveWc) {
             if (!o?.noHover && !e.htmlFullscreen) {
                 this.fireHover(e.tabKey, -1, -1, undefined, true, finishBlur);
             }
@@ -1080,7 +1111,7 @@ class WcvZOrderController {
             if (!o?.skip?.has(e.webContentsId)) {
                 const shouldStillDismiss = () => !this.isCatcherVisible(w);
                 const popOpts = { onlyPopupControls: true, shouldStillDismiss };
-                (0, isolatedWorldExec_1.dismissNativeGuestPopups)(e.view.webContents, popOpts);
+                (0, isolatedWorldExec_1.dismissNativeGuestPopups)(liveWc, popOpts);
             }
         }
         else if (rec?.pendingLeaveBlur && rec.webContentsId === id) {
@@ -1936,9 +1967,11 @@ class WcvZOrderController {
         const hit = st?.slotBoundsDip &&
             st.visibleTabKey === e?.tabKey &&
             st.visibleWebContentsId === e?.webContentsId;
-        const live = e && !e.htmlFullscreen && !e.view.webContents.isDestroyed();
-        const ok = live && !this.isCrashedClipEntry(e);
-        if (w && hit && ok && this.eligibleTab(w)?.tabKey !== e.tabKey) {
+        const ok = Boolean(e &&
+            !e.htmlFullscreen &&
+            (0, wcvBrowserRegistry_1.getLiveGuestWebContents)(e) &&
+            !this.isCrashedClipEntry(e));
+        if (w && e && hit && ok && this.eligibleTab(w)?.tabKey !== e.tabKey) {
             r.pendingLeaveBlur = true;
         }
         return on && !r.pendingLeaveBlur;
@@ -2210,7 +2243,7 @@ class WcvZOrderController {
             this.ensureCatcherHooks(entry.parentWindow);
         }
         if (!rec.cdpAttached ||
-            entry.view.webContents.isDestroyed() ||
+            !(0, wcvBrowserRegistry_1.getLiveGuestWebContents)(entry) ||
             this.isCrashedClipEntry(entry) ||
             (!want && !rec.dragInterceptionEnabled) ||
             rec.dragInterceptionEnabled === want) {
@@ -2237,10 +2270,11 @@ class WcvZOrderController {
         return !entry.visible || rec.zOrder !== 1;
     }
     async syncFileChooserInterception(entry, rec) {
-        if (!rec.cdpAttached || entry.view.webContents.isDestroyed()) {
+        const wc = rec.cdpAttached ? (0, wcvBrowserRegistry_1.getLiveGuestWebContents)(entry) : undefined;
+        if (!wc) {
             return;
         }
-        await this.fileChooserController.syncInterception(entry.view.webContents);
+        await this.fileChooserController.syncInterception(wc);
     }
     shouldRetainUserFocusEmulation(entry, rec) {
         return Boolean((0, utils_1.getHubClipView)(entry.parentWindow) &&
@@ -2248,7 +2282,7 @@ class WcvZOrderController {
             !this.isElevationBlocked(entry, rec));
     }
     syncTabFocusEmulation(entry, rec) {
-        if (entry.view.webContents.isDestroyed() || entry.crashed) {
+        if (!(0, wcvBrowserRegistry_1.getLiveGuestWebContents)(entry) || entry.crashed) {
             return;
         }
         if (!rec.cdpAttached) {
@@ -2269,7 +2303,7 @@ class WcvZOrderController {
     async syncFocusEmulation(entry, rec) {
         if (rec.pendingLeaveBlur ||
             !rec.cdpAttached ||
-            entry.view.webContents.isDestroyed() ||
+            !(0, wcvBrowserRegistry_1.getLiveGuestWebContents)(entry) ||
             entry.crashed) {
             return;
         }
@@ -2505,7 +2539,7 @@ class WcvZOrderController {
     resolveClipFallbackSize(entry) {
         if (!(0, utils_1.getHubClipView)(entry.parentWindow) ||
             entry.shownInVisibleClip ||
-            entry.view.webContents.isDestroyed() ||
+            !(0, wcvBrowserRegistry_1.getLiveGuestWebContents)(entry) ||
             this.isClipTabOnProtectedIdp(entry)) {
             return null;
         }
@@ -3063,6 +3097,14 @@ class WcvZOrderController {
         }
     }
     async dispatchKeyEvent(tabKey, params) {
+        // Only synthetic callers invoke dispatchKeyEvent (wcv:send-key and the
+        // remote viewer; local typing uses native Chromium input and remote paste
+        // uses InputKind.PASTE -> insertText). Drop paste shortcuts unconditionally
+        // so neither post-takeControl remote viewers nor ownership races can paste
+        // the Hub host's OS clipboard.
+        if (isBlockedAgentPasteKeyEvent(params)) {
+            return;
+        }
         if (params.type === 'keyDown' || params.type === 'rawKeyDown') {
             await this.ensurePopupSuppressionBeforeInput(tabKey);
         }
@@ -3391,7 +3433,10 @@ class WcvZOrderController {
     }
     attachGuestHooks(entry, rec) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const wc = entry.view.webContents;
+        const wc = (0, wcvBrowserRegistry_1.getLiveGuestWebContents)(entry);
+        if (!wc) {
+            return;
+        }
         const bag = this.guestHooks.get(wc) ?? { off: [] };
         this.guestHooks.set(wc, bag);
         // eslint-disable-next-line @typescript-eslint/no-explicit-any

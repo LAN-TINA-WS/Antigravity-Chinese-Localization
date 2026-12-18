@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.IDENTITY_OK_CACHE_MS = void 0;
 exports.appPolicyHooks = appPolicyHooks;
 const appConsent_1 = require("./appConsent");
+const appIdCodec_1 = require("./appIdCodec");
 exports.IDENTITY_OK_CACHE_MS = 30000;
 function identityKey(id) {
     if (!id) {
@@ -21,7 +22,7 @@ function appPolicyHooks(deps) {
     const revokedEntry = new Map();
     const okUntil = new Map();
     const isRevokedEntry = (e) => {
-        const r = revokedEntry.get(e.bundleId.toLowerCase());
+        const r = revokedEntry.get((0, appIdCodec_1.appIdKey)(e.bundleId));
         if (!r) {
             return false;
         }
@@ -30,7 +31,7 @@ function appPolicyHooks(deps) {
     const find = (bundleId) => deps
         .store()
         .list()
-        .find((e) => e.bundleId.toLowerCase() === bundleId.toLowerCase());
+        .find((e) => (0, appIdCodec_1.sameAppId)(e.bundleId, bundleId));
     return {
         entries: () => {
             const s = deps.store();
@@ -54,7 +55,7 @@ function appPolicyHooks(deps) {
             return out;
         },
         verifyIdentity: async (bundleId) => {
-            const key = bundleId.toLowerCase();
+            const key = (0, appIdCodec_1.appIdKey)(bundleId);
             const e = find(bundleId);
             if (!e?.identity || isRevokedEntry(e)) {
                 return 'unverified';
@@ -85,7 +86,7 @@ function appPolicyHooks(deps) {
             return 'ok';
         },
         onIdentityChanged: (bundleId) => {
-            const key = bundleId.toLowerCase();
+            const key = (0, appIdCodec_1.appIdKey)(bundleId);
             okUntil.delete(key);
             const e = find(bundleId);
             if (!e || e.policy !== 'always') {

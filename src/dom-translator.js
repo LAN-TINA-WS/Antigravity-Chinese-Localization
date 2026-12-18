@@ -2505,8 +2505,59 @@
           }
     }],
     [["updated"], (trimmed, text) => {
-      // 收紧 Updated 时间戳正则：仅后接明确时间词或月份数字才译为 "更新于"
-          if (/^Updated\s+(?:just now|today|yesterday|\d|a\s+(?:moment|few|minute|hour|day|week|month|year)|an\s+hour|last\s+|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i.test(trimmed)) {
+      let _rx;
+      if ((_rx = /^Updated (\d+) plugins?; (\d+) paused to review changes$/.exec(trimmed))) {
+            const fixed = '已更新 ' + _rx[1] + ' 个插件；' + _rx[2] + ' 个已暂停以供审查更改';
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Updated (\d+) plugins?$/.exec(trimmed))) {
+            const fixed = '已更新 ' + _rx[1] + ' 个插件';
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Updated (\d+) of (\d+), (\d+) failed:\s*(.+)$/.exec(trimmed))) {
+            const fixed = '已更新 ' + _rx[1] + ' 个（共 ' + _rx[2] + ' 个），' + _rx[3] + ' 个失败：' + _rx[4];
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Updated (\d+) sites?; couldn['’]t import ([^\r\n]{1,200})\.$/.exec(trimmed))) {
+            const fixed = '已更新 ' + _rx[1] + ' 个站点；无法导入 ' + _rx[2] + '。';
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Updated (\d+) sites?\.\s*No cookies found for ([^\r\n]{1,200}) in Chrome\.$/.exec(trimmed))) {
+            const fixed = '已更新 ' + _rx[1] + ' 个站点。在 Chrome 中未找到 ' + _rx[2] + ' 的 Cookie。';
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Updated (\d+) sites?\.$/.exec(trimmed))) {
+            const fixed = '已更新 ' + _rx[1] + ' 个站点。';
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Updated ([^\r\n]{1,100}); paused to review changes$/.exec(trimmed))) {
+            const fixed = '已更新“' + _rx[1] + '”；已暂停以供审查更改';
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Updated ([^\r\n]{1,100}) to (v?\d[\w.-]{0,30})$/.exec(trimmed))) {
+            const fixed = '已将“' + _rx[1] + '”更新至 ' + _rx[2];
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Updated in ([^\r\n]{1,120})$/.exec(trimmed))) {
+            const fixed = '已在 ' + _rx[1] + ' 中更新';
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Updated with ([^\r\n]{1,120})$/.exec(trimmed))) {
+            const fixed = '已随 ' + _rx[1] + ' 一同更新';
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      // 收紧 Updated 时间戳正则：仅后接明确时间词、日期或月份才译为 "更新于"
+          if (/^Updated\s+(?:just now|today|yesterday|\d+\s*(?:sec|min|hr|hour|day|wk|week|mo|month|yr|year|s\b|m\b|h\b|d\b|[秒分时天周月年])|\d{1,4}[-/:]\d{1,2}|a\s+(?:moment|few|minute|hour|day|week|month|year)|an\s+hour|last\s+|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i.test(trimmed)) {
             const fixed = trimmed.replace(/^Updated\s+(.+)$/i, (_m, rest) => '更新于 ' + rest)
               .replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\b/gi, (_m, mon, day) => {
                 const monMap = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
@@ -2788,7 +2839,17 @@
     }],
     [["add"], (trimmed, text) => {
       let _rx;
-      if ((_rx = /^Add bundle\s+(.+)$/i.exec(trimmed))) {
+      if ((_rx = /^Add bundle installs (\d+) plugins?;\s*the ones you already have stay as they are\.?$/i.exec(trimmed))) {
+            const fixed = '点击“添加组合包”将安装 ' + _rx[1] + ' 个插件；已安装的插件将保持不变。';
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Add bundle installs (\d+) plugins?\.?$/i.exec(trimmed))) {
+            const fixed = '点击“添加组合包”将安装 ' + _rx[1] + ' 个插件。';
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Add bundle\s+(?!installs\b)(.+)$/i.exec(trimmed))) {
             const fixed = applyAnchoredMatch(_rx, '添加组合包 $1');
             cacheSet(trimmed, fixed);
             return replaceTrimmed(text, trimmed, fixed);
@@ -4025,7 +4086,7 @@
     }],
     [["added"], (trimmed, text) => {
       let _rx;
-      if ((_rx = /^Added ([^.\r\n]{1,80})\.$/.exec(trimmed)) && !/\b(?:are|is|will|can|have|has|were|was)\b/i.test(_rx[1])) {
+      if ((_rx = /^Added ([^.\r\n]{1,80})\.$/.exec(trimmed)) && !/\b(?:are|is|will|can|have|has|were|was|sync|syncs)\b/i.test(_rx[1])) {
             const fixed = '已添加 ' + _rx[1] + '。';
             cacheSet(trimmed, fixed);
             return replaceTrimmed(text, trimmed, fixed);
@@ -7219,8 +7280,14 @@
       }
     }],
     [["imported"], (trimmed, text) => {
-      if (/^Imported (\d+) cookies? from ([^\r\n]{1,100})$/.test(trimmed)) {
-        const fixed = trimmed.replace(/^Imported (\d+) cookies? from ([^\r\n]{1,100})$/, (_m, n, src) => padCjk('已从', src.trim(), '导入 ' + n + ' 条 Cookie'));
+      let _rx;
+      if ((_rx = /^Imported (\d+) cookies?\.?$/.exec(trimmed))) {
+        const fixed = '已导入 ' + _rx[1] + ' 条 Cookie' + (trimmed.endsWith('.') ? '。' : '');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Imported (\d+) cookies? from ([^\r\n]{1,100}?)(\.)?$/.exec(trimmed))) {
+        const fixed = padCjk('已从', _rx[2].trim(), '导入 ' + _rx[1] + ' 条 Cookie') + (_rx[3] ? '。' : '');
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
@@ -8904,6 +8971,390 @@
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
+      if ((_rx = /^(\d+) auto-updated · (\d+) needs? setup$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 个已自动更新 · ' + _rx[2] + ' 个需要设置';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) auto-updated plugins? needs? setup$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 个自动更新的插件需要设置';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) plugins? auto-updated$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 个插件已自动更新';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) auto-updated$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 个已自动更新';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) plugin updates? available$/.exec(trimmed))) {
+        const fixed = '有 ' + _rx[1] + ' 项插件更新可用';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) updates? available$/.exec(trimmed))) {
+        const fixed = '有 ' + _rx[1] + ' 项可用更新';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) updates? failed:\s*(.+)$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 项更新失败：' + _rx[2];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) remote devices? connected to this computer\.$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 台远程设备已连接到此计算机。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) plugins?\. (All|Remaining) plugins(?: in this bundle)? are blocked by organization policy\.$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 个插件。' + (_rx[2] === 'All' ? '此组合包中的所有插件均已被组织策略阻止。' : '其余插件已被组织策略阻止。');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) plugins? blocked by organization policy (?:is|are) skipped\.$/.exec(trimmed))) {
+        const fixed = '系统将跳过 ' + _rx[1] + ' 个已被组织策略阻止的插件。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) removed$/.exec(trimmed))) {
+        const fixed = '移除 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["using"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Using computer · ([^\r\n·]{1,100}) · Thinking \((\d+)s\)…$/.exec(trimmed))) {
+        const fixed = '正在使用电脑 · ' + _rx[1].trim() + ' · 思考中（' + _rx[2] + ' 秒）…';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Using computer · ([^\r\n·]{1,100}) · Thinking…$/.exec(trimmed))) {
+        const fixed = '正在使用电脑 · ' + _rx[1].trim() + ' · 思考中…';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Using computer · Thinking \((\d+)s\)…$/.exec(trimmed))) {
+        const fixed = '正在使用电脑 · 思考中（' + _rx[1] + ' 秒）…';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Using computer · ([^\r\n·]{1,100}) · ([^\r\n]{1,120}) \((\d+)s\)$/.exec(trimmed))) {
+        const fixed = '正在使用电脑 · ' + _rx[1].trim() + ' · ' + _rx[2].trim() + '（' + _rx[3] + ' 秒）';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Using computer · ([^\r\n·]{1,100}) · ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '正在使用电脑 · ' + _rx[1].trim() + ' · ' + _rx[2].trim();
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Using computer · ([^\r\n]{1,120}) \((\d+)s\)$/.exec(trimmed))) {
+        const fixed = '正在使用电脑 · ' + _rx[1].trim() + '（' + _rx[2] + ' 秒）';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Using computer · ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '正在使用电脑 · ' + _rx[1].trim();
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Using computer \((\d+)s\)$/.exec(trimmed))) {
+        const fixed = '正在使用电脑（' + _rx[1] + ' 秒）';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["added", "adds", "removes", "removed"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Added ([^\r\n]{1,100}), but it failed to start$/.exec(trimmed))) {
+        const fixed = '已添加“' + _rx[1] + '”，但未能启动';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Added with update in ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '已在更新 ' + _rx[1] + ' 时添加';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Removed with update in ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '已在更新 ' + _rx[1] + ' 时移除';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Adds ([^\r\n·]{1,120}) · Removes ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '添加 ' + _rx[1].trim() + ' · 移除 ' + _rx[2].trim();
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Adds ([^\r\n]{1,120})$/.exec(trimmed)) && !/\b(?:a|an|the|to|for|with|from|into|when|if|that|which)\b/i.test(_rx[1])) {
+        const fixed = '添加 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Removes ([^\r\n]{1,120})$/.exec(trimmed)) && !/\b(?:a|an|the|to|for|with|from|into|when|if|that|which)\b/i.test(_rx[1])) {
+        const fixed = '移除 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["share", "send", "delete", "purchase", "foreground"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^(Share|Send|Delete|Purchase) in ([^\r\n]{1,60})$/.exec(trimmed))) {
+        const actMap = { Share: '分享', Send: '发送', Delete: '删除', Purchase: '购买' };
+        const fixed = '在 ' + _rx[2] + ' 中' + actMap[_rx[1]];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Foreground action in ([^\r\n]{1,80})$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 中的前台操作';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["update", "retry", "review", "setup", "new", "include"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Update all (\d+) plugins?$/.exec(trimmed))) {
+        const fixed = _rx[1] === '1' ? '更新 1 个插件' : '更新全部 ' + _rx[1] + ' 个插件';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Retry updating ([^\r\n]{1,100})$/.exec(trimmed))) {
+        const fixed = '重试更新“' + _rx[1] + '”';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Review setup for ([^\r\n]{1,100})$/.exec(trimmed))) {
+        const fixed = '检查“' + _rx[1] + '”的设置';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Setup required to finish updating (\d+) plugins?$/.exec(trimmed))) {
+        const fixed = '需要设置才能完成 ' + _rx[1] + ' 个插件的更新';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Setup required to finish updating ([^\r\n]{1,100})$/.exec(trimmed))) {
+        const fixed = '需要设置才能完成“' + _rx[1] + '”的更新';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^New version (v?\d[\w.-]{0,30})$/.exec(trimmed))) {
+        const fixed = '新版本 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Include ([^\r\n]{1,100}) in bundle$/.exec(trimmed))) {
+        const fixed = '在组合包中包含“' + _rx[1] + '”';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["expires", "zoom", "connected", "conversation", "cost", "input", "output", "cache", "turn", "tot"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Expires in (\d[\w:\s-]{0,30})$/.exec(trimmed))) {
+        const fixed = _rx[1].trim() + ' 后过期';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Zoom (\d+%), reset to fit$/.exec(trimmed))) {
+        const fixed = '缩放 ' + _rx[1] + '，重置为适合窗口';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Connected (\d+) (mins?|hrs?) ago$/.exec(trimmed))) {
+        const fixed = _rx[1] + (_rx[2].startsWith('hr') ? ' 小时前连接' : ' 分钟前连接');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Conversation:\s*([^\r\n]{1,200})$/.exec(trimmed))) {
+        const fixed = '所属对话：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Cost summary:\s*([^\r\n]{1,200})$/.exec(trimmed))) {
+        const fixed = '费用摘要：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(Input|Output|Cache):\s*([^\r\n]{1,40}) \/ 1M tokens$/.exec(trimmed))) {
+        const lbl = _rx[1] === 'Input' ? '输入' : _rx[1] === 'Output' ? '输出' : '缓存';
+        const fixed = lbl + '：' + _rx[2] + ' / 1M Token';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(Turn|Tot):\s*([^\s/]+\/[^\s]+)(?:\s+([^\r\n]{1,30}))?$/.exec(trimmed))) {
+        const lbl = _rx[1] === 'Turn' ? '本轮' : '总计';
+        const fixed = lbl + '：' + _rx[2] + (_rx[3] ? ' ' + _rx[3] : '');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["resuming", "resume", "allow", "always", "signed", "unpair", "unable", "an", "all", "remaining", "your", "searched", "searching", "header", "remove", "also", "maximum", "bring", "configure", "automatically"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^(Resuming|Resume) environment to load ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = (_rx[1] === 'Resuming' ? '正在恢复环境以加载 ' : '恢复环境以加载 ') + _rx[2];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Allow for (\d+) (minutes?|hours?)$/.exec(trimmed))) {
+        const fixed = '允许 ' + _rx[1] + (_rx[2].startsWith('hour') ? ' 小时' : ' 分钟');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Always isn['’]t offered for ([^\r\n]{1,100}): it runs as a standalone executable without an app bundle\.$/.exec(trimmed))) {
+        const fixed = '无法为 ' + _rx[1] + ' 提供“始终允许”：它以独立可执行文件运行，不含应用包。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Always allow '([^\r\n]{1,160})'$/.exec(trimmed))) {
+        const fixed = "始终允许 '" + _rx[1] + "'";
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Signed by ([^\r\n]{1,160})$/.exec(trimmed))) {
+        const fixed = '签名者：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Unpair ([^\r\n]{1,100}) \(([^\r\n]{1,60})\)$/.exec(trimmed))) {
+        const fixed = '取消配对 ' + _rx[1] + '（' + _rx[2] + '）';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Unable to load image:\s*(.+)$/.exec(trimmed))) {
+        const fixed = '无法加载图片：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^An MCP server with this URL is already configured:\s*([^\r\n]{1,120})\.$/.exec(trimmed))) {
+        const fixed = '已配置使用此 URL 的 MCP 服务器：' + _rx[1] + '。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(All|Remaining) plugins in this bundle are blocked by organization policy:\s*(.+)$/.exec(trimmed))) {
+        const fixed = (_rx[1] === 'All' ? '此组合包中的所有插件均已被组织策略阻止：' : '此组合包中的其余插件均已被组织策略阻止：') + _rx[2];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Your network blocked voice dictation\. Ask your admin to allow HTTP\/2 to ([^\s]+) and exempt it from TLS inspection\.$/.exec(trimmed))) {
+        const fixed = '您的网络阻止了语音听写。请联系管理员放行到 ' + _rx[1] + ' 的 HTTP/2 连接并将其豁免于 TLS 检测。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Your network blocked voice dictation\. Ask your admin to allow HTTP\/2 to ([^\s]+)\.$/.exec(trimmed))) {
+        const fixed = '您的网络阻止了语音听写。请联系管理员放行到 ' + _rx[1] + ' 的 HTTP/2 连接。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Your network blocked voice dictation\. Ask your admin to exempt ([^\s]+) from TLS inspection\.$/.exec(trimmed))) {
+        const fixed = '您的网络阻止了语音听写。请联系管理员将 ' + _rx[1] + ' 豁免于 TLS 检测。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Your network['’]s proxy blocked voice dictation\. Ask your admin to allow connections to ([^\s]+)\.$/.exec(trimmed))) {
+        const fixed = '您的网络代理阻止了语音听写。请联系管理员允许连接到 ' + _rx[1] + '。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(Searched|Searching) ([^\r\n]{1,100}) for "([^\r\n]{1,200})"$/.exec(trimmed))) {
+        const fixed = (_rx[1] === 'Searched' ? '已在 ' : '正在 ') + _rx[2] + ' 上搜索“' + _rx[3] + '”';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Header (\d+) (name|value)$/.exec(trimmed))) {
+        const fixed = '标头 ' + _rx[1] + (_rx[2] === 'name' ? ' 名称' : ' 值');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Remove header (\d+)$/.exec(trimmed))) {
+        const fixed = '移除标头 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Also saved in (\d+) projects?$/.exec(trimmed))) {
+        const fixed = '也已保存在 ' + _rx[1] + ' 个项目';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Also saved in ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '也已保存在 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Maximum (\d+) attachments? reached$/.exec(trimmed))) {
+        const fixed = '已达到 ' + _rx[1] + ' 个附件的上限';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Bring rules, skills, MCP servers, and recent local chats from other coding apps into ([^\r\n]{1,60})\.$/.exec(trimmed))) {
+        const fixed = '将其他编程应用中的规则、技能、MCP 服务器和近期本地对话导入到 ' + _rx[1] + '。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Configure remote control, network secrets, environment variables, and runtime settings for your local and ([^\r\n]{1,60}) environments\.$/.exec(trimmed))) {
+        const surfCn = SURFACE_MAP[_rx[1].trim().toLowerCase()] || _rx[1].trim();
+        const fixed = '配置本地和' + surfCn + '环境的远程控制、网络机密、环境变量与运行时设置。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Automatically create new ([^\r\n]{1,40}) and ([^\r\n]{1,40}) workspaces when the conversation starts(?:, and reuse ([^\r\n]{1,120}))?$/.exec(trimmed))) {
+        const fixed = '对话开始时自动创建新的 ' + _rx[1] + ' 和 ' + _rx[2] + ' 工作区' + (_rx[3] ? '，并复用 ' + _rx[3] : '');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["__other__"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^\+(\d+) added · (\d+) removed$/.exec(trimmed))) {
+        const fixed = '添加 +' + _rx[1] + ' · 移除 ' + _rx[2];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [null, (trimmed, text) => {
+      const len = trimmed.length;
+      if (len < 8 || len > 200) return;
+      const lastCh = trimmed.charCodeAt(len - 1);
+      if (lastCh !== 46 && lastCh !== 41 && lastCh !== 100 && lastCh !== 101) return;
+      let _rx;
+      if (lastCh === 46 && trimmed.includes("can't be controlled by Computer Use.")) {
+        if ((_rx = /^([^\r\n]{1,60}) can't be controlled by Computer Use\. Browser Use is disabled by your organization's administrator\.$/.exec(trimmed))) {
+          const fixed = '计算机使用无法控制 ' + _rx[1] + '。您的组织管理员已停用浏览器使用。';
+          cacheSet(trimmed, fixed);
+          return replaceTrimmed(text, trimmed, fixed);
+        }
+        if ((_rx = /^([^\r\n]{1,60}) can't be controlled by Computer Use\. Browser Use isn't available to handle web pages right now\.$/.exec(trimmed))) {
+          const fixed = '计算机使用无法控制 ' + _rx[1] + '。浏览器使用目前无法处理网页。';
+          cacheSet(trimmed, fixed);
+          return replaceTrimmed(text, trimmed, fixed);
+        }
+        if ((_rx = /^([^\r\n]{1,60}) can't be controlled by Computer Use\. Set up Browser Use in Browser Settings to handle web pages\.$/.exec(trimmed))) {
+          const fixed = '计算机使用无法控制 ' + _rx[1] + '。请在“浏览器设置”中设置浏览器使用，以处理网页。';
+          cacheSet(trimmed, fixed);
+          return replaceTrimmed(text, trimmed, fixed);
+        }
+      }
+      if (lastCh === 46 && trimmed.endsWith(' connected to this computer.') && !/[\u4e00-\u9fff]/.test(trimmed) && (_rx = /^([^\r\n]{1,80}) connected to this computer\.$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 已连接到此计算机。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if (lastCh === 41 && trimmed.endsWith(' (archived)') && !/[\u4e00-\u9fff]/.test(trimmed) && (_rx = /^([^\r\n]{1,120}) \(archived\)$/.exec(trimmed))) {
+        const fixed = _rx[1] + '（已归档）';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((lastCh === 100 || lastCh === 101) && (trimmed.endsWith(', completed') || trimmed.endsWith(', live')) && !/[\u4e00-\u9fff]/.test(trimmed) && (_rx = /^([^,.\r\n]{1,60}), (completed|live)$/.exec(trimmed))) {
+        const fixed = _rx[1] + (_rx[2] === 'completed' ? '，已完成' : '，实时');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
     }]
   ];
 
@@ -10440,7 +10891,16 @@
     'lsp-hover-signature',
     'markdown-frontmatter',
     'chat-mention-chip',
-    'feed-card-latest-reply'
+    'feed-card-latest-reply',
+    'computer-app-policy-path',
+    'permission-upload-file-label',
+    'permission-upload-file-path',
+    'permission-upload-file-stem',
+    'permission-upload-file-tail',
+    'configure-branches-folder-label',
+    'compact-media-caption',
+    'rc-pairing-code',
+    'custom-mcp-server-url-readonly'
   ]);
   const SUBAGENT_LABEL_WHITELIST = new Set(['subagent', '子智能体']);
   const PLUGIN_VIEW_TITLE_WHITELIST = new Set(['apps', '应用']);
@@ -10453,6 +10913,8 @@
   const MARKDOWN_CARVED_OUT_TESTIDS = new Set([
     'html-selection-add-to-chat',
     'html-selection-comment',
+    'webview-picked-element-add-to-chat',
+    'webview-picked-element-comment',
     'agent-embed-open-button',
     'code-block-preview-toggle',
     'markdown-table-menu',
@@ -10461,7 +10923,9 @@
     'markdown-table-modal-close',
     'plugin-card-fallback',
     'chat-credential-card-action',
-    'chat-credential-card-scope'
+    'chat-credential-card-scope',
+    'chat-automation-card-enable',
+    'chat-automation-card-open'
   ]);
   const MARKDOWN_CARVED_OUT_SELECTOR = Array.from(MARKDOWN_CARVED_OUT_TESTIDS)
     .map(id => '[data-testid="' + id + '"]')
@@ -12650,13 +13114,17 @@
     if (mAriaFullScr) {
       return replaceTrimmed(text, trimmed, '全屏查看 ' + mAriaFullScr[1]);
     }
-    const mAriaVerb = trimmed.match(/^(Pause|Resume|Restart|Delete|Toggle|Reconnect|Disconnect|Enable|Connect|Close|Inspect|Focus|Capture|Untrust|Download) ([^\r\n]{1,120})$/);
+    const mAriaOpenAuto = trimmed.match(/^Open ([^\r\n]{1,120}) automation details$/);
+    if (mAriaOpenAuto) {
+      return replaceTrimmed(text, trimmed, '打开“' + mAriaOpenAuto[1] + '”自动化详情');
+    }
+    const mAriaVerb = trimmed.match(/^(Pause|Resume|Restart|Delete|Toggle|Reconnect|Disconnect|Enable|Connect|Close|Inspect|Focus|Capture|Untrust|Download|Update|Updating|Dismiss|Unpair) ([^\r\n]{1,120})$/);
     if (mAriaVerb) {
       const vMap = {
         Pause: '暂停', Resume: '恢复', Restart: '重启', Delete: '删除', Toggle: '切换',
         Reconnect: '重新连接', Disconnect: '断开连接：', Enable: '启用', Connect: '连接',
         Close: '关闭', Inspect: '检查', Focus: '切换到', Capture: '截取', Untrust: '取消信任',
-        Download: '下载'
+        Download: '下载', Update: '更新', Updating: '正在更新', Dismiss: '关闭', Unpair: '取消配对'
       };
       const pfx = vMap[mAriaVerb[1]];
       const fixed = pfx.endsWith('：') ? pfx + mAriaVerb[2] : pfx + ' ' + mAriaVerb[2];

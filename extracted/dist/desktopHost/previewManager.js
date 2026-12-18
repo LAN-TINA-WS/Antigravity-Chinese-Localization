@@ -12,13 +12,13 @@
  * sized by {@link previewBudget} for how many are wanted.
  * Nothing runs without a viewer, while the actuator is paused, or for an
  * agent the user stopped. Every start passes the policy that agent's latest
- * call carried (MacComputerSurfaceDriver.previewTargets); the helper enforces
+ * call carried (DesktopHelperDriver.previewTargets); the helper enforces
  * it, the deny list and R3 redaction on every frame.
  *
  * Node-only, no Electron.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.PreviewManager = exports.PREVIEW_HOLD_FRAMES = exports.CONFIGURE_RETRY_MAX_MS = exports.CONFIGURE_RETRY_BASE_MS = exports.PREVIEW_RETRY_MS = exports.CROWDED_LONG_EDGE_PX = exports.PREVIEW_BUDGET_TIERS = exports.MIN_SUPPORTED_H264_LEVEL = exports.H264_LEVEL_1B = exports.REMOTE_PREVIEW_MAX_BITRATE_BPS = exports.REMOTE_PREVIEW_MAX_FPS = exports.REMOTE_PREVIEW_MAX_LONG_EDGE_PX = exports.PREVIEW_MAX_BITRATE_BPS = exports.PREVIEW_MIN_BITRATE_BPS = exports.PREVIEW_MAX_LONG_EDGE_PX = exports.PREVIEW_MIN_LONG_EDGE_PX = exports.PREVIEW_MAX_FPS = exports.PREVIEW_MIN_FPS = exports.MAX_PREVIEW_STREAMS = void 0;
+exports.PreviewManager = exports.PREVIEW_HOLD_FRAMES = exports.CONFIGURE_RETRY_MAX_MS = exports.CONFIGURE_RETRY_BASE_MS = exports.PREVIEW_RETRY_MS = exports.CROWDED_LONG_EDGE_PX = exports.PREVIEW_BUDGET_TIERS = exports.MIN_SUPPORTED_H264_LEVEL = exports.H264_LEVEL_1B = exports.REMOTE_PREVIEW_MAX_BITRATE_BPS = exports.REMOTE_PREVIEW_MAX_FPS = exports.REMOTE_PREVIEW_MAX_LONG_EDGE_PX = exports.PREVIEW_MAX_BITRATE_BPS = exports.PREVIEW_MIN_BITRATE_BPS = exports.PREVIEW_MAX_LONG_EDGE_PX = exports.PREVIEW_MIN_LONG_EDGE_PX = exports.PREVIEW_MAX_FPS = exports.PREVIEW_MIN_FPS = exports.MAX_PREVIEW_STREAMS = exports.MAX_VISITED_WINDOWS_PER_APP = void 0;
 exports.h264LevelRank = h264LevelRank;
 exports.isValidH264Level = isValidH264Level;
 exports.isSupportedH264ReceiveLevel = isSupportedH264ReceiveLevel;
@@ -30,6 +30,33 @@ exports.previewPolicyKey = previewPolicyKey;
 exports.isBenignNoWindowPreviewRefusal = isBenignNoWindowPreviewRefusal;
 const frames_1 = require("./frames");
 const protocol_1 = require("./protocol");
+/** Maximum positive agent-visited window IDs kept per (actor, app) stack. */
+exports.MAX_VISITED_WINDOWS_PER_APP = 16;
+/** Maximum consecutive window-gone pops in a single start/retarget cycle. */
+const MAX_FALLBACK_POPS_PER_CYCLE = exports.MAX_VISITED_WINDOWS_PER_APP;
+/** Maximum closed window IDs remembered per (actor, app) under the same PID. */
+const MAX_CLOSED_WINDOWS_PER_APP = exports.MAX_VISITED_WINDOWS_PER_APP * 2;
+function isWindowClosedPreviewReason(reason) {
+    return /window(?:_|\s+)(?:closed|gone|not[_\s]?found)/i.test(reason);
+}
+function isAppTerminatedPreviewReason(reason) {
+    return /app(?:_|\s+)quit|process[_\s]?exited|not[_\s]?running|terminated/i.test(reason);
+}
+function isWindowGonePreviewError(r) {
+    if (r.error_code === 'PERMISSION_MISSING' ||
+        r.error_code === 'APP_NOT_ALLOWED') {
+        return false;
+    }
+    const msg = r.error ?? '';
+    if (isAppTerminatedPreviewReason(msg) ||
+        /\bhas no window to preview\b/i.test(msg)) {
+        return false;
+    }
+    return (/window_app_mismatch/i.test(msg) ||
+        /\bhas no window\s+\d+\b/i.test(msg) ||
+        /\bno window\b/i.test(msg) ||
+        /window(?:_|\s+)(?:closed|gone|not[_\s]?found)/i.test(msg));
+}
 /** The default number of streams (and video slots). */
 exports.MAX_PREVIEW_STREAMS = protocol_1.DEFAULT_VIDEO_SLOTS;
 /**
@@ -260,6 +287,17 @@ class PreviewManager {
          * parent window kept when a transient child popup is requested).
          */
         this.streamWindowIds = new Map();
+        /** History `pidGen` owned by each live window stream (guards PID-less ends). */
+        this.streamPidGens = new Map();
+        /** Target/resolved `windowId` awaiting its first post-retarget frame. */
+        this.pendingRetargetWindowIds = new Map();
+        /**
+         * Per-(actor, normalized app) bounded stack of agent-visited positive
+         * window IDs + retirement state so closing a window pops to a prior
+         * agent-visited window or retires cleanly instead of stripping window_id.
+         */
+        this.windowHistories = new Map();
+        this.nextHistoryPidGen = 0;
         /** Stream id -> last budget acknowledged (`ok: true`) by `preview_start`/`preview_configure`. */
         this.ackedBudgets = new Map();
         /** Stream id -> tightest target budget currently fenced awaiting configure ack. */
@@ -298,6 +336,8 @@ class PreviewManager {
         this.now = opts.now ?? (() => Date.now());
         helper.onFrame?.((r) => this.onFrame(r));
         helper.onEvent?.('preview_state', (m) => this.onState(m));
+        helper.onEvent?.('stream_health', (m) => this.onStreamHealth(m));
+        helper.onEvent?.('stream_health_reset', (m) => this.onStreamHealthReset(m));
         helper.onExit?.(() => {
             // The next helper may be another build: probe it again.
             this.configureProbe = undefined;
@@ -354,6 +394,7 @@ class PreviewManager {
         this.agents = new Map(agents.map((a) => [a.actorId, a]));
         this.paused = paused;
         this.userStopped = userStopped;
+        this.syncWindowHistories();
         this.prune();
         this.syncStepDownFence();
         this.applyUserControl();
@@ -425,6 +466,10 @@ class PreviewManager {
             if (!agent || (agent.stopped && !agent.userControl)) {
                 continue;
             }
+            if (this.windowHistories.get(PreviewManager.historyKey(t.actorId, t.appId))
+                ?.retired) {
+                continue;
+            }
             let apps = windowAppsByActor.get(t.actorId);
             if (!apps) {
                 apps = new Set();
@@ -459,17 +504,369 @@ class PreviewManager {
                 (t.mode !== 'window' || !this.remoteRoots.has(agent.root ?? ''))) {
                 continue;
             }
+            let desiredTarget = t;
+            if (t.mode === 'window') {
+                const h = this.windowHistories.get(PreviewManager.historyKey(t.actorId, t.appId));
+                if (h?.retired) {
+                    continue;
+                }
+                const topWid = h?.stack[h.stack.length - 1] ?? 0;
+                if (topWid > 0 && topWid !== positiveWindowId(t.windowId)) {
+                    desiredTarget = { ...t, windowId: topWid, windowIdInherited: false };
+                }
+                else if (h && topWid === 0 && positiveWindowId(t.windowId) > 0) {
+                    desiredTarget = { ...t };
+                    delete desiredTarget.windowId;
+                    delete desiredTarget.windowIdInherited;
+                }
+            }
             const key = t.mode === 'display' ? 'display' : `window:${t.appId}`;
             if (seen.has(key)) {
                 continue; // the most recent agent in that app wins
             }
             seen.add(key);
-            out.push({ key, target: t, policyJson: previewPolicyKey(t.policyArgs) });
+            out.push({
+                key,
+                target: desiredTarget,
+                policyJson: previewPolicyKey(desiredTarget.policyArgs),
+            });
             if (out.length >= this.maxStreams) {
                 break;
             }
         }
         return out;
+    }
+    static historyKey(actorId, appId) {
+        return `${actorId}\n${appId.toLowerCase()}`;
+    }
+    static pushStackWindow(h, wid) {
+        if (wid <= 0 || !Number.isInteger(wid)) {
+            return;
+        }
+        const idx = h.stack.indexOf(wid);
+        if (idx !== -1) {
+            h.stack.splice(idx, 1);
+        }
+        h.stack.push(wid);
+        PreviewManager.trimStack(h);
+        h.retired = false;
+        h.closedWindowIds.delete(wid);
+    }
+    static trimStack(h) {
+        while (h.stack.length > exports.MAX_VISITED_WINDOWS_PER_APP) {
+            const evicted = h.stack.shift();
+            if (evicted !== undefined) {
+                h.parentByAuxWindow.delete(evicted);
+            }
+        }
+    }
+    static recordAuxParent(h, auxWid, parentWid) {
+        if (auxWid <= 0 ||
+            parentWid <= 0 ||
+            auxWid === parentWid ||
+            !Number.isInteger(auxWid) ||
+            !Number.isInteger(parentWid)) {
+            return;
+        }
+        h.parentByAuxWindow.delete(auxWid);
+        h.parentByAuxWindow.set(auxWid, parentWid);
+        while (h.parentByAuxWindow.size > MAX_CLOSED_WINDOWS_PER_APP) {
+            const oldest = h.parentByAuxWindow.keys().next().value;
+            if (oldest === undefined) {
+                break;
+            }
+            h.parentByAuxWindow.delete(oldest);
+        }
+    }
+    static dropWindowAndAuxAliases(h, closedWid) {
+        if (closedWid <= 0) {
+            return;
+        }
+        const drop = new Set([closedWid]);
+        h.parentByAuxWindow.delete(closedWid);
+        for (const [auxWid, parentWid] of [...h.parentByAuxWindow]) {
+            if (parentWid === closedWid) {
+                h.parentByAuxWindow.delete(auxWid);
+                drop.add(auxWid);
+            }
+        }
+        h.stack = h.stack.filter((w) => !drop.has(w));
+        for (const w of drop) {
+            PreviewManager.recordClosedWindow(h, w);
+        }
+    }
+    static recordClosedWindow(h, wid) {
+        if (wid <= 0 || !Number.isInteger(wid)) {
+            return;
+        }
+        h.closedWindowIds.delete(wid);
+        h.closedWindowIds.add(wid);
+        while (h.closedWindowIds.size > MAX_CLOSED_WINDOWS_PER_APP) {
+            const oldest = h.closedWindowIds.values().next().value;
+            if (oldest === undefined) {
+                break;
+            }
+            h.closedWindowIds.delete(oldest);
+        }
+    }
+    static isSupersededStreamPid(h, streamPid) {
+        return (streamPid > 0 &&
+            h !== undefined &&
+            h.pid > 0 &&
+            !h.pidExited &&
+            h.pid !== streamPid);
+    }
+    static isSupersededStream(h, streamPid, streamPidGen) {
+        if (!h) {
+            return false;
+        }
+        if (streamPidGen !== undefined && h.pidGen !== streamPidGen) {
+            return true;
+        }
+        return PreviewManager.isSupersededStreamPid(h, streamPid);
+    }
+    streamMatchesHistoryPidGen(s) {
+        const streamPidGen = this.streamPidGens.get(s.streamId);
+        if (streamPidGen === undefined) {
+            return true;
+        }
+        const h = this.windowHistories.get(PreviewManager.historyKey(s.actorId, s.appId));
+        return !h || h.pidGen === streamPidGen;
+    }
+    activeHistoryPid(actorId, appId) {
+        const h = this.windowHistories.get(PreviewManager.historyKey(actorId, appId));
+        return h && !h.pidExited && h.pid > 0 ? h.pid : 0;
+    }
+    syncWindowHistories() {
+        const activeWindowKeys = new Set();
+        const seenTargets = new Set();
+        for (const t of this.targets) {
+            if (t.mode !== 'window' || !t.actorId || !t.appId) {
+                continue;
+            }
+            const agent = this.agents.get(t.actorId);
+            if (!agent || (agent.stopped && !agent.userControl)) {
+                continue;
+            }
+            const hKey = PreviewManager.historyKey(t.actorId, t.appId);
+            if (seenTargets.has(hKey)) {
+                continue;
+            }
+            seenTargets.add(hKey);
+            activeWindowKeys.add(hKey);
+            const tWid = positiveWindowId(t.windowId);
+            const tPid = positiveWindowId(t.pid);
+            const isInheritedWid = t.windowIdInherited === true;
+            let h = this.windowHistories.get(hKey);
+            if (!h) {
+                h = {
+                    stack: tWid > 0 ? [tWid] : [],
+                    pid: tPid,
+                    pidExited: false,
+                    pidGen: ++this.nextHistoryPidGen,
+                    retired: false,
+                    lastTargetWindowId: tWid,
+                    lastTargetAtMs: t.atMs,
+                    closedWindowIds: new Set(),
+                    parentByAuxWindow: new Map(),
+                };
+                this.windowHistories.set(hKey, h);
+                continue;
+            }
+            if (tPid > 0 && h.pid > 0 && tPid !== h.pid) {
+                if (h.pidExited && !h.retired && h.stack.length > 0) {
+                    // Relaunch was already observed via PID-less ops (e.g. `ax_snapshot`)
+                    // that pushed live windows after `app_quit`: adopt the new PID and
+                    // clear old-PID closed IDs without wiping the post-exit stack.
+                    const widChanged = tWid !== h.lastTargetWindowId;
+                    h.pid = tPid;
+                    h.pidExited = false;
+                    h.closedWindowIds.clear();
+                    h.parentByAuxWindow.clear();
+                    if (tWid > 0 && !isInheritedWid) {
+                        PreviewManager.pushStackWindow(h, tWid);
+                    }
+                    if (widChanged) {
+                        this.retryAfter.delete(`window:${t.appId}`);
+                    }
+                }
+                else {
+                    // Process PID changed (app restarted / PID recycled): clear stale stack.
+                    h.stack = [];
+                    h.pid = tPid;
+                    h.pidExited = false;
+                    h.pidGen = ++this.nextHistoryPidGen;
+                    h.retired = false;
+                    h.closedWindowIds.clear();
+                    h.parentByAuxWindow.clear();
+                    if (tWid > 0 && !isInheritedWid) {
+                        PreviewManager.pushStackWindow(h, tWid);
+                    }
+                    this.retryAfter.delete(`window:${t.appId}`);
+                }
+            }
+            else {
+                if (tPid > 0 && h.pid === 0) {
+                    h.pid = tPid;
+                    h.pidExited = false;
+                }
+                const widChanged = tWid !== h.lastTargetWindowId;
+                const atChanged = t.atMs !== h.lastTargetAtMs;
+                const blockedInherited = isInheritedWid && h.closedWindowIds.has(tWid);
+                if (tWid > 0 && (widChanged || atChanged) && !blockedInherited) {
+                    // Suppress inherited driver fallbacks for closed/popped windows while
+                    // allowing an explicitly targeted/reported window (e.g. recovered
+                    // off-Space/hidden window or reused Win32 HWND) to stream again.
+                    const wasRetired = h.retired;
+                    PreviewManager.pushStackWindow(h, tWid);
+                    if (wasRetired || widChanged) {
+                        this.retryAfter.delete(`window:${t.appId}`);
+                    }
+                }
+            }
+            h.lastTargetWindowId = tWid;
+            h.lastTargetAtMs = t.atMs;
+        }
+        for (const hKey of [...this.windowHistories.keys()]) {
+            if (!activeWindowKeys.has(hKey)) {
+                this.windowHistories.delete(hKey);
+            }
+        }
+    }
+    /**
+     * Records a helper-resolved window (e.g. cold `window_id=0` start resolving to
+     * a concrete window, or auxiliary panel keeping its parent) and PID.
+     */
+    recordResolvedWindow(actorId, appId, actualWid, pid, requestedWid, expectedPidGen, allowAdoptNewPid = false) {
+        const h = this.windowHistories.get(PreviewManager.historyKey(actorId, appId));
+        if (!h) {
+            return;
+        }
+        if (expectedPidGen !== undefined && h.pidGen !== expectedPidGen) {
+            return;
+        }
+        if (pid > 0) {
+            if (h.pid === 0) {
+                h.pid = pid;
+                h.pidExited = false;
+            }
+            else if (h.pidExited) {
+                if (pid !== h.pid) {
+                    // Non-stale post-exit start resolved the relaunched instance's PID:
+                    // adopt it and clear old-PID closed/aux IDs while preserving `h.stack`.
+                    h.pid = pid;
+                    h.closedWindowIds.clear();
+                    h.parentByAuxWindow.clear();
+                }
+                h.pidExited = false;
+            }
+            else if (pid !== h.pid) {
+                if (!allowAdoptNewPid || requestedWid <= 0) {
+                    // Superseded by a newer PID before this reply arrived.
+                    return;
+                }
+                // PID-less window-scoped start (e.g. `window_screenshot` on a restarted
+                // process after `window_closed` retirement) resolved a new live PID:
+                // adopt it and purge stale old-PID state while keeping `requestedWid`+.
+                h.pid = pid;
+                h.pidExited = false;
+                h.pidGen = ++this.nextHistoryPidGen;
+                h.closedWindowIds.clear();
+                h.parentByAuxWindow.clear();
+                const reqIdx = h.stack.indexOf(requestedWid);
+                h.stack = reqIdx >= 0 ? h.stack.slice(reqIdx) : [];
+            }
+        }
+        if (actualWid <= 0 || h.retired) {
+            return;
+        }
+        if (requestedWid <= 0) {
+            if (h.stack.length === 0) {
+                PreviewManager.pushStackWindow(h, actualWid);
+            }
+        }
+        else if (actualWid !== requestedWid) {
+            PreviewManager.recordAuxParent(h, requestedWid, actualWid);
+            if (!h.stack.includes(actualWid) &&
+                h.stack[h.stack.length - 1] === requestedWid) {
+                // Keep the requested auxiliary window on top so repeated ops don't
+                // re-retarget, while anchoring its parent below it and aliasing them so
+                // closing the parent also drops the auxiliary entry.
+                h.stack.splice(h.stack.length - 1, 0, actualWid);
+                PreviewManager.trimStack(h);
+            }
+        }
+        else {
+            h.parentByAuxWindow.delete(requestedWid);
+        }
+    }
+    popVisitedWindow(actorId, appId, closedWid) {
+        const h = this.windowHistories.get(PreviewManager.historyKey(actorId, appId));
+        if (!h) {
+            return { nextWid: 0, newlyRetired: false };
+        }
+        const wasRetired = h.retired;
+        if (closedWid > 0) {
+            PreviewManager.dropWindowAndAuxAliases(h, closedWid);
+        }
+        else if (h.stack.length > 0) {
+            const popped = h.stack.pop() ?? 0;
+            if (popped > 0) {
+                PreviewManager.dropWindowAndAuxAliases(h, popped);
+            }
+        }
+        const nextWid = h.stack[h.stack.length - 1] ?? 0;
+        h.retired = nextWid === 0;
+        if (h.retired) {
+            h.parentByAuxWindow.clear();
+        }
+        return { nextWid, newlyRetired: !wasRetired && h.retired };
+    }
+    markWindowHistoryRetired(actorId, appId, closedWid) {
+        const h = this.windowHistories.get(PreviewManager.historyKey(actorId, appId));
+        if (!h) {
+            return false;
+        }
+        const wasRetired = h.retired;
+        if (closedWid > 0) {
+            PreviewManager.dropWindowAndAuxAliases(h, closedWid);
+        }
+        // Clear remaining stack entries to retire cleanly without adding untried
+        // windows to `closedWindowIds`.
+        h.stack = [];
+        h.parentByAuxWindow.clear();
+        h.retired = true;
+        return !wasRetired;
+    }
+    clearWindowHistoryOnAppExit(actorId, appId, closedWid, streamPid, streamPidGen) {
+        const h = this.windowHistories.get(PreviewManager.historyKey(actorId, appId));
+        if (!h) {
+            return { retired: false, superseded: false };
+        }
+        if (PreviewManager.isSupersededStream(h, streamPid, streamPidGen)) {
+            return { retired: false, superseded: true };
+        }
+        const hadVisited = h.stack.length > 0 || closedWid > 0;
+        for (const w of h.stack) {
+            PreviewManager.recordClosedWindow(h, w);
+        }
+        h.stack = [];
+        h.parentByAuxWindow.clear();
+        if (h.pid === 0 && streamPid > 0) {
+            h.pid = streamPid;
+        }
+        if (h.pid > 0) {
+            // Keep `h.pid` marked exited so stale targets from the terminated PID
+            // stay retired, while a relaunch (via new PID or PID-less snapshot)
+            // adopts the new PID cleanly without losing post-exit windows.
+            h.pidExited = true;
+        }
+        h.pidGen = ++this.nextHistoryPidGen;
+        if (closedWid > 0) {
+            PreviewManager.recordClosedWindow(h, closedWid);
+        }
+        h.retired = hadVisited;
+        return { retired: hadVisited, superseded: false };
     }
     /**
      * Drops streams that are no longer wanted (or wanted with another policy)
@@ -483,6 +880,9 @@ class PreviewManager {
             if (this.outdated(s, wanted.get(key))) {
                 this.streams.delete(key);
                 this.policies.delete(key);
+                this.streamWindowIds.delete(s.streamId);
+                this.streamPidGens.delete(s.streamId);
+                this.pendingRetargetWindowIds.delete(s.streamId);
                 this.pendingStops.push(s.streamId);
                 changed = true;
             }
@@ -498,10 +898,20 @@ class PreviewManager {
      * and root).
      */
     outdated(s, d) {
-        return (!d ||
+        if (!d ||
             d.policyJson !== this.policies.get(s.key) ||
             d.target.actorId !== s.actorId ||
-            this.rootOf(d.target.actorId) !== s.root);
+            this.rootOf(d.target.actorId) !== s.root) {
+            return true;
+        }
+        if (s.mode === 'window' && (s.pid ?? 0) > 0) {
+            const wantedPid = positiveWindowId(d.target.pid) ||
+                this.activeHistoryPid(d.target.actorId, d.target.appId);
+            if (wantedPid > 0 && wantedPid !== s.pid) {
+                return true;
+            }
+        }
+        return false;
     }
     /** The root conversation of an agent ('' if unknown). */
     rootOf(actorId) {
@@ -534,7 +944,6 @@ class PreviewManager {
             await this.helper.call('preview_stop', { stream_id: id }, STOP_TIMEOUT_MS);
         }
         const want = this.desired();
-        const wanted = new Map(want.map((d) => [d.key, d]));
         // Stop what is no longer wanted, or was started with another policy or
         // for another agent.
         const pruneExitGen = this.helperExitGen;
@@ -542,24 +951,43 @@ class PreviewManager {
             if (this.helperExitGen !== pruneExitGen) {
                 break;
             }
-            if (this.outdated(s, wanted.get(key))) {
+            if (this.streams.get(key) !== s) {
+                continue;
+            }
+            const cur = this.desired().find((x) => x.key === key);
+            if (this.outdated(s, cur)) {
                 await this.stopStream(s);
             }
         }
         // The agent moved to another window of the same app: retarget in place
-        // (same stream id and slot), never stop + start.
+        // (same stream id and slot), never stop + start. Re-read `desired()` on
+        // each iteration so an update during a prior await never passes a stale
+        // `windowId` into `retargetStream` under a newer PID generation.
         for (const d of want) {
+            if (this.stopped || this.helperExitGen !== pruneExitGen) {
+                break;
+            }
             const s = this.streams.get(d.key);
-            const wid = d.target.windowId ?? 0;
-            if (s && s.mode === 'window' && wid && wid !== s.targetWindowId) {
-                if (this.streamWindowIds.get(s.streamId) === wid) {
-                    // Already streaming this window (e.g. returning from a transient
-                    // child popup that stayed on its parent window, or first op matching
-                    // the helper's default preview_start window): skip no-op retarget.
-                    s.targetWindowId = wid;
-                }
-                else {
-                    await this.retargetStream(s, wid);
+            if (!s || s.mode !== 'window') {
+                continue;
+            }
+            const cur = this.desired().find((x) => x.key === d.key);
+            if (!cur || this.outdated(s, cur)) {
+                continue;
+            }
+            const wid = positiveWindowId(cur.target.windowId);
+            if (wid) {
+                const pidGenMatches = this.streamMatchesHistoryPidGen(s);
+                if (wid !== s.targetWindowId || !pidGenMatches) {
+                    if (pidGenMatches && this.streamWindowIds.get(s.streamId) === wid) {
+                        // Already streaming this window (e.g. returning from a transient
+                        // child popup that stayed on its parent window, or first op matching
+                        // the helper's default preview_start window): skip no-op retarget.
+                        s.targetWindowId = wid;
+                    }
+                    else {
+                        await this.retargetStream(s, wid);
+                    }
                 }
             }
         }
@@ -971,8 +1399,7 @@ class PreviewManager {
     async startStream(d, slot, budget) {
         const t = d.target;
         const startGen = Math.max(this.requiredConfigGen, this.nextConfigGen);
-        const args = {
-            mode: t.mode,
+        const baseArgs = {
             max_fps: budget.fps,
             max_long_edge_px: budget.longEdgePx,
             ...(budget.maxBitrateBps < exports.PREVIEW_MAX_BITRATE_BPS
@@ -980,30 +1407,123 @@ class PreviewManager {
                 : {}),
             ...(budget.maxH264Level > 0 ? { max_h264_level: budget.maxH264Level } : {}),
             actor: { id: t.actorId },
+            // PreviewTarget.policyArgs is still Record<string, unknown> in untouched
+            // desktopHelperDriver.ts (PreviewTargetTracker.record always requires
+            // allowed_bundle_ids); narrow it in Phase 1a-3 (t-214891).
             ...t.policyArgs,
         };
-        if (t.mode === 'window') {
-            args['app'] = t.appId;
-            if (t.windowId) {
-                args['window_id'] = t.windowId;
-            }
-        }
+        const hKey = t.mode === 'window' ? PreviewManager.historyKey(t.actorId, t.appId) : '';
         const startExitGen = this.helperExitGen;
+        const startRoot = this.rootOf(t.actorId);
+        const startPidGen = t.mode === 'window' ? this.windowHistories.get(hKey)?.pidGen : undefined;
+        const startWantedPid = t.mode === 'window'
+            ? positiveWindowId(t.pid) || this.activeHistoryPid(t.actorId, t.appId)
+            : 0;
         this.startsInFlight += 1;
-        let r;
+        let r = {
+            ok: false,
+            error: 'preview_start skipped',
+        };
+        let activeWid = t.mode === 'window' ? positiveWindowId(t.windowId) : 0;
+        let lastFailedWid = 0;
+        const triedWids = new Set();
+        let exhaustedWindowRetries = false;
+        let abortedRetry = false;
+        let retiredOnGone = false;
+        let markedRetired = false;
         try {
-            r = await this.helper.call('preview_start', args, START_TIMEOUT_MS);
-            if (!r.ok &&
-                args['window_id'] !== undefined &&
-                this.helperExitGen === startExitGen) {
+            const maxAttempts = t.mode === 'window' ? MAX_FALLBACK_POPS_PER_CYCLE + 1 : 1;
+            for (let attempt = 0; attempt < maxAttempts; attempt++) {
+                if (this.stopped ||
+                    this.helperExitGen !== startExitGen ||
+                    (attempt === 0 && this.pendingStops.length > 0)) {
+                    abortedRetry = true;
+                    break;
+                }
+                const cur = this.desired().find((x) => x.key === d.key);
+                const curH = t.mode === 'window' ? this.windowHistories.get(hKey) : undefined;
+                const expectedWid = t.mode === 'window'
+                    ? attempt === 0
+                        ? positiveWindowId(t.windowId)
+                        : (curH?.stack[curH.stack.length - 1] ?? 0)
+                    : 0;
+                if (!cur ||
+                    cur.policyJson !== d.policyJson ||
+                    cur.target.actorId !== t.actorId ||
+                    this.rootOf(t.actorId) !== startRoot ||
+                    (t.mode === 'window' &&
+                        (positiveWindowId(cur.target.pid) !== positiveWindowId(t.pid) ||
+                            (attempt === 0
+                                ? positiveWindowId(cur.target.windowId) !== expectedWid
+                                : expectedWid > 0 &&
+                                    positiveWindowId(cur.target.windowId) !== expectedWid) ||
+                            (startPidGen !== undefined &&
+                                (curH === undefined || curH.pidGen !== startPidGen)) ||
+                            (startPidGen === undefined && curH !== undefined)))) {
+                    abortedRetry = true;
+                    break;
+                }
+                if (t.mode === 'window') {
+                    const h = this.windowHistories.get(hKey);
+                    if (h?.retired) {
+                        retiredOnGone = true;
+                        break;
+                    }
+                    if (attempt > 0) {
+                        activeWid = h?.stack[h.stack.length - 1] ?? 0;
+                        if (activeWid <= 0) {
+                            retiredOnGone = true;
+                            break;
+                        }
+                    }
+                }
+                const sentWid = t.mode === 'window' && activeWid > 0 ? activeWid : 0;
+                if (sentWid > 0) {
+                    triedWids.add(sentWid);
+                }
+                const attemptArgs = t.mode === 'window'
+                    ? {
+                        mode: 'window',
+                        ...baseArgs,
+                        app: t.appId,
+                        ...(sentWid > 0 ? { window_id: sentWid } : {}),
+                    }
+                    : { mode: 'display', ...baseArgs };
+                r = await this.helper.call('preview_start', attemptArgs, START_TIMEOUT_MS);
+                if (this.helperExitGen !== startExitGen) {
+                    break;
+                }
+                if (r.ok || t.mode !== 'window' || sentWid <= 0) {
+                    break;
+                }
                 if (/window_app_mismatch/.test(r.error ?? '')) {
                     // The helper says that window is another app's: the host's window
                     // tracking is wrong (it must never cross agents or apps).
-                    this.log(`[DesktopHost] BUG preview_start ${d.key} window_id ${String(args['window_id'])} is not a window of that app: ${r.error ?? ''}`);
+                    this.log(`[DesktopHost] BUG preview_start ${d.key} window_id ${String(sentWid)} is not a window of that app: ${r.error ?? ''}`);
                 }
-                // That window is gone (closed since the agent's call): the app's.
-                delete args['window_id'];
-                r = await this.helper.call('preview_start', args, START_TIMEOUT_MS);
+                if (!isWindowGonePreviewError(r)) {
+                    break;
+                }
+                const postH = this.windowHistories.get(hKey);
+                if (startPidGen !== undefined &&
+                    (postH === undefined || postH.pidGen !== startPidGen)) {
+                    abortedRetry = true;
+                    break;
+                }
+                lastFailedWid = sentWid;
+                // Pop the closed window from the agent-visited stack and fall back
+                // ONLY to a prior agent-visited window; never strip window_id to 0.
+                const { nextWid, newlyRetired } = this.popVisitedWindow(t.actorId, t.appId, sentWid);
+                if (newlyRetired) {
+                    markedRetired = true;
+                }
+                if (nextWid <= 0) {
+                    retiredOnGone = true;
+                    break;
+                }
+                if (attempt + 1 >= maxAttempts) {
+                    exhaustedWindowRetries = true;
+                }
             }
         }
         finally {
@@ -1017,9 +1537,63 @@ class PreviewManager {
             this.schedule();
             return;
         }
+        if (!r.ok &&
+            !retiredOnGone &&
+            !this.stopped &&
+            exhaustedWindowRetries &&
+            lastFailedWid > 0 &&
+            t.mode === 'window' &&
+            isWindowGonePreviewError(r)) {
+            // Retry-loop guard exhausted with no untried window queued: retire cleanly.
+            const h = this.windowHistories.get(hKey);
+            const hasUntried = h !== undefined && h.stack.some((w) => !triedWids.has(w));
+            if (h &&
+                !h.retired &&
+                !hasUntried &&
+                (startPidGen === undefined || h.pidGen === startPidGen)) {
+                if (this.markWindowHistoryRetired(t.actorId, t.appId, lastFailedWid)) {
+                    markedRetired = true;
+                }
+                retiredOnGone = true;
+            }
+            else if (hasUntried) {
+                if (this.startsInFlight === 0) {
+                    this.pendingStateEvents.clear();
+                }
+                this.schedule();
+                return;
+            }
+        }
+        if (abortedRetry) {
+            if (this.startsInFlight === 0) {
+                this.pendingStateEvents.clear();
+            }
+            this.schedule();
+            return;
+        }
+        if (retiredOnGone) {
+            if (this.startsInFlight === 0) {
+                this.pendingStateEvents.clear();
+            }
+            this.retryAfter.delete(d.key);
+            this.lastRefusal.delete(d.key);
+            this.emitStreams();
+            if (markedRetired) {
+                this.schedule();
+            }
+            return;
+        }
         if (!r.ok || typeof r['stream_id'] !== 'string' || !r['stream_id']) {
             if (this.startsInFlight === 0) {
                 this.pendingStateEvents.clear();
+            }
+            if (t.mode === 'window' && activeWid <= 0) {
+                const curH = this.windowHistories.get(hKey);
+                if (curH && !curH.retired && curH.stack.length > 0) {
+                    this.retryAfter.delete(d.key);
+                    this.schedule();
+                    return;
+                }
             }
             this.retryAfter.set(d.key, this.now() + exports.PREVIEW_RETRY_MS);
             // Retried every PREVIEW_RETRY_MS: log a refusal once, until it changes
@@ -1050,13 +1624,18 @@ class PreviewManager {
             // Not 'live' before a frame says so: the helper's gate holds the first
             // frames black (PREVIEW_HOLD_FRAMES), and a static window may send none.
             state: initialMinimized ? 'minimized' : 'redacted',
-            targetWindowId: t.mode === 'window' ? (t.windowId ?? 0) : 0,
+            targetWindowId: t.mode === 'window' ? activeWid : 0,
             budget: PreviewManager.toStreamBudget(budget),
             configGen: startGen,
             ackedConfigGen: startGen,
         };
         if (s.state === 'redacted') {
             s.redactReason = initialRedactReason;
+        }
+        const requestedWid = s.mode === 'window' ? (s.targetWindowId ?? 0) : 0;
+        const resolvedPid = s.mode === 'window' ? positiveWindowId(r['pid']) : 0;
+        if (resolvedPid > 0) {
+            s.pid = resolvedPid;
         }
         const w = (0, frames_1.frameWindowOf)(r['window']);
         if (w) {
@@ -1068,15 +1647,80 @@ class PreviewManager {
             this.pendingStateEvents.clear();
         }
         const still = this.desired().find((x) => x.key === d.key);
-        if (this.stopped ||
+        const curHist = s.mode === 'window' ? this.windowHistories.get(hKey) : undefined;
+        const pidGenSuperseded = startPidGen !== undefined &&
+            curHist !== undefined &&
+            curHist.pidGen !== startPidGen;
+        const stillTargetPid = still && s.mode === 'window' ? positiveWindowId(still.target.pid) : 0;
+        const stillWantedPid = still && s.mode === 'window'
+            ? stillTargetPid || this.activeHistoryPid(t.actorId, t.appId)
+            : 0;
+        const adoptPidlessWindowPid = !pidGenSuperseded &&
+            s.mode === 'window' &&
+            resolvedPid > 0 &&
+            stillWantedPid > 0 &&
+            resolvedPid !== stillWantedPid &&
+            stillWantedPid === startWantedPid &&
+            stillTargetPid === 0 &&
+            requestedWid > 0;
+        const pidMismatch = resolvedPid > 0 &&
+            stillWantedPid > 0 &&
+            resolvedPid !== stillWantedPid &&
+            !adoptPidlessWindowPid;
+        const pidSuperseded = pidGenSuperseded || pidMismatch;
+        const otherChanged = this.stopped ||
             !still ||
             still.policyJson !== d.policyJson ||
             still.target.actorId !== t.actorId ||
-            this.rootOf(t.actorId) !== s.root) {
-            // Things changed while it started.
+            this.rootOf(t.actorId) !== s.root;
+        if (otherChanged || pidSuperseded) {
+            // Things changed while it started (never mutate windowHistories). Retry
+            // immediately only when `pidGen` or wanted PID moved in flight; back off
+            // by `PREVIEW_RETRY_MS` when `stillWantedPid === startWantedPid` so a
+            // stale-PID target or dual-instance bundle mismatch never spins.
             await this.helper.call('preview_stop', { stream_id: s.streamId }, STOP_TIMEOUT_MS);
+            if (!otherChanged &&
+                !pidGenSuperseded &&
+                stillWantedPid === startWantedPid) {
+                const post = !this.stopped
+                    ? this.desired().find((x) => x.key === d.key)
+                    : undefined;
+                const postHist = s.mode === 'window' ? this.windowHistories.get(hKey) : undefined;
+                const postPidGenChanged = startPidGen !== undefined &&
+                    postHist !== undefined &&
+                    postHist.pidGen !== startPidGen;
+                const postWantedPid = post && s.mode === 'window'
+                    ? positiveWindowId(post.target.pid) ||
+                        this.activeHistoryPid(t.actorId, t.appId)
+                    : 0;
+                if (!postPidGenChanged &&
+                    post &&
+                    post.policyJson === d.policyJson &&
+                    post.target.actorId === t.actorId &&
+                    this.rootOf(t.actorId) === s.root &&
+                    postWantedPid === startWantedPid) {
+                    this.retryAfter.set(d.key, this.now() + exports.PREVIEW_RETRY_MS);
+                }
+            }
             this.schedule();
             return;
+        }
+        let needsRetargetToNewerTop = false;
+        if (s.mode === 'window') {
+            const resolvedWid = positiveWindowId(w?.windowId) || positiveWindowId(requestedWid);
+            this.recordResolvedWindow(s.actorId, s.appId, resolvedWid, resolvedPid, requestedWid, startPidGen, adoptPidlessWindowPid);
+            if (s.targetWindowId === 0 && resolvedWid > 0) {
+                s.targetWindowId = resolvedWid;
+            }
+            const regHist = this.windowHistories.get(hKey);
+            const regPidGen = regHist?.pidGen ?? startPidGen;
+            if (regPidGen !== undefined) {
+                this.streamPidGens.set(s.streamId, regPidGen);
+            }
+            const topWid = regHist?.stack[regHist.stack.length - 1] ?? 0;
+            if (topWid > 0 && topWid !== (s.targetWindowId ?? 0)) {
+                needsRetargetToNewerTop = true;
+            }
         }
         this.streams.set(d.key, s);
         this.policies.set(d.key, d.policyJson);
@@ -1107,6 +1751,9 @@ class PreviewManager {
         // Its first IDR may have arrived before it was registered (and been
         // dropped): ask for another rather than wait for the 2 s cadence.
         void this.helper.call('preview_keyframe', { stream_id: s.streamId }, STOP_TIMEOUT_MS);
+        if (needsRetargetToNewerTop) {
+            this.schedule();
+        }
     }
     /** Whether the user is in control of a stream's agent now. */
     userControlOf(s) {
@@ -1168,32 +1815,160 @@ class PreviewManager {
         }
     }
     async retargetStream(s, windowId) {
+        const hKey = PreviewManager.historyKey(s.actorId, s.appId);
         const prevWindow = s.window;
-        // Asked once per target change, whatever the reply (no retry storm).
-        s.targetWindowId = windowId;
-        // The old window's bounds no longer describe what the stream shows.
-        delete s.window;
-        const r = await this.helper.call('preview_retarget', { stream_id: s.streamId, window_id: windowId }, START_TIMEOUT_MS);
-        if (this.streams.get(s.key) !== s) {
-            return; // stopped meanwhile
-        }
-        if (!r.ok) {
-            this.streamWindowIds.delete(s.streamId);
+        const prevStreamedWid = this.streamWindowIds.get(s.streamId) ?? 0;
+        const restoreStreamedTarget = () => {
+            this.pendingRetargetWindowIds.delete(s.streamId);
+            const curWid = this.streamWindowIds.get(s.streamId) ?? prevStreamedWid;
+            s.targetWindowId = curWid;
+            if (curWid > 0 && prevWindow) {
+                s.window = prevWindow;
+            }
+        };
+        let targetWid = windowId;
+        let lastFailedWid = 0;
+        let lastAttemptPidGen;
+        const triedWids = new Set();
+        let r = { ok: false };
+        for (let attempt = 0; attempt <= MAX_FALLBACK_POPS_PER_CYCLE; attempt++) {
+            if (attempt > 0) {
+                const cur = !this.stopped
+                    ? this.desired().find((x) => x.key === s.key)
+                    : undefined;
+                if (!cur || this.outdated(s, cur)) {
+                    restoreStreamedTarget();
+                    this.schedule();
+                    return;
+                }
+            }
+            lastAttemptPidGen = this.windowHistories.get(hKey)?.pidGen;
+            // Asked once per target change, whatever the reply (no retry storm).
+            s.targetWindowId = targetWid;
+            triedWids.add(targetWid);
+            this.pendingRetargetWindowIds.set(s.streamId, targetWid);
+            // The old window's bounds no longer describe what the stream shows.
+            delete s.window;
+            r = await this.helper.call('preview_retarget', { stream_id: s.streamId, window_id: targetWid }, START_TIMEOUT_MS);
+            if (this.streams.get(s.key) !== s) {
+                this.pendingRetargetWindowIds.delete(s.streamId);
+                return; // stopped meanwhile
+            }
+            if (r.ok) {
+                break;
+            }
             const bug = /window_app_mismatch/.test(r.error ?? '') ? 'BUG ' : '';
             this.log(`[DesktopHost] ${bug}preview_retarget ${s.key} refused: ${r.error_code ?? ''} ${r.error ?? ''}`);
+            const curH = this.windowHistories.get(hKey);
+            const pidGenSuperseded = lastAttemptPidGen !== undefined &&
+                curH !== undefined &&
+                curH.pidGen !== lastAttemptPidGen;
+            if (!isWindowGonePreviewError(r)) {
+                this.pendingRetargetWindowIds.delete(s.streamId);
+                if (pidGenSuperseded) {
+                    restoreStreamedTarget();
+                    this.schedule();
+                }
+                else {
+                    this.streamWindowIds.delete(s.streamId);
+                }
+                return;
+            }
+            if (pidGenSuperseded) {
+                restoreStreamedTarget();
+                this.schedule();
+                return;
+            }
+            lastFailedWid = targetWid;
+            const { nextWid } = this.popVisitedWindow(s.actorId, s.appId, targetWid);
+            if (nextWid <= 0) {
+                this.pendingRetargetWindowIds.delete(s.streamId);
+                await this.stopStream(s);
+                this.schedule();
+                return;
+            }
+            const streamGen = this.streamPidGens.get(s.streamId);
+            if (this.streamWindowIds.get(s.streamId) === nextWid &&
+                (lastAttemptPidGen === undefined ||
+                    streamGen === undefined ||
+                    streamGen === lastAttemptPidGen)) {
+                // Still streaming the valid prior agent-visited window: stay on it cleanly.
+                this.pendingRetargetWindowIds.delete(s.streamId);
+                s.targetWindowId = nextWid;
+                if (prevWindow) {
+                    s.window = prevWindow;
+                }
+                this.emitStreams();
+                return;
+            }
+            if (attempt < MAX_FALLBACK_POPS_PER_CYCLE) {
+                targetWid = nextWid;
+            }
+        }
+        if (!r.ok) {
+            this.pendingRetargetWindowIds.delete(s.streamId);
+            if (isWindowGonePreviewError(r)) {
+                const curH = this.windowHistories.get(hKey);
+                const pidGenSuperseded = lastAttemptPidGen !== undefined &&
+                    curH !== undefined &&
+                    curH.pidGen !== lastAttemptPidGen;
+                if (pidGenSuperseded) {
+                    restoreStreamedTarget();
+                    this.schedule();
+                    return;
+                }
+                const hasUntried = curH !== undefined && curH.stack.some((w) => !triedWids.has(w));
+                if (hasUntried) {
+                    restoreStreamedTarget();
+                    this.schedule();
+                    return;
+                }
+                this.streamWindowIds.delete(s.streamId);
+                const newlyRetired = lastFailedWid > 0
+                    ? this.markWindowHistoryRetired(s.actorId, s.appId, lastFailedWid)
+                    : false;
+                await this.stopStream(s);
+                if (newlyRetired) {
+                    this.schedule();
+                }
+            }
+            else {
+                this.streamWindowIds.delete(s.streamId);
+            }
             return;
         }
         const w = (0, frames_1.frameWindowOf)(r['window']);
         const resolvedWid = positiveWindowId(r['window_id']) ||
             positiveWindowId(w?.windowId) ||
-            windowId;
+            targetWid;
+        const resolvedPid = positiveWindowId(r['pid']);
+        if (resolvedPid > 0) {
+            s.pid = resolvedPid;
+        }
+        if (lastAttemptPidGen !== undefined) {
+            this.streamPidGens.set(s.streamId, lastAttemptPidGen);
+        }
         this.streamWindowIds.set(s.streamId, resolvedWid);
+        if (r['kept_current'] === true) {
+            this.pendingRetargetWindowIds.delete(s.streamId);
+        }
+        else {
+            this.pendingRetargetWindowIds.set(s.streamId, resolvedWid);
+        }
+        this.recordResolvedWindow(s.actorId, s.appId, resolvedWid, resolvedPid, targetWid, lastAttemptPidGen);
+        const postH = this.windowHistories.get(hKey);
+        const postPidGenChanged = lastAttemptPidGen !== undefined &&
+            postH !== undefined &&
+            postH.pidGen !== lastAttemptPidGen;
         if (r['kept_current'] === true) {
             // Transient child/auxiliary popup resolved back to the already-streaming
             // parent window: keep live state, gate, userControl, and geometry intact.
             const kept = s.window ?? w ?? prevWindow;
             if (kept) {
                 s.window = kept;
+            }
+            if (postPidGenChanged) {
+                this.schedule();
             }
             return;
         }
@@ -1218,12 +1993,17 @@ class PreviewManager {
             s.window = w;
         }
         this.emitStreams();
+        if (postPidGenChanged) {
+            this.schedule();
+        }
         void this.helper.call('preview_keyframe', { stream_id: s.streamId }, STOP_TIMEOUT_MS);
     }
     async stopStream(s) {
         this.streams.delete(s.key);
         this.policies.delete(s.key);
         this.streamWindowIds.delete(s.streamId);
+        this.streamPidGens.delete(s.streamId);
+        this.pendingRetargetWindowIds.delete(s.streamId);
         this.emitStreams();
         await this.helper.call('preview_stop', { stream_id: s.streamId }, STOP_TIMEOUT_MS);
     }
@@ -1292,7 +2072,24 @@ class PreviewManager {
             if (s.mode === 'window') {
                 const wid = positiveWindowId(r.window.windowId);
                 if (wid) {
-                    this.streamWindowIds.set(s.streamId, wid);
+                    const pendingWid = this.pendingRetargetWindowIds.get(s.streamId);
+                    if (pendingWid === undefined || wid === pendingWid) {
+                        this.pendingRetargetWindowIds.delete(s.streamId);
+                        this.streamWindowIds.set(s.streamId, wid);
+                    }
+                    // Only cold `window_id=0` starts resolve history from frames;
+                    // `preview_start` and `preview_retarget` replies own auxiliary
+                    // aliasing so trailing frames from a prior primary window never
+                    // alias a newly targeted window as its child.
+                    if ((s.targetWindowId ?? 0) === 0) {
+                        this.recordResolvedWindow(s.actorId, s.appId, wid, positiveWindowId(s.pid), 0, this.streamPidGens.get(s.streamId));
+                        s.targetWindowId = wid;
+                        const h = this.windowHistories.get(PreviewManager.historyKey(s.actorId, s.appId));
+                        const topWid = h?.stack[h.stack.length - 1] ?? 0;
+                        if (topWid > 0 && topWid !== wid) {
+                            this.schedule();
+                        }
+                    }
                 }
             }
         }
@@ -1311,6 +2108,98 @@ class PreviewManager {
             }
         }
         this.sink.onFrame(s, r);
+    }
+    onStreamHealth(m) {
+        if (this.stopped) {
+            return;
+        }
+        const rawId = m['stream_id'];
+        if (typeof rawId !== 'string' || rawId.length === 0 || rawId.length > 256) {
+            return;
+        }
+        if (!this.byStreamId(rawId)) {
+            return;
+        }
+        const code = (0, protocol_1.parseStreamHealthCode)(m['code']);
+        const state = (0, protocol_1.parseStreamHealthState)(m['state']);
+        if (!code || !state) {
+            return;
+        }
+        const ev = {
+            streamId: rawId,
+            code,
+            state,
+            source: 'helper',
+            tsMs: this.now(),
+        };
+        if (typeof m['occ_pct'] === 'number' && Number.isFinite(m['occ_pct'])) {
+            ev.occPct = Math.max(0, Math.min(100, Math.round(m['occ_pct'])));
+        }
+        if (typeof m['real_change_fps'] === 'number' &&
+            Number.isFinite(m['real_change_fps']) &&
+            m['real_change_fps'] >= 0) {
+            ev.realChangeFps = m['real_change_fps'];
+        }
+        if (typeof m['last_content_change_ms'] === 'number' &&
+            Number.isFinite(m['last_content_change_ms']) &&
+            m['last_content_change_ms'] >= 0) {
+            ev.lastContentChangeMs = m['last_content_change_ms'];
+        }
+        if (typeof m['reason'] === 'string' && m['reason'].length > 0) {
+            const cleaned = m['reason']
+                .replace(/[^\x20-\x7e]+/g, ' ')
+                .trim()
+                .slice(0, 128);
+            if (cleaned.length > 0) {
+                ev.reason = cleaned;
+            }
+        }
+        if (typeof m['attempt'] === 'number' &&
+            Number.isFinite(m['attempt']) &&
+            m['attempt'] >= 1) {
+            ev.attempt = Math.trunc(m['attempt']);
+        }
+        if (typeof m['retry_ms'] === 'number' &&
+            Number.isFinite(m['retry_ms']) &&
+            m['retry_ms'] >= 0) {
+            ev.retryMs = Math.round(m['retry_ms']);
+        }
+        const recoveredFrom = (0, protocol_1.parseStreamHealthCode)(m['recovered_from']);
+        if (recoveredFrom) {
+            ev.recoveredFrom = recoveredFrom;
+        }
+        if (typeof m['window_id'] === 'number' &&
+            Number.isFinite(m['window_id']) &&
+            m['window_id'] >= 0) {
+            ev.windowId = Math.trunc(m['window_id']);
+        }
+        if (typeof m['bundle_id'] === 'string' &&
+            m['bundle_id'].length > 0 &&
+            m['bundle_id'].length <= 256) {
+            ev.bundleId = m['bundle_id'];
+        }
+        this.log(`[DesktopHost] stream_health source=helper stream=${ev.streamId} code=${ev.code} state=${ev.state}` +
+            (ev.occPct !== undefined ? ` occ_pct=${ev.occPct}` : '') +
+            (ev.realChangeFps !== undefined
+                ? ` real_change_fps=${ev.realChangeFps}`
+                : '') +
+            (ev.attempt !== undefined ? ` attempt=${ev.attempt}` : '') +
+            (ev.retryMs !== undefined ? ` retry_ms=${ev.retryMs}` : '') +
+            (ev.reason ? ` reason=${ev.reason}` : ''));
+        this.sink.onStreamHealth?.(ev);
+    }
+    onStreamHealthReset(m) {
+        if (this.stopped) {
+            return;
+        }
+        const rawId = m['stream_id'];
+        if (typeof rawId !== 'string' || rawId.length === 0 || rawId.length > 256) {
+            return;
+        }
+        if (!this.byStreamId(rawId)) {
+            return;
+        }
+        this.sink.onStreamHealthReset?.(rawId);
     }
     onState(m) {
         const rawId = m['stream_id'];
@@ -1331,10 +2220,47 @@ class PreviewManager {
         }
         const state = m['state'];
         if (state === 'ended') {
-            this.log(`[DesktopHost] preview ${s.key} ended: ${String(m['reason'] ?? '')}`);
+            const reason = typeof m['reason'] === 'string' ? m['reason'] : '';
+            this.log(`[DesktopHost] preview ${s.key} ended: ${reason}`);
             this.streams.delete(s.key);
             this.policies.delete(s.key);
-            this.retryAfter.set(s.key, this.now() + exports.PREVIEW_RETRY_MS);
+            const closedWid = positiveWindowId(m['window_id']) ||
+                this.streamWindowIds.get(s.streamId) ||
+                s.targetWindowId ||
+                positiveWindowId(s.window?.windowId);
+            const streamPid = s.mode === 'window' ? positiveWindowId(s.pid) : 0;
+            const streamPidGen = s.mode === 'window' ? this.streamPidGens.get(s.streamId) : undefined;
+            let shouldRetryLater = true;
+            if (s.mode === 'window') {
+                if (isAppTerminatedPreviewReason(reason)) {
+                    const exitRes = this.clearWindowHistoryOnAppExit(s.actorId, s.appId, closedWid, streamPid, streamPidGen);
+                    if (exitRes.superseded) {
+                        this.retryAfter.delete(s.key);
+                        shouldRetryLater = false;
+                    }
+                    else if (exitRes.retired) {
+                        shouldRetryLater = false;
+                    }
+                }
+                else if (isWindowClosedPreviewReason(reason)) {
+                    const h = this.windowHistories.get(PreviewManager.historyKey(s.actorId, s.appId));
+                    if (PreviewManager.isSupersededStream(h, streamPid, streamPidGen)) {
+                        this.retryAfter.delete(s.key);
+                        shouldRetryLater = false;
+                    }
+                    else {
+                        const { nextWid } = this.popVisitedWindow(s.actorId, s.appId, closedWid);
+                        if (nextWid > 0) {
+                            // Fall back immediately to the prior agent-visited window.
+                            this.retryAfter.delete(s.key);
+                        }
+                        shouldRetryLater = false;
+                    }
+                }
+            }
+            if (shouldRetryLater) {
+                this.retryAfter.set(s.key, this.now() + exports.PREVIEW_RETRY_MS);
+            }
             this.emitStreams();
             this.schedule();
             return;
@@ -1386,6 +2312,16 @@ class PreviewManager {
         for (const id of [...this.streamWindowIds.keys()]) {
             if (!live.has(id)) {
                 this.streamWindowIds.delete(id);
+            }
+        }
+        for (const id of [...this.streamPidGens.keys()]) {
+            if (!live.has(id)) {
+                this.streamPidGens.delete(id);
+            }
+        }
+        for (const id of [...this.pendingRetargetWindowIds.keys()]) {
+            if (!live.has(id)) {
+                this.pendingRetargetWindowIds.delete(id);
             }
         }
         for (const id of [...this.ackedBudgets.keys()]) {

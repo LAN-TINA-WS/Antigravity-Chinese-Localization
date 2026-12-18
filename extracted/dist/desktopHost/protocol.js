@@ -10,10 +10,12 @@
  * is dropped.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.REDACT_POLICY = exports.REDACT_STARTING = exports.FRAME_META_MIN_INTERVAL_MS = exports.H264_CLOCK_RATE = exports.H264_PAYLOAD_TYPE = exports.VIDEO_SLOTS = exports.MAX_VIDEO_SLOTS = exports.DEFAULT_VIDEO_SLOTS = exports.MAX_DC_MESSAGE_BYTES = exports.PROTOCOL_V = exports.DC_LABEL = void 0;
+exports.REDACT_POLICY = exports.REDACT_STARTING = exports.STREAM_HEALTH_CODES = exports.FRAME_META_MIN_INTERVAL_MS = exports.H264_CLOCK_RATE = exports.H264_PAYLOAD_TYPE = exports.VIDEO_SLOTS = exports.MAX_VIDEO_SLOTS = exports.DEFAULT_VIDEO_SLOTS = exports.MAX_DC_MESSAGE_BYTES = exports.PROTOCOL_V = exports.DC_LABEL = void 0;
 exports.clampVideoSlots = clampVideoSlots;
 exports.videoMids = videoMids;
 exports.slotMid = slotMid;
+exports.parseStreamHealthCode = parseStreamHealthCode;
+exports.parseStreamHealthState = parseStreamHealthState;
 exports.encodeHostMessage = encodeHostMessage;
 exports.frameMeta = frameMeta;
 exports.isActorId = isActorId;
@@ -70,6 +72,24 @@ exports.H264_CLOCK_RATE = 90000;
 exports.FRAME_META_MIN_INTERVAL_MS = 200;
 function slotMid(slot) {
     return `v${slot}`;
+}
+exports.STREAM_HEALTH_CODES = new Set([
+    'HEALTHY',
+    'E1_SOURCE_OCCLUDED_FROZEN',
+    'E2_CAPTURE_DROPPED',
+    'E3_TRANSPORT_STALLED',
+    'E4_RENDERER_FROZEN',
+    'HIGH_LAG',
+]);
+function parseStreamHealthCode(v) {
+    return typeof v === 'string' && exports.STREAM_HEALTH_CODES.has(v)
+        ? v
+        : undefined;
+}
+function parseStreamHealthState(v) {
+    return v === 'healthy' || v === 'degraded' || v === 'recovering'
+        ? v
+        : undefined;
 }
 /**
  * Why a stream is black (state 'redacted'): 'starting' is the helper's

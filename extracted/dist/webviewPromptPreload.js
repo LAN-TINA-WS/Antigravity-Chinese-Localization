@@ -9,6 +9,8 @@ const electron_1 = require("electron");
 exports.HUMAN_PROMPT_SYNC_CHANNEL = 'webview:human-prompt-sync';
 /** Symbol key registering the human fallback on an armed `GuestDialogController` prompt wrapper. */
 exports.SET_PROMPT_FALLBACK_SYMBOL_KEY = '__agy_set_prompt_fallback__';
+// Keep password-manager entries in sync with PROTECTED_PASSWORD_MANAGER_HOSTS
+// in ./guestFramePolicy (sandboxed preload cannot import local modules).
 const PROTECTED_IDP_EXACT_HOSTS = [
     'accounts.google.com',
     'myaccount.google.com',
@@ -17,6 +19,22 @@ const PROTECTED_IDP_EXACT_HOSTS = [
     'login.microsoftonline.com',
     'login.live.com',
     'appleid.apple.com',
+    '1password.ca',
+    '1password.com',
+    '1password.eu',
+    'bitwarden.com',
+    'bitwarden.eu',
+    'dashlane.com',
+    'govcloud.keepersecurity.us',
+    'keepersecurity.ca',
+    'keepersecurity.com',
+    'keepersecurity.com.au',
+    'keepersecurity.eu',
+    'keepersecurity.jp',
+    'lastpass.com',
+    'nordpass.com',
+    'pass.proton.me',
+    'passwords.google.com',
 ];
 const PROTECTED_IDP_WILDCARD_SUFFIXES = [
     '.okta.com',
