@@ -626,7 +626,8 @@ function translateMenu(menuItem) {
   if (typeof menuItem.label === 'string' && Object.prototype.hasOwnProperty.call(menuTranslationMap, menuItem.label)) {
     menuItem.label = menuTranslationMap[menuItem.label];
   }
-  if (menuItem.submenu) {
+  // “连接到 WSL”的子项均为本机发行版名称，重复翻译菜单时也要保留原名。
+  if (menuItem.submenu && menuItem.label !== menuTranslationMap['Connect to WSL']) {
     if (menuItem.submenu.items) {
       menuItem.submenu.items.forEach(translateMenu);
     } else if (Array.isArray(menuItem.submenu)) {

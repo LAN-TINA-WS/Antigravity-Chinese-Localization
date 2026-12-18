@@ -266,7 +266,7 @@ function escapeHtml(text) {
  * `title` and `text` are HTML.
  */
 function page(title, text) {
-    return ('<!doctype html><html lang="en"><head><meta charset="utf-8">' +
+    return ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">' +
         '<meta name="viewport" content="width=device-width, initial-scale=1">' +
         `<title>${title}</title><style>` +
         'html{color-scheme:light}' +

@@ -13,7 +13,7 @@ exports.getWizardHtml = getWizardHtml;
  */
 function getWizardHtml(iconBase64) {
     return `<!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

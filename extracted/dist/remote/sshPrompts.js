@@ -305,7 +305,7 @@ const cssVars = (tokens) => Object.entries(tokens)
 const FONT = "system-ui, -apple-system, 'Segoe UI', sans-serif";
 /** In the Hub's theme, not the OS's: the page has it as it first paints. */
 const page = (dark) => `<!doctype html>
-<html lang="en"${dark ? ' class="dark"' : ''}>
+<html lang="zh-CN"${dark ? ' class="dark"' : ''}>
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
