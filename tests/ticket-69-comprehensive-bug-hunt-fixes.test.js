@@ -223,6 +223,21 @@ function mockEl(tag, children = [], attrs = {}, classes = []) {
       check(`isActionPill/Quote 保护不绕过 ${label}`, shouldSkipNode(leaf), true);
     }
 
+    for (const marker of ['data-code', 'data-language', 'data-line', 'data-line-number']) {
+      const button = mockEl('button', [mockText('Settings')], { title: 'Settings', 'aria-label': 'Start Voice mode' });
+      const root = mockEl('div', [button], { [marker]: '', 'data-state': '' });
+      translateNode(root);
+      translateNode(button); // 属性更新时直接处理子节点，语音按钮也不能穿透代码区
+      check(`空值 ${marker} 保护正文和按钮属性`,
+        [button.textContent, button.getAttribute('title'), button.getAttribute('aria-label')],
+        ['Settings', 'Settings', 'Start Voice mode']);
+      root.removeAttribute(marker);
+      translateNode(root);
+      check(`移除 ${marker} 后普通 data-state 不阻止汉化`,
+        [button.textContent, button.getAttribute('title'), button.getAttribute('aria-label')],
+        ['设置', '设置', '开启语音模式']);
+    }
+
     // user-message-actions 内部嵌套 role="textbox" 不得绕过
     const tbSpan = mockEl('span', [mockText('Settings')]);
     const tbDiv = mockEl('div', [tbSpan], { role: 'textbox' });

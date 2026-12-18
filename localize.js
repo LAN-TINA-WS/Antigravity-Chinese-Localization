@@ -918,7 +918,8 @@ function translateMenu(menuItem) {
   if (typeof menuItem.label === 'string' && Object.prototype.hasOwnProperty.call(menuTranslationMap, menuItem.label)) {
     menuItem.label = menuTranslationMap[menuItem.label];
   }
-  if (menuItem.submenu) {
+  // “连接到 WSL”的子项均为本机发行版名称，重复翻译菜单时也要保留原名。
+  if (menuItem.submenu && menuItem.label !== menuTranslationMap['Connect to WSL']) {
     if (menuItem.submenu.items) {
       menuItem.submenu.items.forEach(translateMenu);
     } else if (Array.isArray(menuItem.submenu)) {
@@ -1435,6 +1436,7 @@ function translateContextLabel(lbl) {
   // 9.2. Localize dist/cablev2.js (Passkey 二维码弹窗与底部按钮)
   const cableV2Path = path.join(targetExtractDir, 'dist', 'cablev2.js');
   if (fs.existsSync(cableV2Path)) {
+    replaceInFile(cableV2Path, '<html lang="en"', '<html lang="zh-CN"');
     replaceInFile(cableV2Path, '<title>Passkeys</title>', '<title>通行密钥</title>');
     replaceInFile(cableV2Path, '<h1 class="sheet-title">Passkeys</h1>', '<h1 class="sheet-title">通行密钥</h1>');
     replaceInFile(cableV2Path, '<p class="mechanism-header">Use your phone or tablet</p>', '<p class="mechanism-header">使用你的手机或平板</p>');
@@ -1443,6 +1445,10 @@ function translateContextLabel(lbl) {
     replaceInFile(cableV2Path, "title: 'Passkeys',", "title: '通行密钥',");
     replaceInFile(cableV2Path, "modal?.updateStatus('Connecting to your device…');", "modal?.updateStatus('正在连接你的设备…');");
     replaceInFile(cableV2Path, "modal?.updateStatus('Verify on your device to continue…');", "modal?.updateStatus('请在你的设备上验证以继续…');");
+  }
+  const qrEncoderPath = path.join(targetExtractDir, 'dist', 'qrEncoder.js');
+  if (fs.existsSync(qrEncoderPath)) {
+    replaceInFile(qrEncoderPath, 'aria-label="Passkey QR code"', 'aria-label="通行密钥二维码"');
   }
 
   // 10. Localize dist/updater.js (Update Notifications, Dialogs & macOS Menu State Machine)
@@ -1517,6 +1523,7 @@ exports.updateActions = {
   // 11. Localize dist/ideInstall/wizardHtml.js (IDE Install Wizard Static Template)
   const wizardHtmlPath = path.join(targetExtractDir, 'dist', 'ideInstall', 'wizardHtml.js');
   if (fs.existsSync(wizardHtmlPath)) {
+    replaceInFile(wizardHtmlPath, '<html lang="en"', '<html lang="zh-CN"');
     replaceInFile(wizardHtmlPath, '<title>Welcome to Antigravity</title>', '<title>欢迎使用 Antigravity</title>');
     replaceInFile(wizardHtmlPath, 'Setting up…', '正在配置…');
     replaceInFile(wizardHtmlPath, '<h1>Welcome to the new Antigravity!</h1>', '<h1>欢迎使用全新 Antigravity！</h1>');
@@ -1593,6 +1600,7 @@ exports.updateActions = {
   // 14. Localize dist/remote/disconnectedPage.js (Remote SSH 断开/重连/重启过渡页；兼容 v2.39 BUTTON_LABELS 与 v2.40 BODY_BUTTON_LABELS)
   const disconnectedPagePath = path.join(targetExtractDir, 'dist', 'remote', 'disconnectedPage.js');
   if (fs.existsSync(disconnectedPagePath)) {
+    replaceInFile(disconnectedPagePath, '<html lang="en"', '<html lang="zh-CN"');
     const discContent = batchPatcher.read(disconnectedPagePath);
     if (discContent.includes('const BODY_BUTTON_LABELS = {')) {
       replaceInFile(
@@ -1675,6 +1683,7 @@ exports.updateActions = {
   // 15. Localize dist/remote/sshPrompts.js (Remote SSH 凭据、主机指纹与安全密钥弹窗)
   const sshPromptsPath = path.join(targetExtractDir, 'dist', 'remote', 'sshPrompts.js');
   if (fs.existsSync(sshPromptsPath)) {
+    replaceInFile(sshPromptsPath, '<html lang="en"', '<html lang="zh-CN"');
     replaceInFile(sshPromptsPath, "const TOUCH_TITLE = 'Touch your security key';", "const TOUCH_TITLE = '请轻触你的安全密钥';");
     replaceInFile(sshPromptsPath, "(who) => (isAccount(who) ? ['Password', who] : undefined),", "(who) => (isAccount(who) ? ['密码', who] : undefined),");
     replaceInFile(sshPromptsPath, "(who) => (isAccount(who) ? ['Current password', who] : undefined),", "(who) => (isAccount(who) ? ['当前密码', who] : undefined),");
@@ -1942,6 +1951,7 @@ exports.updateActions = {
   // 20. Localize dist/remote/signInCallback.js (SSH OAuth 浏览器本地回调页面)
   const signInCallbackPath = path.join(targetExtractDir, 'dist', 'remote', 'signInCallback.js');
   if (fs.existsSync(signInCallbackPath)) {
+    replaceInFile(signInCallbackPath, '<html lang="en"', '<html lang="zh-CN"');
     replaceInFile(signInCallbackPath, "const host = escapeHtml(opts.hostLabel ?? 'the SSH host');", "const host = escapeHtml(opts.hostLabel ?? 'SSH 主机');");
     replaceInFile(
       signInCallbackPath,
