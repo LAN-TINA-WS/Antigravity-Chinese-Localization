@@ -379,6 +379,20 @@ for (const [en, zh] of dynamicCases) {
   check('4-arg 媒体预览 aria-label（含标题与 N more）', imgExtra.getAttribute('aria-label'), '打开图片预览 2 / 4：diagram.png，还有 3 项');
   check('4-arg 视频预览 aria-label（无标题含 N more）', vidExtra.getAttribute('aria-label'), '打开视频预览 1 / 3，还有 2 项');
 
+  const openMediaBtn = mockEl('button');
+  for (const [label, expected] of [
+    ['Open image 2 of 4, 3 more', '打开图片 2 / 4，还有 3 项'],
+    ['Open video 1 of 3, 2 more', '打开视频 1 / 3，还有 2 项'],
+    ['Open image 2 of 4, diagram.png, 3 more', '打开图片 2 / 4：diagram.png，还有 3 项'],
+    ['Open video 1 of 3, demo, take 2.mp4, 2 more', '打开视频 1 / 3：demo, take 2.mp4，还有 2 项'],
+    ['Open image 1 of 2, 3 more.png', '打开图片 1 / 2：3 more.png'],
+    ['Open video 1 of 3', '打开视频 1 / 3'],
+  ]) {
+    openMediaBtn.setAttribute('aria-label', label);
+    translateNode(openMediaBtn);
+    check(`媒体按钮 aria-label: ${label}`, openMediaBtn.getAttribute('aria-label'), expected);
+  }
+
   const relaunchBtn = mockEl('button', [], { 'aria-label': 'Relaunch the app for Browser' });
   const runNowBtn = mockEl('button', [], { 'aria-label': 'Run Daily Sync now' });
   const expandThreadsBtn = mockEl('button', [], { 'aria-label': 'Expand threads for Research' });

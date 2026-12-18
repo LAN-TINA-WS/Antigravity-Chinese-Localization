@@ -119,7 +119,7 @@ function disconnectedPageUrl(page, token) {
         ? (0, customWindowControls_1.windowControlsHtml)(fg, action)
         : { style: '', markup: '' };
     const html = `<!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">

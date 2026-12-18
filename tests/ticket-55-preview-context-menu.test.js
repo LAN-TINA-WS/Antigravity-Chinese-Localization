@@ -60,6 +60,17 @@ for (const [en, zh] of expectedPairs) {
   );
 }
 
+// WSL 子菜单中的发行版名称来自用户，即使与菜单命令同名也应保留。
+const distros = [{ label: 'Agents' }, { label: 'Edit' }, { label: 'Ubuntu' }];
+const wsl = { label: 'Connect to WSL', submenu: { items: distros } };
+const reopen = { label: 'Reopen Locally' };
+const fileMenu = { label: 'File', submenu: [wsl, reopen] };
+menuSandbox.translateMenu(fileMenu);
+menuSandbox.translateMenu(fileMenu);
+assert.equal(wsl.label, '连接到 WSL');
+assert.equal(reopen.label, '本地重新打开');
+assert.deepEqual(distros.map(item => item.label), ['Agents', 'Edit', 'Ubuntu']);
+
 // 确认带前后空格的右键菜单 label 也能正确命中
 assert.equal(ctxSandbox.translateContextLabel('  Copy File Path  '), '复制文件路径');
 assert.equal(ctxSandbox.translateContextLabel('  Copy File Name  '), '复制文件名');

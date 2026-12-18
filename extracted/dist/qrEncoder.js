@@ -887,7 +887,7 @@ function renderQrSvg(text, options) {
                 `</g>`;
     }
     return [
-        `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${dim} ${dim}" role="img" aria-label="Passkey QR code">`,
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${dim} ${dim}" role="img" aria-label="通行密钥二维码">`,
         `<rect width="${dim}" height="${dim}" fill="#ffffff"/>`,
         `<g fill="#000000">${circles.join('')}</g>`,
         locators,

@@ -1318,7 +1318,7 @@ const CHROME_CAMERA_ICON_PATH = 'M10 14.83 C11 14.83 11.83 14.49 12.5 13.81 C13.
 function buildCableQrModalHtml(rpId, qrSvg) {
     const safeRpId = escapeHtml(rpId);
     return `<!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <title>通行密钥</title>

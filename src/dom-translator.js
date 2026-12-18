@@ -9188,6 +9188,12 @@
     return val !== null && val !== undefined;
   }
 
+  // 代码块和代码行可以只带属性名，空字符串也表示标记存在。
+  function hasCodeMarker(el) {
+    return hasAttr(el, 'data-language') || hasAttr(el, 'data-code') ||
+      hasAttr(el, 'data-line') || hasAttr(el, 'data-line-number');
+  }
+
   function isProtectedMarkdownElement(el) {
     if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
     const tid = el.getAttribute ? el.getAttribute('data-testid') : null;
@@ -10813,10 +10819,7 @@
       if (
         cur.getAttribute('contenteditable') === 'true' ||
         cur.getAttribute('data-lexical-editor') === 'true' ||
-        cur.getAttribute('data-language') ||
-        cur.getAttribute('data-code') ||
-        cur.getAttribute('data-line') ||
-        cur.getAttribute('data-line-number')
+        hasCodeMarker(cur)
       ) {
         return true;
       }
@@ -12333,13 +12336,7 @@
       return true;
     }
     if (tid === 'user-message-content') return true;
-    if (cur.getAttribute && (
-      cur.getAttribute('role') === 'code' ||
-      cur.getAttribute('data-language') ||
-      cur.getAttribute('data-code') ||
-      cur.getAttribute('data-line') ||
-      cur.getAttribute('data-line-number')
-    )) {
+    if (cur.getAttribute && (cur.getAttribute('role') === 'code' || hasCodeMarker(cur))) {
       return true;
     }
     if (cur.classList && (
@@ -12593,7 +12590,8 @@
       return replaceTrimmed(text, trimmed, fixed);
     }
     // v2.41.1 仅限 aria-label 的操作动词标签（严禁放入全局 translateString，避免正文误译）
-    const mAriaOpenMedia = trimmed.match(/^Open (image|video) (\d+) of (\d+)(?:,\s*([^\r\n]{1,160}?))?(?:,\s*(\d+) more)?$/);
+    // 先尝试无标题形式，避免把末尾单独的 “N more” 当作文件名。
+    const mAriaOpenMedia = trimmed.match(/^Open (image|video) (\d+) of (\d+)(?:,\s*([^\r\n]{1,160}?))??(?:,\s*(\d+) more)?$/);
     if (mAriaOpenMedia) {
       const head = (mAriaOpenMedia[1] === 'image' ? '打开图片 ' : '打开视频 ') + mAriaOpenMedia[2] + ' / ' + mAriaOpenMedia[3];
       const mid = mAriaOpenMedia[4] ? '：' + mAriaOpenMedia[4] : '';
@@ -12675,7 +12673,7 @@
   const UPLOADED_IMAGE = '[data-testid="user-message-media-scroll"] button[data-no-scroll-jump][data-tooltip-id] > img[alt]';
   const MEDIA_SELECTOR = [MEDIA_PREVIEW_TRIGGER, ARTIFACT_IMAGE, GENERATED_IMAGE, UPLOADED_IMAGE].join(', ');
   const MEDIA_CONTENT = '[data-markdown-root], [data-testid="user-input-step"]';
-  const MEDIA_PROTECTED = 'pre, code, [role="code"], [data-language], [data-testid="user-message-content"], .chat-input, .input-area';
+  const MEDIA_PROTECTED = 'pre, code, [role="code"], [data-language], [data-code], [data-line], [data-line-number], [data-testid="user-message-content"], .chat-input, .input-area';
 
   function translateMediaAccessibility(el, attrName, original) {
     if (!el || !el.matches) return original;

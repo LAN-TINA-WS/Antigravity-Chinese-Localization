@@ -93,6 +93,13 @@ check('menu.js 注入 translateMenu 递归汉化机制', menuSource.includes('tr
 check('tray.js 注入运行中智能体数量汉化', traySource.includes('个智能体运行中'), true);
 check('updater.js 检查更新弹窗汉化', updaterSource.includes('当前已是最新版本，暂无可用更新。'), true);
 check('wizardHtml.js 首发向导模板汉化', wizardHtmlSource.includes('欢迎使用全新 Antigravity！'), true);
+for (const file of ['ideInstall/wizardHtml.js', 'cablev2.js', 'remote/disconnectedPage.js', 'remote/signInCallback.js', 'remote/sshPrompts.js']) {
+  const source = fs.readFileSync(path.join(distDir, file), 'utf-8');
+  check(`${file} 中文页面声明简体中文`, source.includes('<html lang="zh-CN"'), true);
+}
+const { renderQrSvg } = require(path.join(distDir, 'qrEncoder.js'));
+const qrLabel = renderQrSvg('test-only').match(/aria-label="([^"]+)"/)?.[1];
+check('通行密钥窗口实际生成的二维码使用中文无障碍名称', qrLabel, '通行密钥二维码');
 check('webauthn.js 通行密钥模态弹窗标题汉化', webauthnSource.includes("title: '选择通行密钥"), true);
 check('webauthn.js 通行密钥详情文案汉化', webauthnSource.includes("通行密钥") && webauthnSource.includes("以继续"), true);
 check('webauthn.js 通行密钥取消按钮汉化', webauthnSource.includes("buttons: [...accountLabels, '取消'],"), true);
