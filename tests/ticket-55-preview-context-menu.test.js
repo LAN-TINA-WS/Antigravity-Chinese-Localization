@@ -78,6 +78,122 @@ assert.equal(ctxSandbox.translateContextLabel('  Copy File Name  '), '复制文�
 // 确认未知自定义文本（如用户自定义分组名）保持原样不被误翻
 assert.equal(ctxSandbox.translateContextLabel('MyCustomWorkspace'), 'MyCustomWorkspace');
 
+// 用内存中的 dist 运行真实替换入口，仓库里的 extracted 可以是上一版成品。
+const { applyTranslations } = require('../localize');
+const { mock } = require('node:test');
+const originalLabel = "label: item.label ?? '',";
+const legacyLabel = "label: (typeof translateContextLabel === 'function' ? translateContextLabel(item.label) : item.label) ?? '',";
+const currentLabel = "label: translateContextItem(item) ?? '',";
+const rawIpc = ipcSource.slice(0, ctxStart).trimEnd()
+  .replaceAll(legacyLabel, originalLabel).replaceAll(currentLabel, originalLabel);
+const legacyIpc = rawIpc.replaceAll(originalLabel, legacyLabel) + '\n\n' + ctxBlock;
+const mixedIpc = legacyIpc.replace(legacyLabel, originalLabel);
+
+function patchIpc(input) {
+  const dist = path.join(repoRoot, 'fixture', 'dist');
+  const target = path.join(dist, 'ipcHandlers.js');
+  const files = new Map([
+    [target, input],
+    [path.join(dist, 'preload.js'), ''],
+    [path.join(dist, 'ideInstall', 'wizardPreload.js'), ''],
+    [path.join(dist, 'menu.js'), menuSource],
+  ]);
+  const mocks = [
+    mock.method(fs, 'existsSync', file => files.has(file)),
+    mock.method(fs, 'readFileSync', file => files.get(file)),
+    mock.method(fs, 'writeFileSync', (file, text) => {
+      assert.ok(files.has(file), file);
+      files.set(file, text);
+    }),
+    mock.method(console, 'log', () => {}),
+  ];
+  try {
+    applyTranslations(path.dirname(dist));
+    return files.get(target);
+  } finally {
+    for (const fn of mocks) fn.mock.restore();
+  }
+}
+
+const patchedIpc = patchIpc(rawIpc);
+assert.equal(patchIpc(legacyIpc.replace(/\r?\n/g, '\r\n')), patchedIpc, '旧标签调用应升级到与首次注入相同的结果');
+assert.equal(patchIpc(mixedIpc), patchedIpc, '子菜单和叶项的新旧调用可混合升级');
+assert.equal(patchIpc(patchedIpc), patchedIpc, '重复注入必须逐字节一致');
+const builder = patchedIpc.match(/^function buildContextMenuTemplate\([\s\S]*?^}/m);
+assert.ok(builder, '缺少原生菜单构建函数');
+const buildMenu = vm.runInNewContext(
+  patchedIpc.slice(patchedIpc.indexOf('const contextMenuTranslationMap = {')) + '\n' +
+  builder[0] + '\nbuildContextMenuTemplate;'
+);
+const commands = [
+  ['copy-0', 'Conversation Link', '对话链接'],
+  ['hide', 'Hide from Sidebar', '从侧边栏隐藏'],
+  ['pin', 'Pin Project', '置顶项目'],
+  ['pin', 'Pin Workspace', '置顶工作区'],
+  ['copy', 'Copy Workspace Name', '复制工作区名称'],
+  ['settings', 'Workspace Settings', '工作区设置'],
+  ['delete', 'Delete Workspace', '删除工作区'],
+  ['reveal', 'Show in File Explorer', '在文件资源管理器中显示'],
+  ['reveal', 'Show in File Manager', '在文件管理器中显示'],
+  ['archive', 'Archive project', '归档项目'],
+  ['archive', 'Archive Workspace', '归档工作区'],
+  ['fork-0', 'Fork in Current Workspace', '在当前工作区中派生'],
+  ['fork-1', 'Fork in Shared Workspace', '在共享工作区中派生'],
+  ['fork-2', 'Fork in New Workspace', '在新工作区中派生'],
+  ['group-new', 'New Group', '新建分组'],
+  ['group-remove', 'Remove from Group', '从分组中移除'],
+  ['project-new', 'New Project...', '新建项目...'],
+  ['project-remove', 'Remove from Project', '从项目中移除'],
+  ['project-new', 'New Workspace...', '新建工作区...'],
+  ['project-remove', 'Remove from Workspace', '从工作区中移除'],
+  ['other', 'External Browser (Default)', '外部浏览器（默认）'],
+  ['other', 'Pin Project', 'Pin Project'],
+  ['other', 'Split', '拆分'],
+  ['other', 'Replace with New', '替换为新建'],
+  ['copy', '复制', '复制'],
+  ['pin', 'constructor', 'constructor'],
+];
+for (const [id, label, expected] of commands) {
+  let selected;
+  const [row] = buildMenu([{ id, label }], value => { selected = value; });
+  assert.equal(row.label, expected, id + ' / ' + label);
+  row.click();
+  assert.equal(selected, id);
+}
+
+const clicks = [];
+const [split] = buildMenu([{ id: 'split', type: 'submenu', label: 'Split', submenu: [
+  { id: 'split-2', label: 'Replace with New', accelerator: 'Ctrl+N' },
+] }], id => clicks.push(id));
+split.submenu[0].click();
+assert.deepEqual(clicks, ['split-2']);
+assert.equal(split.label, '分屏');
+assert.equal(split.submenu[0].label, '替换为新对话');
+assert.equal(split.submenu[0].accelerator, 'Ctrl+N');
+
+for (const [prefix, title, translated] of [
+  ['group', 'Move to Group', '移动到分组'],
+  ['project', 'Move to Project', '移动到项目'],
+]) {
+  for (const label of ['Copy', '  Settings  ', 'New Group', 'Open in Test (Default)', 'Agents (Not running)']) {
+    const id = prefix + '-42';
+    const [parent] = buildMenu([{ id: 'move-to-' + prefix, label: title, submenu: [
+      { id, type: 'checkbox', label, checked: true, disabled: true },
+      { type: 'separator' },
+      { id: 'telemetry', type: 'checkbox', label: 'Telemetry' },
+    ] }], () => {});
+    const [name, separator, telemetry] = parent.submenu;
+    assert.equal(parent.label, translated);
+    assert.equal(name.type, 'checkbox');
+    assert.equal(name.label, label);
+    assert.equal(name.id, id);
+    assert.equal(name.checked, true);
+    assert.equal(name.enabled, false);
+    assert.equal(separator.type, 'separator');
+    assert.equal(telemetry.label, '遥测');
+  }
+}
+
 // 发送按钮带快捷键后缀的悬浮提示（Enter / Ctrl+Enter / ⏎ / ⌘⏎ / Alt+Enter / ⌥⏎）
 const { translateString, translateNode } = loadTranslatorSandbox();
 const sendTooltipCases = [

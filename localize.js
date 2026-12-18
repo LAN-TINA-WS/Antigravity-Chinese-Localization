@@ -607,6 +607,30 @@ function createBatchFilePatcher() {
   return { replace, read, flushFile, flushAll };
 }
 
+// 仅用于原生弹窗正文。保留控制台、程序内部错误和外部命令的原始输出。
+function translateStartupDialogMessage(msg) {
+  if (typeof msg !== 'string') return msg;
+  const missing = /^language_server binary not found at:\n([^\r\n]+)\n\nPlease build set a valid location\.$/.exec(msg);
+  if (missing) {
+    return '在以下位置找不到语言服务器程序：\n' + missing[1] + '\n\n请检查安装是否完整，或指定有效的程序路径。';
+  }
+  const wsl = /^Failed to install the server into WSL distro "([^\r\n]+)":\n([\s\S]*)$/.exec(msg);
+  if (wsl) {
+    const detail = wsl[2]
+      .replace(/^WSL install failed \(code=(-?\d+|null)\): /, 'WSL 安装失败（退出代码 $1）：')
+      .replace(/^Failed to list releases: HTTP (\d+)$/, '无法获取版本列表：HTTP $1')
+      .replace(/^Failed to download WSL server binary: HTTP (\d+)$/, '无法下载 WSL 服务端程序：HTTP $1')
+      .replace(/^Failed to fetch insiders channel file: HTTP (\d+)$/, '无法获取 Insiders 渠道文件：HTTP $1')
+      .replace(/^No version in insiders channel file at (\S+)$/, 'Insiders 渠道文件 $1 中没有版本信息。')
+      .replace(/^Release (\S+) not found at (\S+)$/, '在 $2 找不到版本 $1。')
+      .replace(/^ANTIGRAVITY_WSL_LS_PATH does not exist: /, 'ANTIGRAVITY_WSL_LS_PATH 指向的路径不存在：');
+    return '无法在 WSL 发行版“' + wsl[1] + '”中安装服务器。\n' + detail;
+  }
+  return msg
+    .replace(/^Timeout: language server did not report its port within (\d+(?:\.\d+)?)s$/, '语言服务器启动超时，未能在 $1 秒内报告端口号。')
+    .replace(/^Language server exited unexpectedly \(code=(-?\d+|null), signal=([A-Z0-9]+|null)\)$/, '语言服务器意外退出（退出代码 $1，信号 $2）。');
+}
+
 // Perform localization modification operations on extracted files
 function applyTranslations(targetExtractDir = EXTRACT_DIR) {
   log('开始对解压的文件进行汉化替换和代码注入...');
@@ -1334,6 +1358,40 @@ const contextMenuTranslationMap = {
   'Enable Word Wrap': '开启自动换行',
   'Toggle Word Wrap': '切换自动换行',
 };
+// 仅在对应命令下使用这些译文。对话的复制、分屏和派生子项使用从零开始的序号。
+const contextMenuCommandLabels = new Map([
+  ['copy-*', { 'Conversation Link': '对话链接' }],
+  ['hide', { 'Hide from Sidebar': '从侧边栏隐藏' }],
+  ['pin', { 'Pin Project': '置顶项目', 'Pin Workspace': '置顶工作区' }],
+  ['copy', { 'Copy Workspace Name': '复制工作区名称' }],
+  ['settings', { 'Workspace Settings': '工作区设置' }],
+  ['delete', { 'Delete Workspace': '删除工作区' }],
+  ['reveal', {
+    'Show in File Explorer': contextMenuTranslationMap['Reveal in File Explorer'],
+    'Show in File Manager': '在文件管理器中显示',
+  }],
+  ['split', { 'Split': '分屏' }],
+  ['split-*', { 'Replace with New': '替换为新对话' }],
+  ['archive', { 'Archive project': '归档项目', 'Archive Workspace': '归档工作区' }],
+  ['fork-*', {
+    'Fork in Current Workspace': '在当前工作区中派生',
+    'Fork in Shared Workspace': '在共享工作区中派生',
+    'Fork in New Workspace': '在新工作区中派生',
+  }],
+]);
+
+function translateContextItem(item) {
+  const id = typeof item.id === 'string' ? item.id : '';
+  // 移动目标是用户名称或其原始 ID。保留空白和后缀，group-new 等普通命令仍走词典。
+  if (item.type === 'checkbox' && /^(?:group|project)-./.test(id)) return item.label;
+  const labels = contextMenuCommandLabels.get(id.replace(/^(copy|split|fork)-[0-9]+$/, '$1-*'));
+  if (labels && typeof item.label === 'string') {
+    const label = item.label.trim();
+    if (Object.prototype.hasOwnProperty.call(labels, label)) return labels[label];
+  }
+  return translateContextLabel(item.label);
+}
+
 function translateContextLabel(lbl) {
   if (!lbl) return '';
   const trimmed = typeof lbl === 'string' ? lbl.trim() : '';
@@ -1365,7 +1423,18 @@ function translateContextLabel(lbl) {
 }
 `;
     injectOrUpdate(ipcPath, contextMenuInject, 'const contextMenuTranslationMap = {', '原生上下文菜单翻译映射');
-    replaceInFile(ipcPath, "label: item.label ?? '',", "label: (typeof translateContextLabel === 'function' ? translateContextLabel(item.label) : item.label) ?? '',");
+    const rawLabel = "label: item.label ?? '',";
+    const legacyLabel = "label: (typeof translateContextLabel === 'function' ? translateContextLabel(item.label) : item.label) ?? '',";
+    const itemLabel = "label: translateContextItem(item) ?? '',";
+    // 同时升级子菜单和普通菜单项，限定在原生菜单构建函数内。
+    const template = batchPatcher.read(ipcPath).match(/^function buildContextMenuTemplate\([\s\S]*?^}/m);
+    if (template) {
+      const localized = template[0].replaceAll(rawLabel, itemLabel).replaceAll(legacyLabel, itemLabel);
+      replaceInFile(ipcPath, template[0], localized);
+    } else {
+      // 较早的 IPC 布局缺少统一的菜单构建函数，沿用纯文本翻译。
+      replaceInFile(ipcPath, rawLabel, legacyLabel);
+    }
   }
 
   // 8. Localize dist/wsl.js (WSL Path Mappings & Status Messages)
@@ -1409,9 +1478,21 @@ function translateContextLabel(lbl) {
     replaceInFile(mainPath, "title: 'WSL distro not found',", "title: '未找到 WSL 发行版',");
     replaceInFile(mainPath, "message: `The WSL distro \"${WSL_DISTRO}\" is no longer installed.`,", "message: `WSL 发行版 \"${WSL_DISTRO}\" 已不再安装。`,");
     replaceInFile(mainPath, "detail: 'Antigravity opened on Windows instead.',", "detail: 'Antigravity 已改为在 Windows 本地打开。',");
-    replaceInFile(mainPath, "await electron_1.dialog.showErrorBox('WSL setup failed', msg);", "await electron_1.dialog.showErrorBox('WSL 配置失败', msg);");
-    replaceInFile(mainPath, "await electron_1.dialog.showErrorBox('Startup failed', msg);", "await electron_1.dialog.showErrorBox('启动失败', msg);");
-    replaceInFile(mainPath, "await electron_1.dialog.showErrorBox('Binary not found', msg);", "await electron_1.dialog.showErrorBox('未找到核心二进制组件', msg);");
+    // 兼容旧补丁只翻译标题的状态。始终在展示时格式化，不改写 err.message。
+    for (const [en, zh] of [
+      ['WSL setup failed', 'WSL 配置失败'],
+      ['Startup failed', '启动失败'],
+      ['Binary not found', '未找到核心二进制组件'],
+    ]) {
+      const legacy = "await electron_1.dialog.showErrorBox('" + zh + "', msg);";
+      const target = batchPatcher.read(mainPath).includes(legacy) ? legacy : "await electron_1.dialog.showErrorBox('" + en + "', msg);";
+      replaceInFile(mainPath, target, "await electron_1.dialog.showErrorBox('" + zh + "', translateStartupDialogMessage(msg));");
+    }
+    if (batchPatcher.read(mainPath).includes('translateStartupDialogMessage(msg)')) {
+      const start = '// Antigravity Chinese startup dialogs';
+      const end = '// End of Antigravity Chinese startup dialogs';
+      injectOrUpdate(mainPath, [start, translateStartupDialogMessage.toString(), end].join('\n'), start, '启动错误弹窗正文', end);
+    }
     replaceInFile(mainPath, "title: 'Confirm Quit',", "title: '确认退出',");
     replaceInFile(mainPath, "message: 'Are you sure you want to quit?',", "message: '您确定要退出吗？',");
     replaceInFile(mainPath, "detail: 'There may be agents or background tasks running.',", "detail: '可能还有智能体或后台任务正在运行。',");
