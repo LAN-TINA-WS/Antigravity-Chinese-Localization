@@ -526,7 +526,7 @@ electron_1.app
             console.error('ERROR:', msg);
         }
         else {
-            await electron_1.dialog.showErrorBox('未找到核心二进制组件', msg);
+            await electron_1.dialog.showErrorBox('未找到核心二进制组件', translateStartupDialogMessage(msg));
         }
         electron_1.app.quit();
         return;
@@ -573,7 +573,7 @@ electron_1.app
                 console.error('ERROR:', msg);
             }
             else {
-                await electron_1.dialog.showErrorBox('WSL 配置失败', msg);
+                await electron_1.dialog.showErrorBox('WSL 配置失败', translateStartupDialogMessage(msg));
             }
             electron_1.app.quit();
             return;
@@ -656,7 +656,7 @@ electron_1.app
             console.error('Startup failed:', msg);
         }
         else {
-            await electron_1.dialog.showErrorBox('启动失败', msg);
+            await electron_1.dialog.showErrorBox('启动失败', translateStartupDialogMessage(msg));
         }
         electron_1.app.quit();
         return;
@@ -1057,3 +1057,28 @@ electron_1.app.on('activate', () => {
         }
     }
 });
+
+// Antigravity Chinese startup dialogs
+function translateStartupDialogMessage(msg) {
+  if (typeof msg !== 'string') return msg;
+  const missing = /^language_server binary not found at:\n([^\r\n]+)\n\nPlease build set a valid location\.$/.exec(msg);
+  if (missing) {
+    return '在以下位置找不到语言服务器程序：\n' + missing[1] + '\n\n请检查安装是否完整，或指定有效的程序路径。';
+  }
+  const wsl = /^Failed to install the server into WSL distro "([^\r\n]+)":\n([\s\S]*)$/.exec(msg);
+  if (wsl) {
+    const detail = wsl[2]
+      .replace(/^WSL install failed \(code=(-?\d+|null)\): /, 'WSL 安装失败（退出代码 $1）：')
+      .replace(/^Failed to list releases: HTTP (\d+)$/, '无法获取版本列表：HTTP $1')
+      .replace(/^Failed to download WSL server binary: HTTP (\d+)$/, '无法下载 WSL 服务端程序：HTTP $1')
+      .replace(/^Failed to fetch insiders channel file: HTTP (\d+)$/, '无法获取 Insiders 渠道文件：HTTP $1')
+      .replace(/^No version in insiders channel file at (\S+)$/, 'Insiders 渠道文件 $1 中没有版本信息。')
+      .replace(/^Release (\S+) not found at (\S+)$/, '在 $2 找不到版本 $1。')
+      .replace(/^ANTIGRAVITY_WSL_LS_PATH does not exist: /, 'ANTIGRAVITY_WSL_LS_PATH 指向的路径不存在：');
+    return '无法在 WSL 发行版“' + wsl[1] + '”中安装服务器。\n' + detail;
+  }
+  return msg
+    .replace(/^Timeout: language server did not report its port within (\d+(?:\.\d+)?)s$/, '语言服务器启动超时，未能在 $1 秒内报告端口号。')
+    .replace(/^Language server exited unexpectedly \(code=(-?\d+|null), signal=([A-Z0-9]+|null)\)$/, '语言服务器意外退出（退出代码 $1，信号 $2）。');
+}
+// End of Antigravity Chinese startup dialogs

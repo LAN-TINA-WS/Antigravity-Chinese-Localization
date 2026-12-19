@@ -138,7 +138,7 @@ function buildContextMenuTemplate(items, onSelect) {
         if (item.type === 'submenu' || (item.submenu && item.submenu.length > 0)) {
             return {
                 id: item.id,
-                label: (typeof translateContextLabel === 'function' ? translateContextLabel(item.label) : item.label) ?? '',
+                label: translateContextItem(item) ?? '',
                 type: 'submenu',
                 enabled: !item.disabled,
                 submenu: buildContextMenuTemplate(item.submenu ?? [], onSelect),
@@ -146,7 +146,7 @@ function buildContextMenuTemplate(items, onSelect) {
         }
         return {
             id: item.id,
-            label: (typeof translateContextLabel === 'function' ? translateContextLabel(item.label) : item.label) ?? '',
+            label: translateContextItem(item) ?? '',
             type: item.type ?? 'normal',
             checked: item.checked,
             enabled: !item.disabled,
@@ -1422,6 +1422,40 @@ const contextMenuTranslationMap = {
   'Enable Word Wrap': '开启自动换行',
   'Toggle Word Wrap': '切换自动换行',
 };
+// 仅在对应命令下使用这些译文。对话的复制、分屏和派生子项使用从零开始的序号。
+const contextMenuCommandLabels = new Map([
+  ['copy-*', { 'Conversation Link': '对话链接' }],
+  ['hide', { 'Hide from Sidebar': '从侧边栏隐藏' }],
+  ['pin', { 'Pin Project': '置顶项目', 'Pin Workspace': '置顶工作区' }],
+  ['copy', { 'Copy Workspace Name': '复制工作区名称' }],
+  ['settings', { 'Workspace Settings': '工作区设置' }],
+  ['delete', { 'Delete Workspace': '删除工作区' }],
+  ['reveal', {
+    'Show in File Explorer': contextMenuTranslationMap['Reveal in File Explorer'],
+    'Show in File Manager': '在文件管理器中显示',
+  }],
+  ['split', { 'Split': '分屏' }],
+  ['split-*', { 'Replace with New': '替换为新对话' }],
+  ['archive', { 'Archive project': '归档项目', 'Archive Workspace': '归档工作区' }],
+  ['fork-*', {
+    'Fork in Current Workspace': '在当前工作区中派生',
+    'Fork in Shared Workspace': '在共享工作区中派生',
+    'Fork in New Workspace': '在新工作区中派生',
+  }],
+]);
+
+function translateContextItem(item) {
+  const id = typeof item.id === 'string' ? item.id : '';
+  // 移动目标是用户名称或其原始 ID。保留空白和后缀，group-new 等普通命令仍走词典。
+  if (item.type === 'checkbox' && /^(?:group|project)-./.test(id)) return item.label;
+  const labels = contextMenuCommandLabels.get(id.replace(/^(copy|split|fork)-[0-9]+$/, '$1-*'));
+  if (labels && typeof item.label === 'string') {
+    const label = item.label.trim();
+    if (Object.prototype.hasOwnProperty.call(labels, label)) return labels[label];
+  }
+  return translateContextLabel(item.label);
+}
+
 function translateContextLabel(lbl) {
   if (!lbl) return '';
   const trimmed = typeof lbl === 'string' ? lbl.trim() : '';

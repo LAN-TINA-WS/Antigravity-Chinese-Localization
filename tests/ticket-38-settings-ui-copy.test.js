@@ -63,7 +63,7 @@ const CASES = [
   ["Logs each telemetry event to the browser's DevTools console as it fires, with the click or key that caused it. Stays on across reloads until you turn it off.", "每当遥测事件触发时，将其连同触发它的点击或按键一并输出到浏览器 DevTools 控制台。开关会保持开启，直到你手动关闭。"],
   ["Uploaded project files and in-chat attachments are stored on Google servers and mounted into your cloud sandbox so your agent can read and work with them.", "上传的项目文件与对话内附件会存储在 Google 服务器上，并挂载到你的云端沙盒，供智能体读取和处理。"],
   ["Remove individual uploaded files or connected resources in Project Settings, or delete a project or conversation to remove its stored files.", "可在「项目设置」中移除单个已上传文件或已连接资源，也可删除项目或对话以清除其存储的文件。"],
-  ["No plugin loads from this folder.", "此文件夹中的插件不会被加载。"],
+  ["No plugin loads from this folder.", "当前未从此文件夹加载任何插件。"],
   ["Open Blame in Code Search", "在代码搜索中查看 Blame"],
   ["Open in full conversation", "在完整对话中打开"],
   ["Send reply", "发送回复"],

@@ -113,6 +113,16 @@ function mockEl(tagName, children = [], attrs = {}, classes = []) {
     get firstChild() {
       return this.childNodes[0] || null;
     },
+    get firstElementChild() {
+      return this.childNodes.find(c => c.nodeType === 1) || null;
+    },
+    get lastElementChild() {
+      return this.childNodes.filter(c => c.nodeType === 1).pop() || null;
+    },
+    get nextElementSibling() {
+      const children = this.parentElement?.childNodes || [];
+      return children.slice(children.indexOf(this) + 1).find(c => c.nodeType === 1) || null;
+    },
     get textContent() {
       return this.childNodes.map((c) => (c.nodeType === 3 ? c.nodeValue : c.textContent)).join('');
     },
@@ -936,6 +946,126 @@ for (const [en, zh] of [
     ariaBtn.setAttribute('aria-label', label);
     translateNode(ariaBtn);
     check(`v2.42.0 aria-label: ${label}`, ariaBtn.getAttribute('aria-label'), expected);
+  }
+}
+
+// 自动化编辑器、列表及历史记录分别使用长日期、短日期与带年份的时间。
+{
+  const nextRun = mockEl('span', [mockText('Today 12:00 AM')], { 'data-testid': 'automation-next-run' });
+  for (const [source, expected] of [
+    ['Today 12:00 AM', '今天 00:00'], ['Tomorrow 12:05 PM', '明天 12:05'],
+    ['Fri 3:05 PM', '周五 15:05'], ['Feb 29', '2月29日'], ['Jan 1, 2027', '2027年1月1日'],
+    ['Feb 31', 'Feb 31'], ['Jan 0', 'Jan 0'], ['Apr 31', 'Apr 31'], ['—', '—'],
+  ]) {
+    nextRun.firstChild.nodeValue = source;
+    translateNode(nextRun);
+    check('自动化列表下次运行 ' + source, nextRun.textContent, expected);
+  }
+  for (const [source, expected] of [
+    ['Next run today around 12:05 AM', '下次运行：今天 00:05 左右'],
+    ['Next run tomorrow around 9:45 PM GMT+8', '下次运行：明天 21:45 左右（GMT+8）'],
+    ['Next run on Sunday around 12:00 PM PST', '下次运行：周日 12:00 左右（PST）'],
+    ['Next run on December 31 around 11:59 PM GMT+5:30', '下次运行：12月31日 23:59 左右（GMT+5:30）'],
+    ['Next run on May 1 around 3:05 AM Asia/Shanghai', '下次运行：5月1日 03:05 左右（Asia/Shanghai）'],
+  ]) {
+    const label = mockEl('p', [mockText(source)], { 'data-testid': 'automation-next-run' });
+    translateNode(label);
+    check('自动化编辑器预告 ' + source, [label.textContent, translateString(expected)], [expected, expected]);
+  }
+  const last = mockEl('span', [mockText('Yesterday 11:05 PM')], { title: 'Settings' });
+  const errorTime = mockEl('span', [mockText('Sat 1:00 AM')], { 'data-testid': 'automation-last-run-error' });
+  translateNode(mockEl('span', [last, errorTime], { 'data-testid': 'automation-last-run' }));
+  check('上次运行仅转换显示时间', [last.textContent, last.getAttribute('title'), errorTime.textContent],
+    ['昨天 23:05', 'Settings', '周六 01:00']);
+  for (const [outcome, label, expected] of [
+    ['ok', 'Settings', 'Settings'], ['unknown', 'Run', 'Run'], ['ok', 'Today 9:05 AM', 'Today 9:05 AM'],
+    ['ok', 'Completed', '已完成'], ['unknown', 'Ran', '已运行'],
+    ['running', 'Running: Run $&', '正在运行：Run $&'], ['needsInput', 'Waiting for your input: Settings', '等待您的输入：Settings'],
+  ]) {
+    const stamp = mockEl('span', [mockText('Dec 15, 2027, 5:32 PM')], {}, ['whitespace-nowrap', 'text-secondary-foreground', 'tabular-nums']);
+    const detail = mockEl('span', [mockText(label)], {}, ['truncate', 'text-secondary-foreground']);
+    const row = mockEl('button', [mockEl('span', [stamp, detail], {}, ['grid'])], { 'data-testid': 'automation-run', 'data-outcome': outcome });
+    translateNode(row);
+    check('运行历史的时间和摘要 ' + label, [stamp.textContent, detail.textContent], ['2027年12月15日 17:32', expected]);
+    stamp.firstChild.nodeValue = 'Jan 8, 9:22 AM';
+    translateNode(row);
+    check('运行历史刷新后保留时间', stamp.textContent, '1月8日 09:22');
+  }
+  const other = mockEl('span', [mockText('Fri 3:05 PM')], { title: 'Settings' }, ['whitespace-nowrap', 'tabular-nums']);
+  translateNode(other);
+  check('相同样式的普通控件仍按既有规则处理', [other.textContent, other.getAttribute('title')], ['Fri 3:05 PM', '设置']);
+}
+
+// 自定义名称与系统按钮同名时，删除提示和详情标题使用原名。
+{
+  for (const [kind, name] of [['mcp', 'Search'], ['skill', 'plan']]) {
+    const item = mockEl('strong', [mockText(name)]);
+    const warning = mockEl('strong', [mockText('This cannot be undone.')]);
+    const remove = mockEl('button', [mockText('Delete')]);
+    const modal = mockEl('div', [
+      mockEl('div', [mockText('Delete '), item, mockText('?')], {}, ['text-secondary-foreground']),
+      mockEl('div', [warning], {}, ['text-secondary-foreground']), remove,
+    ], { 'data-testid': 'delete-' + kind + '-modal' });
+    translateNode(modal);
+    check('删除确认保留名称 ' + kind, [item.textContent, warning.textContent, remove.textContent],
+      [name, '此操作无法撤销。', '删除']);
+    item.firstChild.nodeValue = 'Run';
+    translateNode(modal);
+    check('删除对象变更 ' + kind, item.textContent, 'Run');
+  }
+  for (const fontSize of ['text-xl', 'text-3xl']) {
+    const label = mockEl('span', [mockText('Run')], {}, ['inline-block', 'truncate', 'text-foreground', fontSize]);
+    const edit = mockEl('button', [], { 'aria-label': 'Edit task title' });
+    const title = mockEl('div', [label, edit], {}, ['h-9']);
+    const bar = mockEl('div', [title], {}, ['justify-between']);
+    const detail = mockEl('div', [mockEl('div', [bar])], { 'data-testid': 'sidecar-detail', 'data-sidecar-id': 'local' });
+    translateNode(detail);
+    check('自动化标题和修改按钮 ' + fontSize, [label.textContent, edit.getAttribute('aria-label')], ['Run', '编辑任务标题']);
+    label.firstChild.nodeValue = 'Close';
+    translateNode(mockEl('div', [label]));
+    check('离开标题栏恢复普通翻译 ' + fontSize, label.textContent, '关闭');
+  }
+}
+
+// 2.41.3 界面实测。仅在对应的系统控件内翻译包含插件名、操作名和来源的提示。
+{
+  const scopes = [
+    ['plugin-grant-card', 'span', "Drive $& can now 读取文件", "Drive $& 现在可以读取文件"],
+    ['sidecar-side-panel-callout', 'div', "Stream and control Build Monitor directly in the side pane.", "可直接在侧边窗格中查看 Build Monitor 的实时画面并进行操作。"],
+    ['automation-settings-edit', 'span', "Drive, read-only", "Drive（只读）"],
+    ['automation-detail-page', 'p', "Sync $1, always on.", "Sync $1（常驻运行）"],
+    ['post-onboarding-terms-body', 'p', "Telemetry is turned off for your account. Antigravity does not collect any of your prompts, content, or model responses but will still collect general usage patterns (e.g., feature adoption, active user counts).", "您的账户已关闭遥测功能。Antigravity 不会收集您的提示词、内容或模型回复，但仍会收集功能使用情况、活跃用户数等总体使用数据。"],
+    ['post-onboarding-terms-body', 'p', "Antigravity does not collect any of your prompts, content, or model responses but does collect general usage patterns such as feature adoption and active user counts (“product analytics”). Telemetry data will be handled in accordance with the Google Privacy Policy.", "Antigravity 不会收集您的提示词、内容或模型回复，但会收集功能使用情况、活跃用户数等总体使用数据（“产品分析”）。遥测数据将按照《Google 隐私权政策》处理。"],
+  ];
+  for (const [id, tag, en, zh] of scopes) {
+    const leaf = mockEl(tag, [mockText(en)], {}, ['leading-5', 'text-foreground', 'leading-7', 'text-[15px]']);
+    const el = mockEl('div', [leaf], { 'data-testid': id });
+    translateNode(el);
+    translateNode(el);
+    check('按控件翻译 ' + id, leaf.textContent, zh);
+  }
+  for (const [en, zh] of [
+    ["Reads Calendar", "读取 Calendar"],
+    ["Reads Gmail, read-only", "读取 Gmail（只读）"],
+    ['Reads Drive $1 and My $&, read-only', '读取 Drive $1 and My $&（只读）'],
+  ]) {
+    const label = mockEl('p', [mockText(en)], { 'data-testid': 'automation-instructions-reads' });
+    translateNode(label);
+    check('自动化读取来源 ' + en, label.textContent, zh);
+  }
+  const configure = mockEl('button', [], { 'data-testid': 'mcp-server-configure', 'aria-label': 'Configure Dev.Tools $&, values missing' });
+  translateNode(configure);
+  check('MCP 缺失配置项和名称保留', configure.getAttribute('aria-label'), '配置 Dev.Tools $&（部分配置项缺失）');
+  configure.setAttribute('aria-label', 'Configure Dev Tools');
+  translateNode(configure);
+  check('配置项补齐后可正常刷新', configure.getAttribute('aria-label'), '配置 Dev Tools');
+  const domain = "Web search prioritized results from docs.example.org. The LLM decided that this would yield the best results. If this is not desired, you can simply tell the agent to search without a domain filter.";
+  check('含点的域名不截断', translateString(domain), "本次网页搜索优先显示了来自 docs.example.org 的结果。语言模型认为这样能获得最佳结果。如不需要，可直接让智能体搜索时不按域名筛选。");
+  check('域名提示翻译幂等', translateString(translateString(domain)), translateString(domain));
+  for (const label of ['Drive, read-only', 'Reads Calendar', 'Sync $1, always on.', 'Drive can now read files']) {
+    const ordinary = mockEl('span', [mockText(label)]);
+    translateNode(ordinary);
+    check('普通文本不套用控件规则 ' + label, ordinary.textContent, label);
   }
 }
 

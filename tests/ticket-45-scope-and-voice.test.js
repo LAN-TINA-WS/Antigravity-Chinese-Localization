@@ -32,7 +32,9 @@ check('远程作用域', translateString('Your Remote setting'), '沿用你在�
 check('项目作用域（中文项目名）', translateString('清理C盘 setting'), '沿用「清理C盘」的设置');
 check('项目作用域（小写连字符工程名）', translateString('my-app setting'), '沿用「my-app」的设置');
 check('项目作用域（小写多段工程名）', translateString('deepseek-harness setting'), '沿用「deepseek-harness」的设置');
-check('项目作用域（工作区回退词）', translateString('Workspace setting'), '沿用「Workspace」的设置');
+check('工作区设置回退词不作为项目名称处理', translateString('Workspace setting'), '工作区设置');
+check('具名工作区仍保留项目名称', translateString('Nimbus Workspace setting'), '沿用「Nimbus Workspace」的设置');
+check('本地和云端权限标题', [translateString('Local Permissions'), translateString('Cloud Permissions')], ['本地权限', '云端权限']);
 check('项目作用域（既有项目词条不被截胡）', translateString('Project setting'), '项目设置');
 check(
   '项目作用域（英文项目名）',

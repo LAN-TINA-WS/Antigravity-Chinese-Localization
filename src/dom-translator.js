@@ -211,6 +211,38 @@
     return String(hour).padStart(2, '0') + ':' + (match[2] || '00');
   }
 
+  // 自动化列表、预告和历史记录共用同一组日期。只转换显示格式，保留客户端选定的时区。
+  const RUN_MONTHS = 'January February March April May June July August September October November December'.split(' ');
+  const RUN_RELATIVE_DAYS = new Map([['today', '今天'], ['tomorrow', '明天'], ['yesterday', '昨天']]);
+
+  function formatRunDate(value) {
+    const day = value.toLowerCase();
+    const label = RUN_RELATIVE_DAYS.get(day) || SCHEDULE_DAYS.get(day.length === 3 ? day : day + 's');
+    if (label) return label;
+    const date = /^([A-Z][a-z]{2,8}) ([1-9]|[12]\d|3[01])(?:, (\d{4}))?$/.exec(value);
+    if (!date) return null;
+    const month = RUN_MONTHS.findIndex(name => name === date[1] || name.slice(0, 3) === date[1]) + 1;
+    // 缺少年份时允许闰日。不能让 Date 自动把无效日期滚到下个月。
+    if (!month || Number(date[2]) > new Date(Date.UTC(Number(date[3] || 2000), month, 0)).getUTCDate()) return null;
+    return (date[3] ? date[3] + '年' : '') + month + '月' + date[2] + '日';
+  }
+
+  function formatRunTimestamp(value) {
+    const match = /^(.{3,24}?),? (\d{1,2}:\d{2} [AP]M)$/.exec(value);
+    if (!match) return formatRunDate(value);
+    const date = formatRunDate(match[1]);
+    const time = formatScheduleTime(match[2]);
+    return date && time ? date + ' ' + time : null;
+  }
+
+  function formatNextRun(day, clock) {
+    const date = formatRunDate(day);
+    const parts = /^(\d{1,2}:\d{2} [AP]M)(?: ([^\r\n]{1,80}))?$/.exec(clock);
+    const time = parts && formatScheduleTime(parts[1]);
+    if (!date || !time) return null;
+    return '下次运行：' + date + ' ' + time + ' 左右' + (parts[2] ? '（' + parts[2] + '）' : '');
+  }
+
   function formatHourlySchedule(minute) {
     return minute ? '每小时 ' + minute + ' 分执行一次' : '每小时一次';
   }
@@ -1275,7 +1307,8 @@
     [["next"], (trimmed, text) => {
       let _rx;
       if ((_rx = /^Next run (today|tomorrow) around (.+)$/i.exec(trimmed))) {
-            const fixed = ((_m, d, t) => '下次运行：' + (/today/i.test(d) ? '今天 ' : '明天 ') + t + ' 左右').apply(null, _rx);
+            const fixed = formatNextRun(_rx[1], _rx[2]) ||
+              '下次运行：' + (/today/i.test(_rx[1]) ? '今天 ' : '明天 ') + _rx[2] + ' 左右';
             cacheSet(trimmed, fixed);
             return replaceTrimmed(text, trimmed, fixed);
           }
@@ -1283,7 +1316,7 @@
     [["next"], (trimmed, text) => {
       let _rx;
       if ((_rx = /^Next run on (.+?) around (.+)$/i.exec(trimmed))) {
-            const fixed = applyAnchoredMatch(_rx, '下次运行：$1 $2 左右');
+            const fixed = formatNextRun(_rx[1], _rx[2]) || applyAnchoredMatch(_rx, '下次运行：$1 $2 左右');
             cacheSet(trimmed, fixed);
             return replaceTrimmed(text, trimmed, fixed);
           }
@@ -8677,8 +8710,8 @@
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
-      if ((_rx = /^Web search prioritized results from ([^\s\r\n.]{1,120})\. The LLM decided that this would yield the best results\. If this is not desired, you can simply tell the agent to search without a domain filter\.$/.exec(trimmed))) {
-        const fixed = '网页搜索优先返回了来自 ' + _rx[1] + ' 的结果。模型判定这样可获得最佳结果；若不需要，只需告知智能体取消域名筛选即可。';
+      if ((_rx = /^Web search prioritized results from (\S{1,253})\. The LLM decided that this would yield the best results\. If this is not desired, you can simply tell the agent to search without a domain filter\.$/.exec(trimmed))) {
+        const fixed = '本次网页搜索优先显示了来自 ' + _rx[1] + ' 的结果。语言模型认为这样能获得最佳结果。如不需要，可直接让智能体搜索时不按域名筛选。';
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
@@ -10958,6 +10991,30 @@
     const tag = preTag !== undefined ? preTag : (cur.tagName || '').toUpperCase();
     const tid = preTid !== undefined ? preTid : (cur.getAttribute ? (cur.getAttribute('data-testid') || '') : '');
 
+    // 删除确认首段的 strong 是用户命名的服务器或技能。下方不可撤销警告也用 strong。
+    if (tag === 'STRONG' && !tid) {
+      const line = cur.parentElement;
+      const modal = line?.parentElement;
+      const id = modal?.getAttribute?.('data-testid');
+      if ((id === 'delete-mcp-modal' || id === 'delete-skill-modal') &&
+          modal.firstElementChild === line && line.classList?.contains('text-secondary-foreground') &&
+          line.firstElementChild === cur && line.lastElementChild === cur && readDirectSingleText(cur)) return true;
+    }
+
+    // 自动化详情的可编辑标题没有列表中的 automation-name，紧邻编辑标题按钮。
+    if (tag === 'SPAN' && !tid && cur.classList?.contains('inline-block') &&
+        cur.classList.contains('truncate') && cur.classList.contains('text-foreground') &&
+        (cur.classList.contains('text-xl') || cur.classList.contains('text-3xl'))) {
+      const title = cur.parentElement;
+      const bar = title?.parentElement;
+      const detail = bar?.parentElement?.parentElement;
+      const edit = cur.nextElementSibling;
+      if (detail?.getAttribute?.('data-testid') === 'sidecar-detail' && hasAttr(detail, 'data-sidecar-id') &&
+          bar.classList?.contains('justify-between') && title.classList?.contains('h-9') &&
+          title.firstElementChild === cur && edit?.tagName === 'BUTTON' &&
+          hasAttr(edit, 'aria-label') && readDirectSingleText(cur)) return true;
+    }
+
     if (tid) {
       if (V241_PROTECTED_USER_TESTIDS.has(tid)) {
         return true;
@@ -12677,6 +12734,54 @@
   // 仅处理有明确界面标识的短词和名称插值，避免将用户的应用名、工具名等再次查词。
   function translateScopedText(el, value) {
     if (!el) return null;
+    if (el.tagName === 'P') {
+      if (el.getAttribute?.('data-testid') === 'automation-instructions-reads' && value.startsWith('Reads ')) {
+        const sources = value.slice(6).replace(/, read-only$/, '（只读）');
+        return '读取 ' + sources;
+      }
+      if (value.endsWith(', always on.') && value !== 'Runs a command, always on.' &&
+          el.classList?.contains('leading-7') && el.classList.contains('text-[15px]') &&
+          hasAncestorTestIdWithin(el, t => t === 'automation-detail-page' || t === 'sidecar-detail', 12)) {
+        return value.slice(0, -', always on.'.length) + '（常驻运行）';
+      }
+      // 同一页面上的账户停用提示与 Google Cloud 条款对收集范围的表述不同。
+      if (value.includes('general usage patterns') &&
+          hasAncestorTestIdWithin(el, t => t === 'post-onboarding-terms-body', 12)) {
+        const disabled = /^Telemetry is turned off for your account\. ([^\r\n]{1,80}) does not collect any of your prompts, content, or model responses but will still collect general usage patterns \(e\.g\., feature adoption, active user counts\)\.$/.exec(value);
+        if (disabled) return '您的账户已关闭遥测功能。' + disabled[1] + ' 不会收集您的提示词、内容或模型回复，但仍会收集功能使用情况、活跃用户数等总体使用数据。';
+        const analytics = /^([^\r\n]{1,80}) does not collect any of your prompts, content, or model responses but does collect general usage patterns such as feature adoption and active user counts \(“product analytics”\)\. Telemetry data will be handled in accordance with the Google Privacy Policy\.$/.exec(value);
+        if (analytics) return analytics[1] + ' 不会收集您的提示词、内容或模型回复，但会收集功能使用情况、活跃用户数等总体使用数据（“产品分析”）。遥测数据将按照《Google 隐私权政策》处理。';
+      }
+    }
+    if (value.startsWith('Stream and control ') && hasAncestorTestIdWithin(el, t => t === 'sidecar-side-panel-callout', 6)) {
+      const panel = /^Stream and control (.+) directly in the side pane\.$/.exec(value);
+      if (panel) return '可直接在侧边窗格中查看 ' + panel[1] + ' 的实时画面并进行操作。';
+    }
+    if (el.tagName === 'SPAN') {
+      if (value.includes(' can now ') && hasAncestorTestIdWithin(el, t => t === 'plugin-grant-card', 4)) {
+        const grant = /^(.+?) can now (.+)$/.exec(value);
+        if (grant) return grant[1] + padCjk(' 现在可以', grant[2], '');
+      }
+      if (value.endsWith(', read-only') && el.classList?.contains('leading-5') &&
+          hasAncestorTestIdWithin(el, t => t === 'automation-settings-edit', 6)) {
+        return value.slice(0, -', read-only'.length) + '（只读）';
+      }
+      const tid = el.getAttribute?.('data-testid');
+      if (tid === 'automation-next-run' || tid === 'automation-last-run-error' ||
+          el.parentElement?.getAttribute?.('data-testid') === 'automation-last-run') {
+        return formatRunTimestamp(value);
+      }
+      // 运行历史第二列为时间，第三列可能直接展示原始会话摘要。
+      const row = el.parentElement?.parentElement;
+      if (row?.getAttribute?.('data-testid') === 'automation-run') {
+        if (el.classList?.contains('tabular-nums')) return formatRunTimestamp(value);
+        if (el.classList?.contains('truncate')) {
+          const outcome = row.getAttribute('data-outcome');
+          if (outcome === 'running' && value.startsWith('Running: ')) return '正在运行：' + value.slice(9);
+          if ((outcome === 'ok' && value !== 'Completed') || (outcome === 'unknown' && value !== 'Ran')) return value;
+        }
+      }
+    }
     // 侧栏时间省略 ago，消息时间带日期提示。两者均限定到各自的时间标签。
     if (el.tagName === 'SPAN' && el.hasAttribute?.('data-screenshot-volatile')) {
       if (el.classList?.contains('tabular-nums') && el.classList.contains('text-right') &&
@@ -13221,6 +13326,11 @@
     if (cachedSnap && cachedSnap[attrName] === original) return;
     if (attrName === 'title') {
       const testId = el.getAttribute('data-testid') || '';
+      // 上次运行的时间戳 title 是原始会话摘要。
+      if (el.tagName === 'SPAN' && el.parentElement?.getAttribute?.('data-testid') === 'automation-last-run') {
+        rememberAttrState(el, attrName, original);
+        return;
+      }
       // 侧栏智能体菜单外层 span[title] 为智能体名称/身份，禁止误翻
       if (el.parentElement && el.parentElement.getAttribute && el.parentElement.getAttribute('data-testid') === 'sidebar-agents-show-item') {
         rememberAttrState(el, attrName, original);
@@ -13300,6 +13410,15 @@
           return;
         }
         rowCur = rowCur.parentElement;
+      }
+    }
+    if (attrName === 'aria-label' && el.getAttribute('data-testid') === 'mcp-server-configure') {
+      const missing = /^Configure (.+), values missing$/.exec(original);
+      if (missing) {
+        const label = '配置 ' + missing[1] + '（部分配置项缺失）';
+        el.setAttribute(attrName, label);
+        rememberAttrState(el, attrName, label);
+        return;
       }
     }
     const scoped = attrName === 'title' && isFinalAppButton(el) ? translateScopedText(el, original) : null;

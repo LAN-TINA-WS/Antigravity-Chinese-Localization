@@ -127,9 +127,40 @@ console.log('\n--- 主进程 WSL 警告与弹窗汉化校验 ---');
 check('main.js 包含 未找到 WSL 发行版 弹窗标题', mainSource.includes("title: '未找到 WSL 发行版',"), true);
 check('main.js 包含 WSL 发行版已不再安装 消息', mainSource.includes('WSL 发行版 "${WSL_DISTRO}" 已不再安装。'), true);
 check('main.js 包含 Antigravity 已改为在 Windows 本地打开 详情', mainSource.includes("detail: 'Antigravity 已改为在 Windows 本地打开。',"), true);
-check('main.js 包含 WSL 配置失败 错误框', mainSource.includes("await electron_1.dialog.showErrorBox('WSL 配置失败', msg);"), true);
-check('main.js 包含 启动失败 错误框', mainSource.includes("await electron_1.dialog.showErrorBox('启动失败', msg);"), true);
-check('main.js 包含 未找到核心二进制组件 错误框', mainSource.includes("await electron_1.dialog.showErrorBox('未找到核心二进制组件', msg);"), true);
+check('main.js 包含 WSL 配置失败 错误框', mainSource.includes("await electron_1.dialog.showErrorBox('WSL 配置失败', translateStartupDialogMessage(msg));"), true);
+check('main.js 包含 启动失败 错误框', mainSource.includes("await electron_1.dialog.showErrorBox('启动失败', translateStartupDialogMessage(msg));"), true);
+check('main.js 包含 未找到核心二进制组件 错误框', mainSource.includes("await electron_1.dialog.showErrorBox('未找到核心二进制组件', translateStartupDialogMessage(msg));"), true);
+
+// 只翻译弹窗正文。原始日志、未知错误详情、路径、发行版名和退出状态仍供诊断使用。
+{
+  const source = mainSource.match(/^function translateStartupDialogMessage\(msg\) \{[\s\S]*?^}/m);
+  const display = source && vm.runInNewContext(source[0] + '\ntranslateStartupDialogMessage');
+  check('启动弹窗的展示函数存在', typeof display, 'function');
+  if (display) {
+    const prefix = 'Failed to install the server into WSL distro "Edit $&":\n';
+    const translated = '无法在 WSL 发行版“Edit $&”中安装服务器。\n';
+    for (const [raw, expected] of [
+      ['language_server binary not found at:\nC:\\中文\\$&\\server.exe\n\nPlease build set a valid location.',
+        '在以下位置找不到语言服务器程序：\nC:\\中文\\$&\\server.exe\n\n请检查安装是否完整，或指定有效的程序路径。'],
+      ['Timeout: language server did not report its port within 12.5s', '语言服务器启动超时，未能在 12.5 秒内报告端口号。'],
+      ['Language server exited unexpectedly (code=17, signal=SIGTERM)', '语言服务器意外退出（退出代码 17，信号 SIGTERM）。'],
+      [prefix + 'WSL install failed (code=-1): Copy $1\nline2', translated + 'WSL 安装失败（退出代码 -1）：Copy $1\nline2'],
+      [prefix + 'Failed to list releases: HTTP 503', translated + '无法获取版本列表：HTTP 503'],
+      [prefix + 'Failed to download WSL server binary: HTTP 404', translated + '无法下载 WSL 服务端程序：HTTP 404'],
+      [prefix + 'Failed to fetch insiders channel file: HTTP 502', translated + '无法获取 Insiders 渠道文件：HTTP 502'],
+      [prefix + 'No version in insiders channel file at https://example.org/$1', translated + 'Insiders 渠道文件 https://example.org/$1 中没有版本信息。'],
+      [prefix + 'Release 1.2.3 not found at https://example.org/$&', translated + '在 https://example.org/$& 找不到版本 1.2.3。'],
+      [prefix + 'ANTIGRAVITY_WSL_LS_PATH does not exist: C:\\A B', translated + 'ANTIGRAVITY_WSL_LS_PATH 指向的路径不存在：C:\\A B'],
+      [prefix + 'unexpected $&\nCopy', translated + 'unexpected $&\nCopy'],
+      ['raw $&\nSettings', 'raw $&\nSettings'],
+    ]) {
+      check('弹窗汉化保留动态值 ' + raw, display(raw), expected);
+      check('弹窗中文保持原样', display(expected), expected);
+    }
+    check('保留非文本错误', display(null), null);
+  }
+  check('无界面模式仍打印原始消息', mainSource.includes("console.error('Startup failed:', msg);"), true);
+}
 check('main.js 包含 确认退出 弹窗标题', mainSource.includes("title: '确认退出',"), true);
 check('main.js 包含 您确定要退出吗 提示文案', mainSource.includes("message: '您确定要退出吗？',"), true);
 check('main.js 包含 确认退出 取消/退出 按钮', mainSource.includes("buttons: ['取消', '退出'],"), true);
