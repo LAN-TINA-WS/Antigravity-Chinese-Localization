@@ -328,7 +328,8 @@ for (const badTitleArgs of [
       fs.copyFileSync(path.join(root, 'app.asar.ready'), path.join(resDir, 'app.asar'));
 
       // 含 ^ 目录离线桥接 + 直接按回车退出不再 exit 255 崩溃
-      const rBridge = spawnSync('cmd.exe', ['/d', '/s', '/c', `""${path.join(tmpBat, '打开汉化控制中心.bat')}""`], {
+      const cmdExe = process.env.ComSpec || 'cmd.exe';
+      const rBridge = spawnSync(cmdExe, ['/d', '/s', '/c', `""${path.join(tmpBat, '打开汉化控制中心.bat')}""`], {
         encoding: 'utf-8',
         windowsVerbatimArguments: true,
         input: '\r\n',
@@ -345,7 +346,7 @@ for (const badTitleArgs of [
       check('打开汉化控制中心.bat 含 ^ 目录离线桥接且按回车退出返回 0 无语法崩溃', rBridge.status === 0 && !String(rBridge.stderr || '').trim(), true);
 
       // PORT 含非法字符与注入载荷时安全回落 3388
-      const rPort = spawnSync('cmd.exe', ['/d', '/s', '/c', `""${path.join(tmpBat, '打开汉化控制中心.bat')}""`], {
+      const rPort = spawnSync(cmdExe, ['/d', '/s', '/c', `""${path.join(tmpBat, '打开汉化控制中心.bat')}""`], {
         encoding: 'utf-8',
         windowsVerbatimArguments: true,
         env: {

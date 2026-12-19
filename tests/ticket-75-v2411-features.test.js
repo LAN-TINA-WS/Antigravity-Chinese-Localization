@@ -1067,6 +1067,14 @@ for (const [en, zh] of [
     translateNode(ordinary);
     check('普通文本不套用控件规则 ' + label, ordinary.textContent, label);
   }
+  // PR #192 收尾加固：ICU \u202f 窄空格时间、直引号条款及同屏「本地权限」统一
+  check('同屏本地权限副标题统一 #1', translateString('Inherits from global settings. Local permissions have higher priority.'), '继承自全局设置。本地权限具有更高的优先级。');
+  check('同屏本地权限副标题统一 #2', translateString('Local permissions have higher priority.'), '本地权限具有更高的优先级。');
+  check('ICU 窄不换行空格 (\\u202f) Next run 时间兼容', translateString('Next run tomorrow around 5:32\u202fPM PST'), '下次运行：明天 17:32 左右（PST）');
+  const straightQuoteP = mockEl('p', [mockText('Antigravity does not collect any of your prompts, content, or model responses but does collect general usage patterns such as feature adoption and active user counts ("product analytics"). Telemetry data will be handled in accordance with the Google Privacy Policy.')]);
+  const straightQuoteTerms = mockEl('div', [straightQuoteP], { 'data-testid': 'post-onboarding-terms-body' });
+  translateNode(straightQuoteTerms);
+  check('post-onboarding-terms-body 直引号兼容', straightQuoteP.textContent, 'Antigravity 不会收集您的提示词、内容或模型回复，但会收集功能使用情况、活跃用户数等总体使用数据（“产品分析”）。遥测数据将按照《Google 隐私权政策》处理。');
 }
 
 console.log(`\n=== Ticket-75 测试结果: ${passed}/${total} 断言通过 ===`);

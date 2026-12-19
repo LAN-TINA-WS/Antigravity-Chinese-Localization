@@ -22,6 +22,9 @@
 *.bat text eol=crlf
 *.cmd text eol=crlf
 
+# Preserve official extracted ASAR files verbatim (avoid CRLF drift on LICENSE/notices on Windows).
+extracted/** -text
+
 # Binary archives and media assets must never undergo line-ending conversion.
 *.asar binary
 *.ready binary

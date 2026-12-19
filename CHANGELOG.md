@@ -16,11 +16,12 @@
 - **新增 9 项 v2.42.0 用户内容护盾与 4 项 Markdown 控件放行**：在 `V241_USER_CONTENT_TESTIDS` 中纳入 `computer-app-policy-path`、`permission-upload-file-{label,path,stem,tail}`、`configure-branches-folder-label`、`compact-media-caption`、`rc-pairing-code` 与 `custom-mcp-server-url-readonly`，防止本地路径、上传文件名、分支目录、媒体标题、配对码与 MCP URL 被误译；在 `MARKDOWN_CARVED_OUT_TESTIDS` 中精准放行 `chat-automation-card-{enable,open}` 与 `webview-picked-element-{add-to-chat,comment}`，并扩展 `translateAriaActionLabel` 支持自动化详情、关闭/更新/取消配对等无障碍动词。
 - **官方 `zh-CN.json` 7,003 条中文零误改**：对官方 `v2.42.0` `zh-CN.json` 全部 `7,003` 条中文消息全量实测 **0 误改**，并覆盖 `203/308` 条官方未译完英文残留。
 
-### 3. 整合社区高质量安全与体验 PR（PR #183、PR #186、PR #187）
+### 3. 整合社区高质量安全与体验 PR（PR #183、PR #186、PR #187、PR #192）
 - **内置简中复测指南（PR #183 `@jchen0102`）**：新增 `docs/native-zh-cn-verification.md` 及双语 README 索引，提供同窗口语言核对与离线 `zh-CN.json` 兼容性复测脚本。
 - **自动恢复同版官方原包防误判（PR #186 `@zzj2004`）**：在 `auto-restore.js` 候选筛选、手动/云端预检与暂存替换前统一复用 `isLocalizedAsar` 核验汉化标记，避免误放的同版本官方原包遮蔽有效缓存或误报 `RESTORED`（+4 组回归用例）。
 - **代码区空属性保护、WSL 发行版原名与无障碍标签补全（PR #187 `@zzj2004`）**：以 `hasCodeMarker()` 修复 `data-code=""` 空值属性穿透；保护 `Connect to WSL` 子菜单中本机发行版原名不被误译；修复无标题 `Open image 2 of 4, 3 more` 媒体解析；为 5 个原生 HTML 独立页补齐 `<html lang="zh-CN">` 并汉化通行密钥二维码 `aria-label`。
-- **全量打包与验收**：词典更新至 **`6,886` 键（`0` 重复、`0` 大小写冲突）**，`coreWords` **`118` 词**，`DYNAMIC_RULES` **`815` 组（`730` 首词索引 + `85` 通配）**，瘦身规格 `app.asar.ready` 体积 **`10,729,525` 字节（`10.23 MiB`）**（`211/211` `dist/*.js` + `378/378` unpacked 精确对齐），全工程 **92/92 组 TDD 测试套件 100% ALL GREEN**。
+- **自动化日期、Command-ID 原生菜单与用户命名/诊断隔离（PR #192 `@renayorha` + 收尾加固）**：在 `main.js` 将 3 处启动错误弹窗正文仅在展示层汉化（保留英文 `err.message` 与控制台输出）；将 `ipcHandlers.js` 上下文菜单升级为 Command-ID 精准映射以保护 `group-`/`project-` 用户自命名项；补全自动化闰年/时区日期、ICU `\u202f` 窄空格时间、直/弯引号条款、`Web search prioritized` 多级域名与同屏「本地权限」统一，并在 `.gitattributes` 增加 `extracted/** -text` 防止 Windows `autocrlf` 引发包体漂移。
+- **全量打包与验收**：词典更新至 **`6,887` 键（`0` 重复、`0` 大小写冲突）**，`coreWords` **`118` 词**，`DYNAMIC_RULES` **`815` 组（`730` 首词索引 + `85` 通配）**，官方 `zh-CN.json` 7,003 条中文 **0 误改**，瘦身规格 `app.asar.ready` 体积 **`10,748,443` 字节（`10.25 MiB`）**（`211/211` `dist/*.js` + `378/378` unpacked 精确对齐），全工程 **92/92 组 TDD 测试套件 100% ALL GREEN**。
 
 ---
 

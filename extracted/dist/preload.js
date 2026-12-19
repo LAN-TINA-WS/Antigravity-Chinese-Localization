@@ -2816,9 +2816,9 @@ if (!isRemoteWindow) {
     "Review my design": "审核我的设计",
     "Review this paper": "审核此论文/文档",
     "Local Permissions": "本地权限",
-    "Inherits from global settings. Local permissions have higher priority.": "继承自全局设置。项目专属权限具有更高的优先级。",
+    "Inherits from global settings. Local permissions have higher priority.": "继承自全局设置。本地权限具有更高的优先级。",
     "Inherits from global settings.": "继承自全局设置。",
-    "Local permissions have higher priority.": "项目专属权限具有更高的优先级。",
+    "Local permissions have higher priority.": "本地权限具有更高的优先级。",
     "Danger Zone": "危险区域",
     "Delete Project": "删除项目",
     "Permanently delete this project and all of its conversations.": "永久删除当前项目及其所有历史对话。",
@@ -9564,7 +9564,7 @@ if (!isRemoteWindow) {
   }
 
   function formatScheduleTime(value) {
-    const match = /^(1[0-2]|[1-9])(?::([0-5]\d))? (AM|PM)$/.exec(value);
+    const match = /^(1[0-2]|[1-9])(?::([0-5]\d))?[ \u202f](AM|PM)$/.exec(value);
     if (!match) return null;
     const hour = Number(match[1]) % 12 + (match[3] === 'PM' ? 12 : 0);
     return String(hour).padStart(2, '0') + ':' + (match[2] || '00');
@@ -9587,7 +9587,7 @@ if (!isRemoteWindow) {
   }
 
   function formatRunTimestamp(value) {
-    const match = /^(.{3,24}?),? (\d{1,2}:\d{2} [AP]M)$/.exec(value);
+    const match = /^(.{3,24}?),? (\d{1,2}:\d{2}[ \u202f][AP]M)$/.exec(value);
     if (!match) return formatRunDate(value);
     const date = formatRunDate(match[1]);
     const time = formatScheduleTime(match[2]);
@@ -9596,7 +9596,7 @@ if (!isRemoteWindow) {
 
   function formatNextRun(day, clock) {
     const date = formatRunDate(day);
-    const parts = /^(\d{1,2}:\d{2} [AP]M)(?: ([^\r\n]{1,80}))?$/.exec(clock);
+    const parts = /^(\d{1,2}:\d{2}[ \u202f][AP]M)(?: ([^\r\n]{1,80}))?$/.exec(clock);
     const time = parts && formatScheduleTime(parts[1]);
     if (!date || !time) return null;
     return '下次运行：' + date + ' ' + time + ' 左右' + (parts[2] ? '（' + parts[2] + '）' : '');
@@ -22108,7 +22108,7 @@ if (!isRemoteWindow) {
           hasAncestorTestIdWithin(el, t => t === 'post-onboarding-terms-body', 12)) {
         const disabled = /^Telemetry is turned off for your account\. ([^\r\n]{1,80}) does not collect any of your prompts, content, or model responses but will still collect general usage patterns \(e\.g\., feature adoption, active user counts\)\.$/.exec(value);
         if (disabled) return '您的账户已关闭遥测功能。' + disabled[1] + ' 不会收集您的提示词、内容或模型回复，但仍会收集功能使用情况、活跃用户数等总体使用数据。';
-        const analytics = /^([^\r\n]{1,80}) does not collect any of your prompts, content, or model responses but does collect general usage patterns such as feature adoption and active user counts \(“product analytics”\)\. Telemetry data will be handled in accordance with the Google Privacy Policy\.$/.exec(value);
+        const analytics = /^([^\r\n]{1,80}) does not collect any of your prompts, content, or model responses but does collect general usage patterns such as feature adoption and active user counts \([“"]product analytics[”"]\)\. Telemetry data will be handled in accordance with the Google Privacy Policy\.$/.exec(value);
         if (analytics) return analytics[1] + ' 不会收集您的提示词、内容或模型回复，但会收集功能使用情况、活跃用户数等总体使用数据（“产品分析”）。遥测数据将按照《Google 隐私权政策》处理。';
       }
     }
