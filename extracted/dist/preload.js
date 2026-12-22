@@ -777,16 +777,42 @@ function openSettingsResultOf(v) {
         appName: typeof name === 'string' ? name.slice(0, 256) : '',
     };
 }
+/**
+ * Truncates `v` to at most `max` Unicode code points, replacing the last kept
+ * code point with U+2026 when truncated. Kept inline because sandboxed preload
+ * cannot use relative runtime imports; matches `capStr` in
+ * `src/computer/desktopHelperDriver.ts` without splitting surrogate pairs or
+ * allocating an array over the full string.
+ */
+function capCodePoints(v, max) {
+    if (max <= 0) {
+        return '';
+    }
+    if (v.length <= max) {
+        return v;
+    }
+    let count = 0;
+    let end = 0;
+    for (const ch of v) {
+        if (count === max) {
+            return `${v.slice(0, end)}\u2026`;
+        }
+        if (count < max - 1) {
+            end += ch.length;
+        }
+        count++;
+    }
+    return v;
+}
 /** P0-1B: a parked confirmation from main, only its known fields. */
 function parkedConfirmationOf(v) {
     if (!v || typeof v !== 'object') {
         return null;
     }
     const o = v;
-    const s = (k, max = 500) => typeof k === 'string' ? k.slice(0, max) : '';
-    const sn = (k, max = 500) => typeof k === 'string' && k ? k.slice(0, max) : null;
+    const s = (k, max = 500) => typeof k === 'string' ? capCodePoints(k, max) : '';
+    const sn = (k, max = 500) => typeof k === 'string' && k ? capCodePoints(k, max) || null : null;
     const el = (o['element'] && typeof o['element'] === 'object' ? o['element'] : {});
-    const crop = o['cropDataUrl'];
     return {
         category: s(o['category'], 16),
         source: o['source'] === 'layer2' ? 'layer2' : 'layer1',
@@ -807,9 +833,6 @@ function parkedConfirmationOf(v) {
         agentSays: null,
         expiresAtMs: typeof o['expiresAtMs'] === 'number' ? o['expiresAtMs'] : 0,
         canApprove: o['canApprove'] === true && o['secureField'] !== true,
-        cropDataUrl: typeof crop === 'string' && crop.startsWith('data:image/png;base64,')
-            ? crop
-            : null,
     };
 }
 const CONFIRM_REFUSALS = [
@@ -1679,7 +1702,11 @@ const computerPreviewAPI = {
         }
     },
     confirmParkedOp: async (displayId, choice) => {
-        if (!userActivated()) {
+        // Fail-closed `deny` and `take_over` drop the parked op immediately with
+        // zero desktop actuation even when an unfocused tiled-window click consumed
+        // transient activation; `approve` (and any unknown choice) requires an
+        // active user gesture.
+        if (choice !== 'deny' && choice !== 'take_over' && !userActivated()) {
             return { ok: false, reason: 'no_user_activation' };
         }
         try {
@@ -1992,7 +2019,10 @@ if (isRemoteWindow) {
     electron_1.contextBridge.exposeInMainWorld('desktopMic', remoteDesktopMic);
 }
 else {
-    electron_1.contextBridge.exposeInMainWorld('electronUpdater', updaterAPI);
+    // Repeats updater.ts: on Linux only AppImages update themselves.
+    if (process.platform !== 'linux' || process.env.APPIMAGE) {
+        electron_1.contextBridge.exposeInMainWorld('electronUpdater', updaterAPI);
+    }
     electron_1.contextBridge.exposeInMainWorld('dialog', dialogAPI);
     electron_1.contextBridge.exposeInMainWorld('logs', logsAPI);
     electron_1.contextBridge.exposeInMainWorld('deepLink', deepLinkAPI);
@@ -9244,7 +9274,27 @@ if (!isRemoteWindow) {
     "Added plugins sync with Antigravity app.": "已添加的插件会与 Antigravity 应用同步。",
     "Retry loading media": "重试加载媒体",
     "Select the latest snapshot from the quick pick.": "从快速选择器中选择最新快照。",
-    "Go to Workspace > Restore to Snapshot in the top menu.": "在顶部菜单中前往“工作区 > 恢复到快照”。"
+    "Go to Workspace > Restore to Snapshot in the top menu.": "在顶部菜单中前往“工作区 > 恢复到快照”。",
+    "Not included in base quota. Usage is billed pay-as-you-go. Contact your administrator for access.": "不包含在基础配额中。用量按随用随付方式结算。如需获取访问权限，请联系您的管理员。",
+    "Third-party models use pay-as-you-go billing. Contact your administrator for access.": "第三方模型采用随用随付结算方式。如需获取访问权限，请联系您的管理员。",
+    "Your project's weekly Gemini Enterprise base quota.": "您的项目每周的 Gemini Enterprise 基础配额。",
+    "You can upgrade to a higher Google AI Ultra plan to receive the highest rate limits.": "您可以升级到更高级别的 Google AI Ultra 方案，以获享最高速率限制。",
+    "Upgrade for higher limits and uninterrupted access.": "升级即可获享更高用量限额及不间断的访问权限。",
+    "This account is ineligible for higher rate limits through a Google AI plan at this time.": "此账户目前不符合通过 Google AI 方案获享更高速率限制的资格。",
+    "This account is ineligible for higher rate limits in your region at this time.": "此账户目前在您所在的地区不符合获享更高速率限制的资格。",
+    "Request an upgrade from your Workspace administrator for higher limits and uninterrupted access.": "请向您的 Workspace 管理员请求升级，以获享更高用量限额及不间断的访问权限。",
+    "Upgrade to AI Ultra for Business to receive the highest rate limits.": "升级到 AI Ultra for Business，即可获享最高速率限制。",
+    "Upgrade to AI Ultra Access to receive the highest rate limits.": "升级到 AI Ultra Access，即可获享最高速率限制。",
+    "Contact your Workspace admin to upgrade for the highest rate limits.": "请联系您的 Workspace 管理员进行升级，以获享最高速率限制。",
+    "You are subscribed to the best plan.": "您已订阅最高级别的方案。",
+    "You are subscribed to the best Google Workspace plan.": "您已订阅最高级别的 Google Workspace 方案。",
+    "A few things to know and two settings to review.": "需要了解几点，并检查两项设置。",
+    "Create a custom workspace using normal folders and/or CitC workspaces.": "使用普通文件夹和/或 CitC 工作区创建自定义工作区。",
+    "Create a custom workspace from one or more folders.": "使用一个或多个文件夹创建自定义工作区。",
+    "Create a workspace to set the agent and environment for its conversations.": "创建工作区，为其对话设置智能体和环境。",
+    "Remote peer is unavailable.": "远程对等端不可用。",
+    "Remote peer settings are unavailable.": "远程对等端设置不可用。",
+    "Verify agent actions": "验证智能体操作"
 };
 
   const coreWords = {

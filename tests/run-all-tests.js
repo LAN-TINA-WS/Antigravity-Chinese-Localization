@@ -89,6 +89,7 @@ const tests = [
   'ticket-73-v2390-features.test.js',
   'ticket-74-v2400-features.test.js',
   'ticket-75-v2411-features.test.js',
+  'ticket-76-v2430-features.test.js',
   'check-injection-syntax.js',
   'verify-ready-asar.js',
   'lf-line-endings.test.js',

@@ -31,6 +31,7 @@ exports.fgStageFor = fgStageFor;
 exports.handleAppLockTakeover = handleAppLockTakeover;
 exports.appLockTakeoverOf = appLockTakeoverOf;
 const appIdCodec_1 = require("../computer/appIdCodec");
+const fgStage_1 = require("../computer/fgStage");
 const overlay_1 = require("../computer/overlay");
 /** The helper drops every lock without a fresh set within this (crash fail-safe). */
 exports.APP_LOCK_TTL_MS = 30000;
@@ -107,7 +108,16 @@ function fgScreenIndicatorFor(input) {
     }
     const sorted = [...fgAgents].sort((a, b) => (b.lastActivityMs ?? 0) - (a.lastActivityMs ?? 0));
     const primary = sorted[0];
-    let bundleId = primary?.lockedApps?.[0];
+    const rawFgBundle = primary?.foregroundBundleId?.trim() || undefined;
+    const primaryLocks = primary?.lockedApps ?? [];
+    const matchingLockBundle = rawFgBundle
+        ? primaryLocks.length > 0
+            ? primaryLocks.find((id) => id.toLowerCase() === rawFgBundle.toLowerCase())
+            : (input.targets?.find((t) => t.mode === 'window' &&
+                Boolean(t.appId) &&
+                t.appId.toLowerCase() === rawFgBundle.toLowerCase())?.appId ?? rawFgBundle)
+        : undefined;
+    let bundleId = matchingLockBundle ?? primaryLocks[0];
     if (!bundleId && input.targets?.length) {
         const fgIds = new Set(sorted.map((a) => a.actor.id));
         const fgTargets = input.targets
@@ -118,10 +128,19 @@ function fgScreenIndicatorFor(input) {
             fgTargets.find((t) => t.actorId === primary.actor.id)?.appId ??
                 fgTargets[0]?.appId;
     }
+    const overrideBundle = input.activeBundleOverride?.trim() || undefined;
+    const bundleOverridden = Boolean(overrideBundle &&
+        (!bundleId || overrideBundle.toLowerCase() !== bundleId.toLowerCase()));
+    if (overrideBundle) {
+        bundleId = overrideBundle;
+    }
     const rawPrimaryName = (primary?.appName || '').trim();
     const fallbackName = (input.appName || '').trim();
     let appName;
-    if (rawPrimaryName && !(0, appIdCodec_1.looksLikeAppId)(rawPrimaryName, bundleId)) {
+    if (bundleOverridden) {
+        appName = bundleId ?? '';
+    }
+    else if (rawPrimaryName && !(0, appIdCodec_1.looksLikeAppId)(rawPrimaryName, bundleId)) {
         appName = rawPrimaryName;
     }
     else if (fallbackName && !(0, appIdCodec_1.looksLikeAppId)(fallbackName, bundleId)) {
@@ -139,7 +158,7 @@ function fgScreenIndicatorFor(input) {
 }
 /**
  * The apps to lock, sorted by bundle id: one entry per app with the agents
- * working in it (most recent first); the label and color are the most recent
+ * working in it (most recent first); the label is the most recent
  * agent's. Active for the whole agent session (while the agent stays in the
  * lease and is not stopped, paused, or taken over); fails closed when the
  * stream is disconnected, paused, or user-stopped.
@@ -196,7 +215,6 @@ function appLocksFor(i) {
             app: e.app,
             actor_ids: e.agents.map((a) => a.actor.id),
             label: (0, overlay_1.overlayLabel)(first.label ?? ''),
-            color: (0, overlay_1.overlayColorHex)((0, overlay_1.overlayColorIndex)(first.id, first.colorIndex)),
             foreground,
         };
     })
@@ -237,7 +255,16 @@ function fgStageFor(input) {
     }
     const sorted = [...fgAgents].sort((a, b) => (b.lastActivityMs ?? 0) - (a.lastActivityMs ?? 0));
     const primary = sorted[0];
-    let bundleId = primary?.lockedApps?.[0];
+    const rawFgBundle = primary?.foregroundBundleId?.trim() || undefined;
+    const primaryLocks = primary?.lockedApps ?? [];
+    const matchingLockBundle = rawFgBundle
+        ? primaryLocks.length > 0
+            ? primaryLocks.find((id) => id.toLowerCase() === rawFgBundle.toLowerCase())
+            : (input.targets?.find((t) => t.mode === 'window' &&
+                Boolean(t.appId) &&
+                t.appId.toLowerCase() === rawFgBundle.toLowerCase())?.appId ?? rawFgBundle)
+        : undefined;
+    let bundleId = matchingLockBundle ?? primaryLocks[0];
     if (!bundleId && input.targets?.length) {
         const fgIds = new Set(sorted.map((a) => a.actor.id));
         const fgTargets = input.targets
@@ -279,12 +306,84 @@ class AppLockSync {
         }
     }
     /**
-     * Marks the active Stage Mode session skipped (e.g. controlled app window is
-     * native full-screen) and restores Hub bounds cleanly.
+     * Marks the active Stage Mode session skipped/untiled (e.g. controlled app
+     * window is native full-screen, `target_user_disrupted`, or
+     * `hub_user_disrupted`). Restores pre-stage Hub bounds on all target-side
+     * reasons and preserves current Hub bounds only for `hub_user_disrupted`.
      */
-    markFgStageSkipped() {
+    markFgStageSkipped(reason) {
         this.fgStageSkipped = true;
+        const trimmed = typeof reason === 'string' ? reason.trim() : '';
+        this.fgStageSkipReason = trimmed.length > 0 ? trimmed : undefined;
         this.sync(true);
+    }
+    /**
+     * Clears any target-specific `fgStageSkipped` latch when swapping to a new
+     * staged target app, preserving Hub-self disruption (`hub_user_disrupted`).
+     */
+    clearTargetFgStageSkipped() {
+        this.deniedHeldEnterKey = undefined;
+        if (this.fgStageSkipped &&
+            !(0, fgStage_1.isHubSelfDisruptionReason)(this.fgStageSkipReason)) {
+            this.fgStageSkipped = false;
+            this.fgStageSkipReason = undefined;
+        }
+    }
+    /**
+     * Dynamically flexes the staged Hub left pane (down to `FG_STAGE_MIN_HUB_WIDTH_PT`,
+     * 500 pt) for a wide
+     * min-width target window during active `FG_TILED` control and immediately
+     * pushes updated `hub_right` (plus correlated one-shot `flex_ack_id` when
+     * `requestId` is provided) via `app_lock_set`, acknowledging declined or
+     * raced requests immediately so the helper never stalls before rolling back.
+     */
+    flexFgStageTargetWidth(requiredTargetWidth, bundleId, requestId) {
+        if (this.stopped) {
+            return false;
+        }
+        const validAckId = typeof requestId === 'number' &&
+            Number.isSafeInteger(requestId) &&
+            requestId > 0
+            ? requestId
+            : undefined;
+        const sendAck = () => {
+            this.pendingFlexAckId = validAckId;
+            try {
+                this.sync(true);
+            }
+            finally {
+                this.pendingFlexAckId = undefined;
+            }
+        };
+        const rawStage = this.opts.fgStage?.();
+        if (this.fgStageSkipped ||
+            !Number.isFinite(requiredTargetWidth) ||
+            requiredTargetWidth <= 0 ||
+            !rawStage?.enabled ||
+            !rawStage.state.active ||
+            rawStage.heldOnly ||
+            !rawStage.controller) {
+            if (validAckId !== undefined && rawStage?.enabled) {
+                sendAck();
+            }
+            return false;
+        }
+        const reqApp = typeof bundleId === 'string' ? (0, appIdCodec_1.appIdKey)(bundleId) : '';
+        const curApp = (0, appIdCodec_1.appIdKey)(rawStage.state.bundle_id ?? '');
+        if (reqApp && curApp && reqApp !== curApp) {
+            if (validAckId !== undefined) {
+                sendAck();
+            }
+            return false;
+        }
+        let res;
+        try {
+            res = rawStage.controller.flexForTargetWidth?.(requiredTargetWidth);
+        }
+        finally {
+            sendAck();
+        }
+        return res?.flexed === true;
     }
     exitControllers(current, reason) {
         current?.exit(reason);
@@ -292,6 +391,47 @@ class AppLockSync {
             this.lastStageController.exit(reason);
         }
         this.lastStageController = undefined;
+    }
+    buildHeldFallbackPayload(controller, fallbackBundleId) {
+        const coloc = controller.getColocationState?.();
+        const heldBundle = this.lastTiledStagePayload?.bundle_id ?? fallbackBundleId;
+        const heldRight = coloc?.hubRight ?? this.lastTiledStagePayload?.hub_right;
+        const heldWid = coloc?.hubWindowId ?? this.lastTiledStagePayload?.hub_window_id;
+        const heldDisplay = coloc?.hubDisplayId ?? this.lastTiledStagePayload?.hub_display_id;
+        const heldWorkArea = this.lastTiledStagePayload !== undefined
+            ? this.lastTiledStagePayload.hub_work_area
+            : coloc?.hubWorkArea;
+        if (heldRight === undefined || !Number.isFinite(heldRight)) {
+            return { active: false };
+        }
+        return {
+            active: true,
+            ...(heldBundle ? { bundle_id: heldBundle } : {}),
+            actor_ids: [],
+            hub_right: heldRight,
+            ...(heldWid !== undefined &&
+                Number.isSafeInteger(heldWid) &&
+                heldWid > 0 &&
+                heldWid <= 4294967295
+                ? { hub_window_id: heldWid }
+                : {}),
+            ...(heldDisplay !== undefined &&
+                Number.isSafeInteger(heldDisplay) &&
+                heldDisplay > 0 &&
+                heldDisplay <= 4294967295
+                ? { hub_display_id: heldDisplay }
+                : {}),
+            ...(heldWorkArea !== undefined &&
+                Number.isFinite(heldWorkArea.x) &&
+                Number.isFinite(heldWorkArea.y) &&
+                Number.isFinite(heldWorkArea.width) &&
+                heldWorkArea.width > 0 &&
+                Number.isFinite(heldWorkArea.height) &&
+                heldWorkArea.height > 0
+                ? { hub_work_area: heldWorkArea }
+                : {}),
+            ...(coloc?.carryPinned === true ? { carry_pinned: true } : {}),
+        };
     }
     /** Recomputes the set; sends it if it changed (or `force`). */
     sync(force = false) {
@@ -314,50 +454,167 @@ class AppLockSync {
             const nextStageApp = rawStage.state.active
                 ? (0, appIdCodec_1.appIdKey)(rawStage.state.bundle_id ?? '')
                 : '';
+            const prevStageApp = this.lastFgStageApp;
+            const prevSkipped = this.fgStageSkipped;
+            const prevSkipReason = this.fgStageSkipReason;
+            const stageAppSwitched = Boolean(nextStageApp && prevStageApp && nextStageApp !== prevStageApp);
             if (this.fgStageSkipped &&
-                nextStageApp &&
-                this.lastFgStageApp &&
-                nextStageApp !== this.lastFgStageApp) {
+                !(0, fgStage_1.isHubSelfDisruptionReason)(this.fgStageSkipReason) &&
+                stageAppSwitched) {
                 this.fgStageSkipped = false;
+                this.fgStageSkipReason = undefined;
             }
-            this.lastFgStageApp = nextStageApp;
             if (rawStage.state.active && !this.fgStageSkipped) {
                 if (this.lastStageController &&
                     this.lastStageController !== rawStage.controller) {
                     this.lastStageController.exit();
+                    this.deniedHeldEnterKey = undefined;
                 }
                 if (rawStage.controller) {
                     this.lastStageController = rawStage.controller;
                 }
                 const wasSplitHeld = rawStage.controller?.isSplitHeld?.() === true;
-                const ctl = rawStage.controller?.enter({
-                    ...(rawStage.ownerRootConversationId
-                        ? { ownerRootConversationId: rawStage.ownerRootConversationId }
-                        : {}),
-                    ...(rawStage.heldOnly ? { heldOnly: true } : {}),
-                });
-                if (ctl?.noWindow) {
-                    stagePayload = { active: false };
-                    windowUnavailableWasHeld = wasSplitHeld;
+                const enterKey = `${nextStageApp}\0${(rawStage.state.actor_ids ?? []).join(',')}`;
+                const hasPendingSwap = rawStage.controller?.getColocationState?.()?.pendingCrossSpaceSwap ===
+                    true;
+                if (rawStage.heldOnly ||
+                    !wasSplitHeld ||
+                    hasPendingSwap ||
+                    (this.deniedHeldEnterKey !== undefined &&
+                        this.deniedHeldEnterKey !== enterKey)) {
+                    this.deniedHeldEnterKey = undefined;
                 }
-                else if (ctl?.hubFullscreen) {
-                    stagePayload = { ...rawStage.state, hub_fullscreen: true };
-                }
-                else if (rawStage.controller &&
-                    (ctl?.hubRight === undefined || !Number.isFinite(ctl.hubRight))) {
-                    // Hub window is untileable (< 1280 pt, minimized, hidden, or
-                    // setBounds failed): keep `FG_UNTILED` on the controller without
-                    // asking the helper to tile the target app against an untiled Hub.
-                    stagePayload = { active: false };
+                if (this.deniedHeldEnterKey === enterKey &&
+                    rawStage.controller &&
+                    wasSplitHeld) {
+                    // A cross-Space swap from `BG_HELD` already rolled back for this
+                    // exact `(bundle_id, actor_ids)` turn: preserve the flexed held slot
+                    // and held bundle across repeat `sync()` / 10 s heartbeats without
+                    // calling `resetFlex()`, flipping `heldFgStage`, or tearing down the
+                    // held app window.
+                    this.fgStageSkipped = prevSkipped;
+                    this.fgStageSkipReason = prevSkipReason;
+                    stagePayload = this.buildHeldFallbackPayload(rawStage.controller, rawStage.state.bundle_id);
                 }
                 else {
-                    stagePayload = {
-                        ...rawStage.state,
-                        ...(ctl?.hubRight !== undefined ? { hub_right: ctl.hubRight } : {}),
-                    };
+                    const ctl = rawStage.controller?.enter({
+                        ...(rawStage.ownerRootConversationId
+                            ? { ownerRootConversationId: rawStage.ownerRootConversationId }
+                            : {}),
+                        ...(rawStage.heldOnly ? { heldOnly: true } : {}),
+                        ...(stageAppSwitched && !rawStage.heldOnly
+                            ? { raiseZOrder: true }
+                            : {}),
+                    });
+                    if (ctl?.noWindow) {
+                        this.deniedHeldEnterKey = undefined;
+                        if (nextStageApp) {
+                            this.lastFgStageApp = nextStageApp;
+                        }
+                        stagePayload = { active: false };
+                        this.lastTiledStagePayload = undefined;
+                        windowUnavailableWasHeld = wasSplitHeld;
+                    }
+                    else if (ctl?.hubFullscreen) {
+                        this.deniedHeldEnterKey = undefined;
+                        if (nextStageApp) {
+                            this.lastFgStageApp = nextStageApp;
+                        }
+                        rawStage.onEnterCommitted?.();
+                        stagePayload = { ...rawStage.state, hub_fullscreen: true };
+                        this.lastTiledStagePayload = undefined;
+                    }
+                    else if (ctl?.hubUnavailable &&
+                        wasSplitHeld &&
+                        rawStage.controller &&
+                        rawStage.controller.isSplitHeld?.() === true) {
+                        // Cross-Space `enter()` from `BG_HELD` aborted and rolled back
+                        // before `resetFlex()` or `onEnterCommitted()`: keep `lastFgStageApp`,
+                        // `heldFgStage`, flexed Hub width, and a passive `BG_HELD` payload
+                        // (`actor_ids: []`) intact across subsequent `sync()` / heartbeats.
+                        this.fgStageSkipped = prevSkipped;
+                        this.fgStageSkipReason = prevSkipReason;
+                        if (!rawStage.heldOnly) {
+                            this.deniedHeldEnterKey = enterKey;
+                        }
+                        stagePayload = this.buildHeldFallbackPayload(rawStage.controller, rawStage.state.bundle_id);
+                    }
+                    else if (rawStage.controller &&
+                        (ctl?.hubRight === undefined || !Number.isFinite(ctl.hubRight))) {
+                        // Hub window is untileable (< 1280 pt, minimized, hidden, or
+                        // setBounds failed): keep `FG_UNTILED` on the controller without
+                        // asking the helper to tile the target app against an untiled Hub.
+                        this.deniedHeldEnterKey = undefined;
+                        if (nextStageApp) {
+                            this.lastFgStageApp = nextStageApp;
+                        }
+                        rawStage.onEnterCommitted?.();
+                        stagePayload = { active: false };
+                        this.lastTiledStagePayload = undefined;
+                    }
+                    else {
+                        this.deniedHeldEnterKey = undefined;
+                        let hubRight = ctl?.hubRight;
+                        let hubDisplayId = ctl?.hubDisplayId;
+                        let hubWorkArea = ctl?.hubWorkArea;
+                        if (stageAppSwitched) {
+                            // Restore default 30/70 width ONLY after `enter()` succeeds so a
+                            // rolled-back cross-Space `BG_HELD` swap never widens a flexed Hub.
+                            const flexReset = rawStage.controller?.resetFlex?.();
+                            if (flexReset?.flexed &&
+                                flexReset.hubRight !== undefined &&
+                                Number.isFinite(flexReset.hubRight)) {
+                                hubRight = flexReset.hubRight;
+                                const postResetColoc = rawStage.controller?.getColocationState?.();
+                                if (postResetColoc?.hubDisplayId !== undefined) {
+                                    hubDisplayId = postResetColoc.hubDisplayId;
+                                }
+                                if (hubWorkArea !== undefined &&
+                                    postResetColoc?.hubWorkArea !== undefined) {
+                                    hubWorkArea = postResetColoc.hubWorkArea;
+                                }
+                            }
+                        }
+                        if (nextStageApp) {
+                            this.lastFgStageApp = nextStageApp;
+                        }
+                        rawStage.onEnterCommitted?.();
+                        const carryPinned = rawStage.controller?.getColocationState?.()?.carryPinned === true;
+                        stagePayload = {
+                            ...rawStage.state,
+                            ...(hubRight !== undefined ? { hub_right: hubRight } : {}),
+                            ...(ctl?.hubWindowId !== undefined &&
+                                Number.isSafeInteger(ctl.hubWindowId) &&
+                                ctl.hubWindowId > 0 &&
+                                ctl.hubWindowId <= 4294967295
+                                ? { hub_window_id: ctl.hubWindowId }
+                                : {}),
+                            ...(hubDisplayId !== undefined &&
+                                Number.isSafeInteger(hubDisplayId) &&
+                                hubDisplayId > 0 &&
+                                hubDisplayId <= 4294967295
+                                ? { hub_display_id: hubDisplayId }
+                                : {}),
+                            ...(hubWorkArea !== undefined &&
+                                Number.isFinite(hubWorkArea.x) &&
+                                Number.isFinite(hubWorkArea.y) &&
+                                Number.isFinite(hubWorkArea.width) &&
+                                hubWorkArea.width > 0 &&
+                                Number.isFinite(hubWorkArea.height) &&
+                                hubWorkArea.height > 0
+                                ? { hub_work_area: hubWorkArea }
+                                : {}),
+                            ...(carryPinned ? { carry_pinned: true } : {}),
+                        };
+                        this.lastTiledStagePayload = stagePayload;
+                    }
                 }
             }
             else if (rawStage.state.active && this.fgStageSkipped) {
+                this.deniedHeldEnterKey = undefined;
+                if (nextStageApp) {
+                    this.lastFgStageApp = nextStageApp;
+                }
                 if (rawStage.controller?.markUntiled) {
                     if (this.lastStageController &&
                         this.lastStageController !== rawStage.controller) {
@@ -365,27 +622,51 @@ class AppLockSync {
                     }
                     this.lastStageController = rawStage.controller;
                     const wasSplitHeld = rawStage.controller.isSplitHeld?.() === true;
-                    rawStage.controller.markUntiled(rawStage.ownerRootConversationId
-                        ? { ownerRootConversationId: rawStage.ownerRootConversationId }
+                    const skipReason = this.fgStageSkipReason;
+                    const preserveHubBounds = (0, fgStage_1.isHubSelfDisruptionReason)(skipReason);
+                    rawStage.controller.markUntiled(rawStage.ownerRootConversationId || skipReason
+                        ? {
+                            ...(rawStage.ownerRootConversationId
+                                ? {
+                                    ownerRootConversationId: rawStage.ownerRootConversationId,
+                                }
+                                : {}),
+                            ...(skipReason ? { reason: skipReason } : {}),
+                            ...(preserveHubBounds
+                                ? { preserveCurrentHubBounds: true }
+                                : {}),
+                        }
                         : undefined);
                     if (rawStage.controller.isSplitHeld?.() === false) {
                         windowUnavailableWasHeld = wasSplitHeld;
                     }
+                    else {
+                        rawStage.onEnterCommitted?.();
+                    }
                 }
                 else {
+                    rawStage.onEnterCommitted?.();
                     this.exitControllers(rawStage.controller, rawStage.exitReason);
                 }
                 stagePayload = { active: false };
+                this.lastTiledStagePayload = undefined;
             }
             else {
                 this.fgStageSkipped = false;
+                this.fgStageSkipReason = undefined;
+                this.lastFgStageApp = '';
+                this.deniedHeldEnterKey = undefined;
                 this.exitControllers(rawStage.controller, rawStage.exitReason);
                 stagePayload = { active: false };
+                this.lastTiledStagePayload = undefined;
             }
         }
         else {
             this.fgStageSkipped = false;
+            this.fgStageSkipReason = undefined;
             this.lastFgStageApp = '';
+            this.lastTiledStagePayload = undefined;
+            this.deniedHeldEnterKey = undefined;
             this.exitControllers(rawStage?.controller, rawStage?.exitReason);
         }
         const stageKey = rawStage?.enabled ? stagePayload : undefined;
@@ -412,11 +693,16 @@ class AppLockSync {
                 this.log(`[DesktopHost] app lock: ${locks.length} app(s)${apps}`);
             }
             this.lastKey = key;
+            const flexAckId = this.pendingFlexAckId;
+            this.pendingFlexAckId = undefined;
+            const wireStagePayload = rawStage?.enabled && stagePayload && flexAckId !== undefined
+                ? { ...stagePayload, flex_ack_id: flexAckId }
+                : stagePayload;
             this.helper.notify('app_lock_set', {
                 locks,
                 ttl_ms: exports.APP_LOCK_TTL_MS,
                 ...(rawStage?.enabled
-                    ? { fg_stage_mode: true, fg_stage: stagePayload }
+                    ? { fg_stage_mode: true, fg_stage: wireStagePayload }
                     : {}),
                 ...(bgPassthrough ? {} : { bg_passthrough: false }),
                 ...(ind?.enabled
@@ -462,6 +748,8 @@ class AppLockSync {
         }
         this.lastStageController?.exit('teardown');
         this.lastStageController = undefined;
+        this.lastTiledStagePayload = undefined;
+        this.deniedHeldEnterKey = undefined;
         this.opts.fgStage?.().controller?.exit('teardown');
         if (this.lastKey !== '[]') {
             this.helper.notify('app_lock_set', { locks: [], ttl_ms: exports.APP_LOCK_TTL_MS });

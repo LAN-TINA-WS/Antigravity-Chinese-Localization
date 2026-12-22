@@ -4,6 +4,22 @@ This document tracks all version releases, core architecture adaptations, and fe
 
 ---
 
+<a id="v2430-2026-12-23"></a>
+## v2.43.0 (2026-12-23) — Full Official v2.43.0 Adaptation: macOS Computer Use Permissions, Side-Panel Refresh Feedback, Gateway Model Catalog Support & Foreground Side-by-Side Stage Mode
+
+### 1. Official v2.43.0 Teardown & Main-Process Architecture Sync
+- **Official v2.43.0 Audit**: Upstream release notes list 2 improvements and 1 fix, updating macOS Computer Use app permissions, side-panel refresh feedback, and gateway model catalog support. The full `app.asar` teardown contains `1,204` files with `212/212` `dist/*.js` and `378/378` `app.asar.unpacked` exact parity and **0 skipped** `localize.js` main-process patches.
+- **Main-Process & New Module Sync**: Synced `28` changed modules (`computer/fgStage.js` `563→3192` lines, `computerActuator/computerActuatorHandler.js` `8732→11301` lines, `scriptJail.js` `1791→2439` lines, `desktopHost/host.js` `2028→2618` lines, `computerActuator/desktopHelperDriver.js` `2623→3005` lines, etc.) and added `computer/hubWindowSpace.js` (`397` lines), covering Foreground Side-by-Side Stage Mode window-space management, macOS permission evaluation, and background freeze policy updates.
+
+### 2. Web UI v2.43.0 Copy Coverage & Zero Regressions
+- **20 net-new zero-duplicate entries (`6,887` → `6,907`)**: Added translations for account & plan rate-limit copy, plan upgrade prompts, remote peer, custom workspace, snapshot restore, MCP config errors, Chrome Cookie import, pairing codes, plugin sync, and voice dictation messages.
+- **Official `zh-CN.json` 7,577 entries (7,418 CJK / 97.9%) with 0 accidental modifications**.
+
+### 3. Full Packaging & Verification
+- **Full Verification**: Dictionary at **`6,907` keys (`0` duplicates, `0` case conflicts)**, `coreWords` **`118`**, `DYNAMIC_RULES` **`815` groups (`730` prefix-indexed + `85` wildcards)**; slim `app.asar.ready` at **`11,182,863` bytes (`10.66 MiB`)** (`212/212` `dist/*.js` + `378/378` unpacked exact parity); added `tests/ticket-76-v2430-features.test.js` regression gate, with **`93/93` TDD suites 100% ALL GREEN**.
+
+---
+
 <a id="v2420-2026-12-18"></a>
 ## v2.42.0 (2026-12-18) — Full Official v2.42.0 Adaptation: Computer Use, Remote Control Pairing, Native Audio Dictation, Plugin Bundle Auto-Updates & Paused Environments, plus Auto-Restore Guard & Code/WSL Protections (PR #183 `@jchen0102`, PR #186 & PR #187 `@zzj2004`)
 

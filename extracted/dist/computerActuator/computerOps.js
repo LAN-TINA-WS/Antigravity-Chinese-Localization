@@ -22,12 +22,17 @@ exports.healthOf = healthOf;
 exports.toStatusReport = toStatusReport;
 exports.healthKey = healthKey;
 exports.isPointerAction = isPointerAction;
+exports.isRawFgSelfHubBounceAction = isRawFgSelfHubBounceAction;
+exports.remapFgSelfHubBounce = remapFgSelfHubBounce;
 exports.geometryChanged = geometryChanged;
 exports.toDriverPolicy = toDriverPolicy;
 exports.isFinderAppSpec = isFinderAppSpec;
 exports.openFilePathError = openFilePathError;
 exports.openFileActionArgsError = openFileActionArgsError;
 exports.deniedMenuBundleId = deniedMenuBundleId;
+exports.isStickyFgExcludedApp = isStickyFgExcludedApp;
+exports.isStickyFgEligibleApp = isStickyFgEligibleApp;
+exports.isSystemSettingsOpenFileSpec = isSystemSettingsOpenFileSpec;
 exports.normalizeMenuPath = normalizeMenuPath;
 exports.menuActionArgsError = menuActionArgsError;
 exports.axTypeTextError = axTypeTextError;
@@ -47,6 +52,7 @@ exports.driverCallFor = driverCallFor;
 exports.toProtoBrowserPages = toProtoBrowserPages;
 exports.setFocused = setFocused;
 const protobuf_1 = require("@bufbuild/protobuf"); // from //third_party/javascript/bufbuild_protobuf
+const appTiers_1 = require("../computer/appTiers");
 const actuator_pb_1 = require("../proto/actuator_pb"); // from //third_party/jetski/actuator_pb:actuator_ts_proto
 const computer_payload_pb_1 = require("../proto/computer_payload_pb"); // from //third_party/jetski/cortex/ext/plugins/computer/computerpb:computer_payload_ts_proto
 const driver_1 = require("./driver");
@@ -96,8 +102,10 @@ exports.MAX_DRAG_VIA_POINTS = 32;
 exports.MAX_POINTER_HOLD_MS = 5000;
 /** Maximum UTF-8 byte length of `file_path` / `filePath` on OPEN_FILE. */
 exports.MAX_OPEN_FILE_PATH_BYTES = 1024;
-/** Finder bundle ID (refused by OPEN_FILE so files never dispatch to default handlers). */
+/** Finder bundle ID (on OPEN_FILE, opens a plain folder or reveals a regular file non-activating). */
 exports.FINDER_BUNDLE_ID = 'com.apple.finder';
+/** Canonical macOS system Finder bundle path. */
+const FINDER_SYSTEM_APP_PATH = '/system/library/coreservices/finder.app';
 /** Minimum and maximum number of items in `menu_path` on MENU / `app.menu`. */
 exports.MIN_MENU_PATH_ITEMS = 2;
 exports.MAX_MENU_PATH_ITEMS = 8;
@@ -285,6 +293,165 @@ function isPointerAction(a) {
             return false;
     }
 }
+/**
+ * Pure: true only for raw foreground HID input actions (`KEY`, `TYPE`, `CLICK`
+ * variants, `MOVE`, `DRAG`, `SCROLL`). Excludes all explicit app/element/read
+ * ops (`FOCUS_APP`, `BIND_APP`, `OPEN_FILE`, `MENU`, `AX_*`, `SCREENSHOT`,
+ * `WINDOW_SCREENSHOT`, `WAIT`) so explicit Hub/Electron targeting always stays
+ * hard-refused `APP_DENIED`.
+ */
+function isRawFgSelfHubBounceAction(a) {
+    switch (a.type) {
+        case computer_payload_pb_1.ComputerActionType.KEY:
+        case computer_payload_pb_1.ComputerActionType.TYPE:
+        case computer_payload_pb_1.ComputerActionType.CLICK:
+        case computer_payload_pb_1.ComputerActionType.DOUBLE_CLICK:
+        case computer_payload_pb_1.ComputerActionType.TRIPLE_CLICK:
+        case computer_payload_pb_1.ComputerActionType.RIGHT_CLICK:
+        case computer_payload_pb_1.ComputerActionType.MIDDLE_CLICK:
+        case computer_payload_pb_1.ComputerActionType.MOVE:
+        case computer_payload_pb_1.ComputerActionType.DRAG:
+        case computer_payload_pb_1.ComputerActionType.SCROLL:
+            return true;
+        default:
+            return false;
+    }
+}
+/**
+ * Pure: returns `raw` (trimmed) only when it is a well-formed non-denied,
+ * non-Hub bundle ID eligible to be an admitted foreground target.
+ */
+function cleanFgTargetBundleId(raw, refusedAppId) {
+    const t = raw.trim();
+    if (!t || !t.includes('.') || !appTiers_1.BUNDLE_ID_RE.test(t)) {
+        return undefined;
+    }
+    const low = t.toLowerCase();
+    if ((low.endsWith('.app') && low.split('.').length < 3) ||
+        low.startsWith('.') ||
+        low.endsWith('.') ||
+        low.includes('..')) {
+        return undefined;
+    }
+    if (refusedAppId && low === refusedAppId.trim().toLowerCase()) {
+        return undefined;
+    }
+    if ((0, appTiers_1.appTierOf)(low) === 'denied' || low.startsWith('com.github.electron.')) {
+        return undefined;
+    }
+    return t;
+}
+/**
+ * Pure: when a non-replay foreground input action (`KEY`, `TYPE`, `CLICK`,
+ * `MOVE`, `DRAG`, `SCROLL`) under a non-empty admitted foreground allowlist
+ * executes without targeting Hub/Electron and the helper refuses with
+ * `APP_DENIED` because macOS focus bounced onto — or the target closed its
+ * window exposing — the running Hub's own process (`errorIsSelfHub === true`
+ * AND `errorPid === hubSelfPid`, identical for dev `com.github.Electron` and
+ * packaged `com.google.antigravity*`), returns a clean recoverable
+ * `TARGET_CHANGED` refusal (no input sent to self Hub) instead of poisoning
+ * the consecutive `APP_DENIED` stopper.
+ *
+ * Returns `undefined` (preserving `APP_DENIED`) for:
+ * - any explicit Hub/Electron/denied targeting (`bind_app`, `focus_app`,
+ *   `open_file`, `ax_*`, `click_ref`, raw Hub `windowId`, denied/non-bundle or
+ *   unallowed `action.app`, or an empty / filtered-to-empty / denied-only
+ *   `allowedBundleIds`);
+ * - any non-self denied app (including separate `com.github.Electron` or
+ *   cross-install `com.google.antigravity*` PIDs, browsers, Terminal, password
+ *   managers, OS auth/lock UI, or a non-self denied frontmost app);
+ * - missing/mismatched `errorPid`, `hubSelfPid`, or `selfHubBounce`;
+ * - background actions and confirmation replays.
+ */
+function remapFgSelfHubBounce(input) {
+    if (input.errorCode !== 'APP_DENIED' ||
+        input.errorIsSelfHub !== true ||
+        (input.selfHubBounce !== 'frontmost' &&
+            input.selfHubBounce !== 'point' &&
+            input.selfHubBounce !== 'after_action') ||
+        !input.foreground ||
+        input.mouseBgOnly === true ||
+        input.isConfirmationReplay === true ||
+        typeof input.errorPid !== 'number' ||
+        !Number.isSafeInteger(input.errorPid) ||
+        input.errorPid <= 1 ||
+        typeof input.hubSelfPid !== 'number' ||
+        !Number.isSafeInteger(input.hubSelfPid) ||
+        input.hubSelfPid <= 1 ||
+        input.errorPid !== input.hubSelfPid ||
+        !isRawFgSelfHubBounceAction(input.action)) {
+        return undefined;
+    }
+    // Any explicit action/window `app` (and any window-scoped pointer action with
+    // `windowId > 0`) must resolve to a well-formed non-denied, non-Hub bundle
+    // ID that is also present in the effective foreground allowlist; display-name,
+    // path, denied, unallowed, and raw Hub `windowId` probes fail closed with
+    // APP_DENIED.
+    const explicitApp = (input.action.app || input.mouseTargetApp || '').trim();
+    const cleanExplicit = explicitApp
+        ? cleanFgTargetBundleId(explicitApp, input.errorAppId)
+        : undefined;
+    if ((explicitApp || input.action.windowId > 0) && !cleanExplicit) {
+        return undefined;
+    }
+    const cleanAllowed = [];
+    const seenLower = new Set();
+    for (const raw of input.allowedBundleIds) {
+        const trimmed = raw.trim();
+        if (!trimmed) {
+            continue;
+        }
+        const clean = cleanFgTargetBundleId(trimmed, input.errorAppId);
+        if (clean) {
+            const low = clean.toLowerCase();
+            if (!seenLower.has(low)) {
+                seenLower.add(low);
+                cleanAllowed.push(clean);
+            }
+        }
+    }
+    // Fail closed whenever the effective foreground allowlist has no eligible
+    // non-denied target app (empty, filtered to empty by Never/Always/lock
+    // rules, or containing only denied/Hub bundles).
+    if (cleanAllowed.length === 0) {
+        return undefined;
+    }
+    if (cleanExplicit && !seenLower.has(cleanExplicit.toLowerCase())) {
+        return undefined;
+    }
+    let targetBundle = cleanExplicit;
+    if (!targetBundle && cleanAllowed.length === 1) {
+        targetBundle = cleanAllowed[0];
+    }
+    else if (!targetBundle && input.preferredTargetApp) {
+        const pref = cleanFgTargetBundleId(input.preferredTargetApp, input.errorAppId);
+        if (pref && seenLower.has(pref.toLowerCase())) {
+            targetBundle = pref;
+        }
+    }
+    const subject = targetBundle
+        ? `target app ${targetBundle}`
+        : 'the target app';
+    const refocus = targetBundle
+        ? `Call focus_app (or bind_app if it closed) on ${targetBundle} to bring it back, then take a fresh screenshot (checking whether any partial input landed before focus changed) before retrying.`
+        : 'Call focus_app (or bind_app if it closed) on the admitted target app first, then take a fresh screenshot (checking whether any partial input landed before focus changed) before retrying.';
+    if (input.selfHubBounce === 'point') {
+        return {
+            code: 'TARGET_CHANGED',
+            text: `TARGET_CHANGED: ${subject} lost focus or closed its window, leaving Antigravity Hub under that point; no input was sent to Antigravity Hub. ${refocus}`,
+        };
+    }
+    if (input.selfHubBounce === 'after_action') {
+        return {
+            code: 'TARGET_CHANGED',
+            text: `TARGET_CHANGED: after that action, ${subject} lost focus or closed and macOS returned focus to Antigravity Hub; no input was sent to Antigravity Hub. ${refocus}`,
+        };
+    }
+    return {
+        code: 'TARGET_CHANGED',
+        text: `TARGET_CHANGED: ${subject} is no longer frontmost — it lost focus, closed, or dismissed a dialog and macOS returned focus to Antigravity Hub; no input was sent to Antigravity Hub. ${refocus}`,
+    };
+}
 /** True if the live display no longer matches what the LS scaled against. */
 function geometryChanged(req, live) {
     // Window-scoped pointer actions (window_id) fence themselves on their
@@ -323,21 +490,24 @@ function toDriverPolicy(allowedAppIds, urlPolicy) {
     return policy;
 }
 /**
- * Whether `app` explicitly names macOS Finder (`com.apple.finder` or `Finder`),
- * which OPEN_FILE refuses so files can never dispatch to arbitrary default
- * URL/application handlers.
+ * Whether `app` explicitly names macOS Finder (`com.apple.finder`, `Finder`,
+ * `Finder.app`, or canonical `/System/Library/CoreServices/Finder.app`).
  */
 function isFinderAppSpec(app) {
     const lower = app.trim().toLowerCase();
-    return (lower === exports.FINDER_BUNDLE_ID || lower === 'finder' || lower === 'finder.app');
+    return (lower === exports.FINDER_BUNDLE_ID ||
+        lower === 'finder' ||
+        lower === 'finder.app' ||
+        lower === FINDER_SYSTEM_APP_PATH);
 }
 /**
  * Validates `filePath` for OPEN_FILE / `app.openFile(filePath)`: non-empty
  * absolute POSIX path starting with `/`, at most {@link MAX_OPEN_FILE_PATH_BYTES}
  * UTF-8 bytes, valid Unicode scalars, no NUL or control characters, not `/`,
- * and no `..` path segments. Undefined when valid.
+ * and no `.` or `..` path segments. Trailing `/` on non-root paths is permitted
+ * only when `allowTrailingSlash` is true (Finder folder targets). Undefined when valid.
  */
-function openFilePathError(filePath) {
+function openFilePathError(filePath, allowTrailingSlash = false) {
     if (!filePath) {
         return 'open_file requires a non-empty absolute file_path';
     }
@@ -356,7 +526,7 @@ function openFilePathError(filePath) {
     if (!filePath.startsWith('/')) {
         return "open_file file_path must be an absolute POSIX path starting with '/'";
     }
-    if (filePath.endsWith('/')) {
+    if (!allowTrailingSlash && filePath.endsWith('/')) {
         return "open_file file_path must name a file and must not end with '/'";
     }
     const segments = filePath.split('/');
@@ -388,7 +558,7 @@ function openFileActionArgsError(a) {
             return "open_file 'app' must not contain control characters";
         }
     }
-    const pathErr = openFilePathError(a.filePath);
+    const pathErr = openFilePathError(a.filePath, isFinderAppSpec(app));
     if (pathErr) {
         return pathErr;
     }
@@ -418,109 +588,182 @@ function openFileActionArgsError(a) {
     return undefined;
 }
 /**
- * Mirrors BrowserPolicy.swift + Confinement.swift (lowercased) so Layer 2
- * denies browser and hard-denied targets on MENU / `app.menu` fail-closed
- * before dispatch, in addition to Layer 1's live-process confinement checks.
- */
-const MENU_DENIED_BUNDLE_IDS = new Set([
-    // Browsers (BrowserPolicy.swift `browserBundleIds`).
-    'ai.perplexity.comet',
-    'app.zen-browser.zen',
-    'com.apple.safari',
-    'com.apple.safaritechnologypreview',
-    'com.brave.browser',
-    'com.duckduckgo.macos.browser',
-    'com.google.chrome',
-    'com.google.chrome.beta',
-    'com.google.chrome.canary',
-    'com.google.chrome.dev',
-    'com.google.chrome.for.testing',
-    'com.kagi.kagimacos',
-    'com.kagi.orion',
-    'com.microsoft.edgemac',
-    'com.openai.atlas',
-    'com.operasoftware.opera',
-    'com.sigmaos.sigmaos.macos',
-    'com.vivaldi.vivaldi',
-    'company.thebrowser.browser',
-    'company.thebrowser.dia',
-    'org.chromium.chromium',
-    'org.mozilla.firefox',
-    'org.mozilla.firefoxdeveloperedition',
-    'org.mozilla.nightly',
-    'org.mozilla.zen',
-    'org.torproject.torbrowser',
-    // Hard-denied apps (Confinement.swift `denyBundleIds`).
-    'com.apple.keychainaccess',
-    'com.apple.passwords',
-    'com.1password.1password',
-    'com.agilebits.onepassword7',
-    'com.bitwarden.desktop',
-    'com.dashlane.dashlane',
-    'com.dashlane.dashlanephonefinal',
-    'com.lastpass.lastpass',
-    'com.lastpass.lastpassmacdesktop',
-    'com.keepersecurity.passwordmanager',
-    'com.apple.terminal',
-    'com.googlecode.iterm2',
-    'dev.warp.warp-stable',
-    'com.mitchellh.ghostty',
-    'net.kovidgoyal.kitty',
-    'org.alacritty',
-    'com.github.wez.wezterm',
-    'co.zeit.hyper',
-    'com.apple.scripteditor2',
-    'com.apple.automator',
-    'com.apple.shortcuts',
-    'com.apple.dt.xcode',
-    'com.microsoft.vscode',
-    'com.microsoft.vscodeinsiders',
-    'com.google.android.studio',
-    'dev.zed.zed',
-    'com.todesktop.230313mzl4w4u92',
-    'com.exafunction.windsurf',
-    'com.google.antigravity',
-    'com.google.antigravity.insiders',
-    'com.google.antigravity.dev',
-    'com.google.antigravity.companion',
-    'com.google.jetski',
-    'com.github.electron',
-    'com.apple.systempreferences',
-    'com.apple.securityagent',
-    'com.apple.loginwindow',
-    'com.apple.usernotificationcenter',
-    'com.apple.coreservices.uiagent',
-    'com.apple.installer',
-]);
-const MENU_DENIED_BUNDLE_PREFIXES = [
-    'com.brave.browser.',
-    'com.google.chrome.',
-    'com.microsoft.edgemac.',
-    'com.operasoftware.opera',
-    'com.vivaldi.vivaldi.',
-    'org.mozilla.firefox.',
-    'com.apple.safari.webapp.',
-    'com.apple.safaritechnologypreview.webapp.',
-    'com.kagi.kagimacos.webapp.',
-    'com.kagi.orion.webapp.',
-    'org.chromium.chromium.app.',
-    'com.google.antigravity',
-    'com.google.jetski',
-];
-/**
  * Returns the canonical lowercased bundle ID when `app` names a browser or
- * hard-denied bundle ID/prefix refused by MENU / `app.menu`; else undefined.
+ * hard-denied bundle ID/prefix refused by MENU / `app.menu` (delegating to
+ * {@link appTierOf}, which mirrors `BrowserPolicy.swift` and
+ * `Confinement.swift`); else undefined.
  */
 function deniedMenuBundleId(app) {
     const lower = app.trim().toLowerCase();
     if (!lower) {
         return undefined;
     }
-    if (MENU_DENIED_BUNDLE_IDS.has(lower) ||
-        MENU_DENIED_BUNDLE_PREFIXES.some((p) => lower.startsWith(p))) {
-        return lower;
+    return (0, appTiers_1.appTierOf)(lower) === 'denied' ? lower : undefined;
+}
+/**
+ * Apps excluded from automatic Sticky FG promotion, slot swap, and retention
+ * even when a foreground Stage split is active/held: `System Settings`,
+ * `Xcode`, IDEs/code editors, generic Electron, self-Hub, browsers, terminals,
+ * password managers, scripting/automation hosts, and security UIs. For
+ * non-denied apps, explicit background, menu, `focus_app`, `openFile`, and
+ * `foreground: true` operations remain allowed; only automatic Sticky FG
+ * promotion, slot swap, and retention are skipped.
+ */
+const STICKY_FG_EXCLUDED_BUNDLE_IDS = new Set([
+    'com.apple.systempreferences',
+    'com.apple.preferences',
+    'com.apple.dt.xcode',
+    'com.github.electron',
+    'com.microsoft.vscode',
+    'com.microsoft.vscodeinsiders',
+    'com.vscodium',
+    'com.todesktop.230313mzl4w4u92',
+    'com.exafunction.windsurf',
+    'dev.zed.zed',
+    'com.google.android.studio',
+    'co.zeit.hyper',
+    'com.github.wez.wezterm',
+    'com.googlecode.iterm2',
+    'com.mitchellh.ghostty',
+    'dev.warp.warp-stable',
+    'net.kovidgoyal.kitty',
+    'org.alacritty',
+    'com.apple.automator',
+    'com.apple.scripteditor2',
+    'com.apple.shortcuts',
+]);
+const STICKY_FG_EXCLUDED_BUNDLE_PREFIXES = [
+    'com.apple.systempreferences.',
+    'com.apple.dt.xcode.',
+    'com.github.electron.',
+    'com.google.antigravity',
+    'com.google.jetski',
+    'com.jetbrains.',
+    'com.sublimetext.',
+    'com.microsoft.vscode.',
+];
+const STICKY_FG_EXCLUDED_WIN_EXES = new Set([
+    'antigravity.exe',
+    'jetski.exe',
+    'electron.exe',
+    'systemsettings.exe',
+    'applicationframehost.exe',
+    'cmd.exe',
+    'powershell.exe',
+    'pwsh.exe',
+    'windowsterminal.exe',
+    'wt.exe',
+    'conhost.exe',
+    'mintty.exe',
+    'wezterm-gui.exe',
+    'alacritty.exe',
+    'regedit.exe',
+    'taskmgr.exe',
+    'mmc.exe',
+    'chrome.exe',
+    'msedge.exe',
+    'firefox.exe',
+    'brave.exe',
+    'opera.exe',
+    'vivaldi.exe',
+    'arc.exe',
+    '1password.exe',
+    'bitwarden.exe',
+    'keepass.exe',
+    'keepassxc.exe',
+    'code.exe',
+    'code - insiders.exe',
+    'cursor.exe',
+    'windsurf.exe',
+    'zed.exe',
+    'devenv.exe',
+    'studio64.exe',
+    'idea64.exe',
+    'pycharm64.exe',
+    'webstorm64.exe',
+    'clion64.exe',
+    'goland64.exe',
+    'rider64.exe',
+    'rustrover64.exe',
+    'sublime_text.exe',
+]);
+/**
+ * Fail-closed static exclusion check for automatic Sticky FG retention/swap.
+ * Requires a concrete bundle identifier (containing `.`) or `.exe` name so an
+ * unresolved display name never auto-promotes before bundle resolution.
+ */
+function isStickyFgExcludedApp(appId, selfBundleIds, extraBackgroundOnlyIds) {
+    const trimmed = appId.trim();
+    if (!trimmed || trimmed.length > 256 || !trimmed.includes('.')) {
+        return true;
     }
-    return undefined;
+    for (let i = 0; i < trimmed.length; i++) {
+        const ch = trimmed.charCodeAt(i);
+        if (ch < 0x20 || ch === 0x7f) {
+            return true;
+        }
+    }
+    const lower = trimmed.toLowerCase();
+    const base = lower.split(/[/\\]/).pop() ?? lower;
+    if (deniedMenuBundleId(lower) !== undefined ||
+        STICKY_FG_EXCLUDED_BUNDLE_IDS.has(lower) ||
+        STICKY_FG_EXCLUDED_BUNDLE_PREFIXES.some((p) => lower.startsWith(p)) ||
+        STICKY_FG_EXCLUDED_WIN_EXES.has(base)) {
+        return true;
+    }
+    if (selfBundleIds) {
+        for (const selfId of selfBundleIds) {
+            const s = selfId.trim().toLowerCase();
+            if (s && (lower === s || base === s)) {
+                return true;
+            }
+        }
+    }
+    if (extraBackgroundOnlyIds) {
+        for (const bgId of extraBackgroundOnlyIds) {
+            const b = bgId.trim().toLowerCase();
+            if (b && (lower === b || base === b)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+/**
+ * Fail-closed Sticky FG eligibility check combining static app exclusions with
+ * user app-policy (`Never` and background-only `Always` without FG admission)
+ * and active request consent (`allowedBundleIds` and `lockedBundleIds`).
+ */
+function isStickyFgEligibleApp(appId, policy, selfBundleIds, extraBackgroundOnlyIds) {
+    if (isStickyFgExcludedApp(appId, selfBundleIds, extraBackgroundOnlyIds)) {
+        return false;
+    }
+    const lower = appId.trim().toLowerCase();
+    if (policy.blocked.has(lower)) {
+        return false;
+    }
+    if (policy.admitted.has(lower) && !policy.foregroundAdmitted.has(lower)) {
+        return false;
+    }
+    if (policy.consented && !policy.consented.has(lower)) {
+        return false;
+    }
+    if (policy.locked && !policy.locked.has(lower)) {
+        return false;
+    }
+    return true;
+}
+/** True when an `openFile` target or path addresses macOS System Settings. */
+function isSystemSettingsOpenFileSpec(app, filePath) {
+    const lower = app.trim().toLowerCase();
+    if (lower === 'com.apple.systempreferences' ||
+        lower.startsWith('com.apple.systempreferences.') ||
+        lower === 'com.apple.preferences' ||
+        lower === 'system settings' ||
+        lower === 'system preferences') {
+        return true;
+    }
+    return /^x-apple\.systempreferences:/i.test(filePath.trim());
 }
 /**
  * Validates and trims `menu_path` for MENU / `app.menu(path)`: 2..8 strings,

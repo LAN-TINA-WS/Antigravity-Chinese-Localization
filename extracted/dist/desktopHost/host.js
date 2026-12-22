@@ -65,7 +65,7 @@ async function focusWindowsHubWindow(helper, windowId) {
             onlyIfRunning: true,
         });
         if (r.ok) {
-            return 'ok';
+            return r['focused'] === true ? 'ok' : 'skipped';
         }
         return r.error_code === 'USER_TAKEOVER' ? 'fenced' : 'skipped';
     }
@@ -926,6 +926,12 @@ function startDesktopHost(o) {
         // Take over stops the computer subagent immediately without snapping any
         // post-takeover `window_screenshot` (and cancels in-flight captures for the
         // actor and its windows while still purging suppressed targets).
+        if (heldFgStage &&
+            (!agent.rootConversationId ||
+                !heldFgStage.ownerRootConversationId ||
+                heldFgStage.ownerRootConversationId === agent.rootConversationId)) {
+            heldFgStage.takeoverPaused = true;
+        }
         bumpActorTakeoverEpoch(actorId);
         captureFinalScreenshotsForActor(agent, 'takeover');
         takeovers.end(actorId);
@@ -949,6 +955,7 @@ function startDesktopHost(o) {
     const fgStage = o.fgStage;
     const fgScreenIndicator = o.fgScreenIndicator;
     let heldFgStage;
+    let stickyEnteringStage;
     let fgStageExitReason = 'teardown';
     /** Actors actively executing a FG run when a split exit or helper reset fired. */
     const exitedFgBurstActors = new Set();
@@ -957,6 +964,8 @@ function startDesktopHost(o) {
     let fgStageEnterSeq = 0;
     let fgStageExitSeq = 0;
     let fgStageExitRunning = false;
+    /** Epoch snapshot captured when explicit `user_exit` starts `pendingFgStageExit`. */
+    let fgStageExitFocusRequest;
     let pendingFgStageExit;
     const isSuppressedFgActor = (actorId) => exitedFgBurstActors.has(actorId) || exitedFgIdleActors.has(actorId);
     const hasAnyFgAgent = () => (latest?.agents ?? []).some((a) => !a.stopped && (a.foregroundSession || a.foreground));
@@ -989,6 +998,9 @@ function startDesktopHost(o) {
         exitedFgBurstActors.clear();
         exitedFgIdleActors.clear();
         fgStageExitReason = reason;
+        if (reason === 'teardown') {
+            fgStageExitFocusRequest = undefined;
+        }
         return wasHeld;
     };
     const clearHeldFgStageOnHelperReset = () => {
@@ -1019,12 +1031,215 @@ function startDesktopHost(o) {
             }
         }
     };
-    // L3's `fg_stage` is process-global, so suppress `fg_restore` whenever any
-    // split is held (per-root ownership stays checked separately via `heldFgStage`).
+    const occludedFreezePolicy = new computerActuator_1.OccludedFreezePolicy();
+    // L3's `fg_stage` is process-global, so suppress full stage-clearing
+    // `fg_restore` whenever any split is held; `isFgStageHeldForRoot` gates
+    // split-preserving (`keep_stage: true`) cursor/focus restore on the owning
+    // root's `FG_TILED -> BG_HELD` transition.
     const isFgStageHeld = () => !stopped &&
         hostEnabled &&
         fgStage?.enabled() === true &&
         heldFgStage !== undefined;
+    const isFgStageHeldForRoot = (rootConversationId) => {
+        if (!isFgStageHeld() || fgStageExitRunning) {
+            return false;
+        }
+        const heldRoot = heldFgStage?.ownerRootConversationId?.trim() ?? '';
+        if (!heldRoot) {
+            return true;
+        }
+        const root = rootConversationId.trim();
+        return root.length > 0 && heldRoot === root;
+    };
+    const isFgStageTiled = () => {
+        if (!fgStage?.enabled() || !hostEnabled || stopped || fgStageExitRunning) {
+            return false;
+        }
+        const ctrl = fgStage.controller;
+        if (!ctrl) {
+            return heldFgStage !== undefined;
+        }
+        const state = ctrl.getState?.();
+        if (state !== undefined) {
+            return state.stageState === 'FG_TILED';
+        }
+        return ctrl.isSplitHeld?.() === true;
+    };
+    const noteFgStageUserTakeover = (rootConversationId) => {
+        if (!heldFgStage) {
+            return;
+        }
+        const root = rootConversationId?.trim();
+        if (!root ||
+            !heldFgStage.ownerRootConversationId ||
+            heldFgStage.ownerRootConversationId === root) {
+            heldFgStage.takeoverPaused = true;
+        }
+    };
+    /**
+     * Called strictly on a fresh explicit `foreground: true` entry: clears any
+     * prior `takeoverPaused` latch only while unlocked, and drops any stale
+     * `stickyOverride` when the explicit call targets a different app (e.g.
+     * switching back from `B` to `A` in a multi-app `[A, B]` lock).
+     */
+    const noteExplicitFgStageEntry = (req) => {
+        if (!heldFgStage ||
+            isScreenLocked ||
+            stopped ||
+            !hostEnabled ||
+            userStopped ||
+            latest?.paused === true ||
+            fgStageExitRunning) {
+            return;
+        }
+        const root = req.rootConversationId?.trim() ?? '';
+        if (heldFgStage.ownerRootConversationId &&
+            (!root || heldFgStage.ownerRootConversationId !== root)) {
+            return;
+        }
+        if (!req.preserveTakeoverPaused) {
+            delete heldFgStage.takeoverPaused;
+        }
+        const explicitBundle = req.bundleId?.trim();
+        if (explicitBundle) {
+            delete heldFgStage.stickyOverride;
+            delete heldFgStage.stickyPrevFgBundle;
+            if (!heldFgStage.bundleId ||
+                (0, appIdCodec_1.appIdKey)(explicitBundle) !== (0, appIdCodec_1.appIdKey)(heldFgStage.bundleId)) {
+                heldFgStage.bundleId = explicitBundle;
+            }
+        }
+    };
+    /**
+     * Single source of truth for the active foreground Stage bundle across
+     * `appLock` (`fg_stage`), `fg_stage_colocate` validation, and `fgIndicator`.
+     * Preserves a sticky multi-app `[A, B]` swap to `B` while `B` remains in the
+     * primary actor's lock, but yields immediately when `primaryAgent` explicitly
+     * holds a foreground session on another app (e.g. `foreground: true` on `A`).
+     */
+    const resolveActiveFgStageSelection = (live, agents) => {
+        const primaryId = live.actor_ids?.[0];
+        const primaryAgent = primaryId
+            ? agents.find((a) => a.actor.id === primaryId)
+            : undefined;
+        const primaryRoot = primaryAgent?.rootConversationId;
+        const ownerRootConversationId = primaryRoot || heldFgStage?.ownerRootConversationId;
+        const primaryLocks = primaryAgent?.lockedApps ?? [];
+        const rawPrimaryFgBundle = primaryAgent?.foregroundBundleId?.trim();
+        const heldBundle = heldFgStage?.bundleId?.trim();
+        // Respect `primaryFgBundle` when present in `primaryLocks` (preserving lock
+        // casing; ignores stale previous-request `fgSessions` bundle when a new
+        // request locks only `[C]`), and during think gaps when `primaryLocks` is
+        // empty (preserving exact bundle casing from `live.bundle_id` / `heldBundle`
+        // and never falling back to a prior sticky app's preview target).
+        const primaryFgBundle = rawPrimaryFgBundle
+            ? primaryLocks.length > 0
+                ? primaryLocks.find((id) => (0, appIdCodec_1.appIdKey)(id) === (0, appIdCodec_1.appIdKey)(rawPrimaryFgBundle))
+                : live.bundle_id &&
+                    (0, appIdCodec_1.appIdKey)(live.bundle_id) === (0, appIdCodec_1.appIdKey)(rawPrimaryFgBundle)
+                    ? live.bundle_id
+                    : heldBundle && (0, appIdCodec_1.appIdKey)(heldBundle) === (0, appIdCodec_1.appIdKey)(rawPrimaryFgBundle)
+                        ? heldBundle
+                        : rawPrimaryFgBundle
+            : undefined;
+        const prevStickyFg = heldFgStage?.stickyPrevFgBundle?.trim();
+        const rawMatchesPrevSticky = Boolean(rawPrimaryFgBundle &&
+            prevStickyFg &&
+            (0, appIdCodec_1.appIdKey)(rawPrimaryFgBundle) === (0, appIdCodec_1.appIdKey)(prevStickyFg));
+        const explicitSwitchedAway = Boolean(primaryFgBundle &&
+            heldBundle &&
+            (0, appIdCodec_1.appIdKey)(primaryFgBundle) !== (0, appIdCodec_1.appIdKey)(heldBundle) &&
+            !rawMatchesPrevSticky);
+        const keepStickyBundle = !explicitSwitchedAway &&
+            Boolean(heldFgStage?.stickyOverride && heldBundle) &&
+            (!ownerRootConversationId ||
+                !heldFgStage?.ownerRootConversationId ||
+                heldFgStage.ownerRootConversationId === ownerRootConversationId) &&
+            (primaryLocks.length === 0 ||
+                primaryLocks.some((id) => (0, appIdCodec_1.appIdKey)(id) === (0, appIdCodec_1.appIdKey)(heldBundle)));
+        const keepStickyPrevFgBundle = keepStickyBundle &&
+            rawMatchesPrevSticky &&
+            (!rawPrimaryFgBundle ||
+                !heldBundle ||
+                (0, appIdCodec_1.appIdKey)(rawPrimaryFgBundle) !== (0, appIdCodec_1.appIdKey)(heldBundle))
+            ? prevStickyFg
+            : undefined;
+        const bundleId = keepStickyBundle
+            ? heldBundle
+            : primaryFgBundle || live.bundle_id || heldBundle;
+        return {
+            ...(bundleId ? { bundleId } : {}),
+            ...(ownerRootConversationId ? { ownerRootConversationId } : {}),
+            keepStickyBundle,
+            ...(keepStickyPrevFgBundle
+                ? { stickyPrevFgBundle: keepStickyPrevFgBundle }
+                : {}),
+        };
+    };
+    const getStickyHeldFgStage = (rootConversationId) => {
+        const root = rootConversationId.trim();
+        if (!root ||
+            stopped ||
+            !hostEnabled ||
+            isScreenLocked ||
+            userStopped ||
+            fgStageExitRunning ||
+            latest?.paused === true ||
+            fgStage?.enabled() !== true ||
+            !heldFgStage ||
+            heldFgStage.takeoverPaused === true ||
+            heldFgStage.ownerRootConversationId !== root) {
+            return undefined;
+        }
+        for (const a of latest?.agents ?? []) {
+            if (!a.stopped &&
+                a.rootConversationId === root &&
+                takeovers.has(a.actor.id)) {
+                return undefined;
+            }
+        }
+        const ctrl = fgStage.controller;
+        let activeTiled = true;
+        if (ctrl?.getState) {
+            const snap = ctrl.getState();
+            if (!snap.splitHeld ||
+                (snap.stageState !== 'FG_TILED' && snap.stageState !== 'BG_HELD')) {
+                return undefined;
+            }
+            activeTiled = snap.stageState === 'FG_TILED';
+        }
+        else if (ctrl?.isSplitHeld && !ctrl.isSplitHeld()) {
+            return undefined;
+        }
+        return {
+            rootConversationId: root,
+            bundleId: (heldFgStage.bundleId ?? '').trim(),
+            tiled: true,
+            activeTiled,
+            ...(heldFgStage.stickyOverride ? { stickyOverride: true } : {}),
+        };
+    };
+    const isFgStageActiveForBundle = (bundleId) => {
+        const norm = bundleId.trim().toLowerCase();
+        if (!norm ||
+            stopped ||
+            !hostEnabled ||
+            fgStage?.enabled() !== true ||
+            fgStageExitRunning ||
+            !heldFgStage?.bundleId ||
+            heldFgStage.bundleId.trim().toLowerCase() !== norm) {
+            return false;
+        }
+        const ctrl = fgStage.controller;
+        if (!ctrl) {
+            return true;
+        }
+        const state = ctrl.getState?.();
+        if (state !== undefined) {
+            return state.stageState === 'FG_TILED';
+        }
+        return false;
+    };
     const appLock = new appLock_1.AppLockSync(helper, (bgPassthrough) => (0, appLock_1.appLocksFor)({
         targets: driver.previewTargets(),
         agents: latest?.agents ?? [],
@@ -1051,6 +1266,22 @@ function startDesktopHost(o) {
                             exitReason: fgStageExitReason,
                         };
                     }
+                    if (stickyEnteringStage) {
+                        const { bundleId, ownerRootConversationId, actorId, onEnterCommitted, } = stickyEnteringStage;
+                        return {
+                            enabled,
+                            controller: fgStage.controller,
+                            state: {
+                                active: true,
+                                bundle_id: bundleId,
+                                actor_ids: actorId ? [actorId] : ['sticky-fg'],
+                            },
+                            heldOnly: false,
+                            onWindowUnavailable: onFgStageWindowUnavailable,
+                            ...(onEnterCommitted ? { onEnterCommitted } : {}),
+                            ownerRootConversationId,
+                        };
+                    }
                     const agents = latest?.agents ?? [];
                     const eligibleAgents = exitedFgBurstActors.size > 0 || exitedFgIdleActors.size > 0
                         ? agents.filter((a) => !isSuppressedFgActor(a.actor.id))
@@ -1074,26 +1305,36 @@ function startDesktopHost(o) {
                                 exitReason: fgStageExitReason,
                             };
                         }
-                        const primaryId = live.actor_ids?.[0];
-                        const primaryRoot = primaryId
-                            ? agents.find((a) => a.actor.id === primaryId)
-                                ?.rootConversationId
-                            : undefined;
-                        const bundleId = live.bundle_id ?? heldFgStage?.bundleId;
-                        const ownerRootConversationId = primaryRoot || heldFgStage?.ownerRootConversationId;
-                        if (!heldFgStage) {
-                            fgStageEnterSeq += 1;
-                        }
-                        heldFgStage = {
-                            ...(bundleId ? { bundleId } : {}),
-                            ...(ownerRootConversationId ? { ownerRootConversationId } : {}),
-                        };
+                        const { bundleId, ownerRootConversationId, keepStickyBundle, stickyPrevFgBundle, } = resolveActiveFgStageSelection(live, agents);
+                        const sameHeldRoot = !heldFgStage?.ownerRootConversationId ||
+                            (Boolean(ownerRootConversationId) &&
+                                heldFgStage.ownerRootConversationId ===
+                                    ownerRootConversationId);
+                        const keepTakeoverPaused = heldFgStage?.takeoverPaused === true &&
+                            (sameHeldRoot || isScreenLocked);
                         return {
                             enabled,
                             controller: fgStage.controller,
                             state: bundleId ? { ...live, bundle_id: bundleId } : live,
                             heldOnly: false,
                             onWindowUnavailable: onFgStageWindowUnavailable,
+                            onEnterCommitted: () => {
+                                if (!heldFgStage) {
+                                    fgStageEnterSeq += 1;
+                                }
+                                heldFgStage = {
+                                    ...(bundleId ? { bundleId } : {}),
+                                    ...(ownerRootConversationId
+                                        ? { ownerRootConversationId }
+                                        : {}),
+                                    ...(keepStickyBundle ? { stickyOverride: true } : {}),
+                                    ...(stickyPrevFgBundle ? { stickyPrevFgBundle } : {}),
+                                    ...(keepTakeoverPaused ? { takeoverPaused: true } : {}),
+                                };
+                                if (bundleId) {
+                                    occludedFreezePolicy.clearBundle(bundleId);
+                                }
+                            },
                             ...(ownerRootConversationId ? { ownerRootConversationId } : {}),
                         };
                     }
@@ -1131,18 +1372,50 @@ function startDesktopHost(o) {
             ? {
                 fgIndicator: () => {
                     const enabled = fgScreenIndicator.enabled();
+                    const agents = latest?.agents ?? [];
+                    const targets = driver.previewTargets();
+                    let activeBundleOverride;
+                    if (enabled &&
+                        fgStage?.enabled() === true &&
+                        heldFgStage &&
+                        !fgStageExitRunning &&
+                        !userStopped) {
+                        const eligibleAgents = exitedFgBurstActors.size > 0 || exitedFgIdleActors.size > 0
+                            ? agents.filter((a) => !isSuppressedFgActor(a.actor.id))
+                            : agents;
+                        const live = (0, appLock_1.fgStageFor)({
+                            enabled: true,
+                            targets,
+                            agents: eligibleAgents,
+                            agentMode: latest?.mode,
+                            connected: latest?.connected ?? false,
+                            paused: latest?.paused ?? false,
+                            userStopped: false,
+                            userControl: (id) => takeovers.has(id),
+                        });
+                        if (live.active) {
+                            const sel = resolveActiveFgStageSelection(live, agents);
+                            if (sel.bundleId &&
+                                (sel.keepStickyBundle ||
+                                    !live.bundle_id ||
+                                    (0, appIdCodec_1.appIdKey)(sel.bundleId) !== (0, appIdCodec_1.appIdKey)(live.bundle_id))) {
+                                activeBundleOverride = sel.bundleId;
+                            }
+                        }
+                    }
                     return {
                         enabled,
                         state: (0, appLock_1.fgScreenIndicatorFor)({
                             enabled,
-                            targets: driver.previewTargets(),
-                            agents: latest?.agents ?? [],
+                            targets,
+                            agents,
                             agentMode: latest?.mode,
                             appName: latest?.appName,
                             connected: latest?.connected ?? false,
                             paused: latest?.paused ?? false,
                             userStopped,
                             userControl: (id) => takeovers.has(id),
+                            ...(activeBundleOverride ? { activeBundleOverride } : {}),
                         }),
                     };
                 },
@@ -1178,8 +1451,18 @@ function startDesktopHost(o) {
         if (!wasHeld) {
             return Promise.resolve(false);
         }
+        const exitController = fgStage?.controller;
         heldFgStage = undefined;
         fgStageExitReason = reason;
+        fgStageExitFocusRequest =
+            reason === 'user_exit'
+                ? {
+                    takeoverEpoch,
+                    actorTakeoverEpoch: nextActorTakeoverEpoch,
+                    screenLockEpoch,
+                }
+                : undefined;
+        exitController?.setUserExitFocusDeferred?.(true);
         recordExitedFgBurstActors();
         fgStageExitSeq += 1;
         // Set before calling `release()` because `flushFgSession` fires
@@ -1232,7 +1515,7 @@ function startDesktopHost(o) {
                             ok = false;
                             break;
                         }
-                        ok = await runReleasePass(remainingMs);
+                        ok = (await runReleasePass(remainingMs)) && ok;
                     }
                 }
                 if (!stopped) {
@@ -1241,9 +1524,28 @@ function startDesktopHost(o) {
                 else {
                     fgStage?.controller?.exit(fgStageExitReason);
                 }
+                const focusReq = fgStageExitFocusRequest;
+                fgStageExitFocusRequest = undefined;
+                const shouldFocusHub = focusReq !== undefined &&
+                    ok &&
+                    !stopped &&
+                    hostEnabled &&
+                    fgStage?.enabled() === true &&
+                    !userStopped &&
+                    !(latest?.paused && latest.pauseCause === 'user_stop') &&
+                    !isScreenLocked &&
+                    screenLockEpoch === focusReq.screenLockEpoch &&
+                    takeoverEpoch === focusReq.takeoverEpoch &&
+                    nextActorTakeoverEpoch === focusReq.actorTakeoverEpoch &&
+                    heldFgStage === undefined &&
+                    !hasLiveFgNow(false);
+                exitController?.flushUserExitFocus?.(shouldFocusHub);
                 return ok;
             }
             finally {
+                fgStageExitFocusRequest = undefined;
+                fgStageExitReason = 'teardown';
+                exitController?.flushUserExitFocus?.(false);
                 fgStageExitRunning = false;
                 pendingFgStageExit = undefined;
                 if (!stopped && !heldFgStage && hasLiveFgNow(true)) {
@@ -1327,7 +1629,6 @@ function startDesktopHost(o) {
         }
     };
     const closedListeners = new Set();
-    const occludedFreezePolicy = new computerActuator_1.OccludedFreezePolicy();
     if (o.preview) {
         const p = o.preview;
         if (!p.transport && !p.rtcPath && !p.localPort) {
@@ -1363,7 +1664,13 @@ function startDesktopHost(o) {
             onFrame: (stream, r) => s.sendFrame(stream, r),
             onStreamHealth: (ev) => {
                 const isLive = latestStreams.some((x) => x.streamId === ev.streamId && x.state === 'live');
-                if (ev.code !== 'E1_SOURCE_OCCLUDED_FROZEN' ||
+                if (ev.code === 'E1_SOURCE_OCCLUDED_FROZEN' &&
+                    ev.state === 'degraded' &&
+                    ev.bundleId &&
+                    isFgStageActiveForBundle(ev.bundleId)) {
+                    occludedFreezePolicy.clearStream(ev.streamId);
+                }
+                else if (ev.code !== 'E1_SOURCE_OCCLUDED_FROZEN' ||
                     ev.state !== 'degraded' ||
                     isLive) {
                     occludedFreezePolicy.noteStreamHealth(ev);
@@ -1514,7 +1821,137 @@ function startDesktopHost(o) {
             }
             : {}),
         ...(o.axDiff ? { axDiff: o.axDiff } : {}),
-        ...(fgStage ? { isFgStageHeld } : {}),
+        ...(fgStage
+            ? {
+                isFgStageHeld,
+                isFgStageHeldForRoot,
+                isFgStageActiveForBundle,
+                fgStageSticky: {
+                    getHeld: getStickyHeldFgStage,
+                    noteUserTakeover: noteFgStageUserTakeover,
+                    noteExplicitForeground: noteExplicitFgStageEntry,
+                    rollbackBundle: (req) => {
+                        const root = req.rootConversationId.trim();
+                        const failed = req.failedBundleId.trim();
+                        const prev = req.previousBundleId.trim();
+                        if (!root ||
+                            !failed ||
+                            !heldFgStage ||
+                            stopped ||
+                            !hostEnabled ||
+                            userStopped ||
+                            fgStageExitRunning ||
+                            heldFgStage.ownerRootConversationId !== root ||
+                            !heldFgStage.bundleId ||
+                            (0, appIdCodec_1.appIdKey)(heldFgStage.bundleId) !== (0, appIdCodec_1.appIdKey)(failed)) {
+                            return;
+                        }
+                        const keepTakeoverPaused = heldFgStage.takeoverPaused === true;
+                        const prevStickyFg = req.previousStickyPrevFgBundle?.trim() ||
+                            (prev && (0, appIdCodec_1.appIdKey)(prev) === (0, appIdCodec_1.appIdKey)(failed)
+                                ? heldFgStage.stickyPrevFgBundle?.trim()
+                                : undefined);
+                        heldFgStage = {
+                            ...(prev ? { bundleId: prev } : {}),
+                            ownerRootConversationId: root,
+                            ...(req.previousStickyOverride && prev
+                                ? { stickyOverride: true }
+                                : {}),
+                            ...(req.previousStickyOverride &&
+                                prev &&
+                                prevStickyFg &&
+                                (0, appIdCodec_1.appIdKey)(prevStickyFg) !== (0, appIdCodec_1.appIdKey)(prev)
+                                ? { stickyPrevFgBundle: prevStickyFg }
+                                : {}),
+                            ...(keepTakeoverPaused ? { takeoverPaused: true } : {}),
+                        };
+                        appLock.sync(true);
+                    },
+                    swapBundle: async (req) => {
+                        const bundleId = req.bundleId.trim();
+                        const cur = getStickyHeldFgStage(req.rootConversationId);
+                        if (!cur || !bundleId || req.signal?.aborted === true) {
+                            return { tiled: false, swapped: false, aborted: true };
+                        }
+                        const swapped = cur.bundleId.toLowerCase() !== bundleId.toLowerCase();
+                        const agents = latest?.agents ?? [];
+                        const actorPrevFg = req.actorId
+                            ? agents
+                                .find((a) => a.actor.id === req.actorId &&
+                                Boolean(a.foregroundBundleId))
+                                ?.foregroundBundleId?.trim()
+                            : undefined;
+                        const rootPrimaryPrevFg = [...agents]
+                            .filter((a) => !a.stopped &&
+                            !a.paused &&
+                            !takeovers.has(a.actor.id) &&
+                            a.rootConversationId === cur.rootConversationId &&
+                            Boolean(a.foregroundBundleId) &&
+                            (a.foregroundSession !== undefined
+                                ? a.foregroundSession
+                                : a.foreground !== undefined
+                                    ? a.foreground
+                                    : a.mode === 'foreground'))
+                            .sort((a, b) => (b.lastActivityMs ?? 0) - (a.lastActivityMs ?? 0))[0]
+                            ?.foregroundBundleId?.trim();
+                        const prevFgBundle = actorPrevFg || rootPrimaryPrevFg;
+                        const prevHeldSnapshot = heldFgStage
+                            ? { ...heldFgStage }
+                            : undefined;
+                        const prevEnterSeq = fgStageEnterSeq;
+                        fgStageEnterSeq += 1;
+                        heldFgStage = {
+                            bundleId,
+                            ownerRootConversationId: cur.rootConversationId,
+                            stickyOverride: true,
+                            ...(prevFgBundle &&
+                                (0, appIdCodec_1.appIdKey)(prevFgBundle) !== (0, appIdCodec_1.appIdKey)(bundleId)
+                                ? { stickyPrevFgBundle: prevFgBundle }
+                                : {}),
+                        };
+                        occludedFreezePolicy.clearBundle(bundleId);
+                        for (const a of latest?.agents ?? []) {
+                            if (a.rootConversationId === cur.rootConversationId) {
+                                exitedFgBurstActors.delete(a.actor.id);
+                                exitedFgIdleActors.delete(a.actor.id);
+                            }
+                        }
+                        if (swapped) {
+                            appLock.clearTargetFgStageSkipped();
+                        }
+                        let enterCommitted = false;
+                        stickyEnteringStage = {
+                            bundleId,
+                            ownerRootConversationId: cur.rootConversationId,
+                            ...(req.actorId ? { actorId: req.actorId } : {}),
+                            onEnterCommitted: () => {
+                                enterCommitted = true;
+                            },
+                        };
+                        try {
+                            appLock.sync(true);
+                        }
+                        finally {
+                            stickyEnteringStage = undefined;
+                        }
+                        if (!enterCommitted &&
+                            prevHeldSnapshot &&
+                            fgStage.controller?.isSplitHeld?.() === true) {
+                            heldFgStage = prevHeldSnapshot;
+                            fgStageEnterSeq = prevEnterSeq;
+                            return { tiled: false, swapped: false };
+                        }
+                        const tiled = isFgStageTiled();
+                        if (tiled && !fgStage.controller?.canDirectMoveSpace?.()) {
+                            if (fgStage.controller?.armCrossSpaceCarry?.()) {
+                                appLock.sync(true);
+                            }
+                        }
+                        return { tiled, swapped };
+                    },
+                },
+            }
+            : {}),
         ...(o.onBrowserDenied
             ? {
                 onBrowserDenied: (event) => safe(() => o.onBrowserDenied?.(event), log),
@@ -1553,6 +1990,11 @@ function startDesktopHost(o) {
             const clearTakeovers = endsTileTakeovers(s);
             const endedByStop = userStopped || stopLikePause(s);
             const endedByTakeover = !endedByStop && s.paused && s.pauseCause === 'user_takeover';
+            if (endedByStop ||
+                (endedByTakeover &&
+                    !(prev?.paused && prev.pauseCause === 'user_takeover'))) {
+                fgStageExitFocusRequest = undefined;
+            }
             // Collect agents that left the lease before updating `latest`, but defer
             // `takeovers.clear()` and `driver.forgetPreviewTargets()` until after
             // `latest`, `userStopped`, and `exitedFg*` are updated: both can
@@ -1753,8 +2195,151 @@ function startDesktopHost(o) {
             appLock.sync(true);
         }
     });
-    helper.onEvent('fg_stage_skipped', () => {
-        appLock.markFgStageSkipped();
+    helper.onEvent('fg_stage_flex', (m) => {
+        const reqWidth = typeof m['required_target_width'] === 'number' &&
+            Number.isFinite(m['required_target_width'])
+            ? m['required_target_width']
+            : undefined;
+        if (reqWidth === undefined || reqWidth <= 0) {
+            return;
+        }
+        const bundleId = typeof m['bundle_id'] === 'string' && m['bundle_id'].length > 0
+            ? m['bundle_id']
+            : undefined;
+        const requestId = typeof m['request_id'] === 'number' &&
+            Number.isSafeInteger(m['request_id']) &&
+            m['request_id'] > 0
+            ? m['request_id']
+            : undefined;
+        appLock.flexFgStageTargetWidth(reqWidth, bundleId, requestId);
+    });
+    helper.onEvent('fg_stage_skipped', (m) => {
+        const reason = typeof m['reason'] === 'string' && m['reason'].length > 0
+            ? m['reason']
+            : undefined;
+        appLock.markFgStageSkipped(reason);
+    });
+    const parsePositiveU32 = (v) => typeof v === 'number' &&
+        Number.isSafeInteger(v) &&
+        v > 0 &&
+        v <= 4294967295
+        ? v
+        : undefined;
+    const parsePositiveSafeInt = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : undefined;
+    const parseSafeSpaceList = (v) => {
+        if (!Array.isArray(v)) {
+            return undefined;
+        }
+        const out = [];
+        for (const item of v) {
+            const parsed = parsePositiveSafeInt(item);
+            if (parsed !== undefined && !out.includes(parsed)) {
+                out.push(parsed);
+                if (out.length >= 64) {
+                    break;
+                }
+            }
+        }
+        return out;
+    };
+    helper.onEvent('fg_stage_colocate', (m) => {
+        if (stopped ||
+            !hostEnabled ||
+            isScreenLocked ||
+            userStopped ||
+            fgStageExitRunning ||
+            !fgStage?.enabled() ||
+            !heldFgStage) {
+            return;
+        }
+        const targetWindowId = parsePositiveU32(m['target_window_id']);
+        const hubWindowId = parsePositiveU32(m['hub_window_id']);
+        const hubDisplayId = parsePositiveU32(m['hub_display_id']);
+        const targetDisplayId = parsePositiveU32(m['target_display_id']);
+        const expiresAtMs = parsePositiveSafeInt(m['expires_at_unix_ms']);
+        const nowMs = Date.now();
+        if (targetWindowId === undefined ||
+            hubWindowId === undefined ||
+            hubDisplayId === undefined ||
+            targetDisplayId === undefined ||
+            hubDisplayId !== targetDisplayId ||
+            expiresAtMs === undefined ||
+            nowMs > expiresAtMs) {
+            return;
+        }
+        const agents = latest?.agents ?? [];
+        const eligibleAgents = exitedFgBurstActors.size > 0 || exitedFgIdleActors.size > 0
+            ? agents.filter((a) => !isSuppressedFgActor(a.actor.id))
+            : agents;
+        const live = (0, appLock_1.fgStageFor)({
+            enabled: true,
+            targets: driver.previewTargets(),
+            agents: eligibleAgents,
+            agentMode: latest?.mode,
+            connected: latest?.connected ?? false,
+            paused: latest?.paused ?? false,
+            userStopped: false,
+            userControl: (id) => takeovers.has(id),
+        });
+        if (!live.active) {
+            return;
+        }
+        const bundleId = typeof m['bundle_id'] === 'string' && m['bundle_id'].trim().length > 0
+            ? m['bundle_id'].trim()
+            : undefined;
+        const { bundleId: activeBundle } = resolveActiveFgStageSelection(live, agents);
+        if (!bundleId ||
+            !activeBundle ||
+            activeBundle.trim().length === 0 ||
+            (0, appIdCodec_1.appIdKey)(activeBundle) !== (0, appIdCodec_1.appIdKey)(bundleId)) {
+            return;
+        }
+        const hasActiveSpaceField = m['active_space_id'] !== undefined;
+        const activeSpaceId = parsePositiveSafeInt(m['active_space_id']);
+        if (hasActiveSpaceField && activeSpaceId === undefined) {
+            return;
+        }
+        const activeSpaceFullscreen = typeof m['active_space_fullscreen'] === 'boolean'
+            ? m['active_space_fullscreen']
+            : undefined;
+        const hubSpaceIds = parseSafeSpaceList(m['hub_space_ids']);
+        const targetSpaceIds = parseSafeSpaceList(m['target_space_ids']);
+        const hubOnScreen = typeof m['hub_on_screen'] === 'boolean' ? m['hub_on_screen'] : undefined;
+        const targetOnScreen = typeof m['target_on_screen'] === 'boolean'
+            ? m['target_on_screen']
+            : undefined;
+        const isSpaceColocation = activeSpaceId !== undefined ||
+            activeSpaceFullscreen !== undefined ||
+            hubSpaceIds !== undefined ||
+            targetSpaceIds !== undefined ||
+            hubOnScreen === false;
+        if (isSpaceColocation && fgStage.controller?.colocateToActiveSpace) {
+            const report = fgStage.controller.colocateToActiveSpace({
+                bundleId,
+                targetWindowId,
+                hubWindowId,
+                hubDisplayId,
+                targetDisplayId,
+                expiresAtMs,
+                ...(activeSpaceId !== undefined ? { activeSpaceId } : {}),
+                ...(activeSpaceFullscreen !== undefined ? { activeSpaceFullscreen } : {}),
+                ...(hubSpaceIds !== undefined ? { hubSpaceIds } : {}),
+                ...(targetSpaceIds !== undefined ? { targetSpaceIds } : {}),
+                ...(hubOnScreen !== undefined ? { hubOnScreen } : {}),
+                ...(targetOnScreen !== undefined ? { targetOnScreen } : {}),
+            });
+            if (stopped) {
+                return;
+            }
+            if (report.skippedReason === 'target_fullscreen_space') {
+                appLock.markFgStageSkipped('target_fullscreen_space');
+            }
+            else if (report.repaired) {
+                appLock.sync();
+            }
+            return;
+        }
+        fgStage.controller?.raiseZOrder?.({ hubWindowId, expiresAtMs });
     });
     helper.onEvent('app_lock_takeover', (m) => {
         // Invalidate any queued or in-flight passive captures for the taken-over
@@ -1933,6 +2518,7 @@ function startDesktopHost(o) {
                 isScreenLocked = l;
                 if (l) {
                     screenLockEpoch++;
+                    noteFgStageUserTakeover();
                     registration.onScreenLocked?.();
                 }
             }
@@ -1959,12 +2545,16 @@ function startDesktopHost(o) {
                 },
                 focusHub: async (windowId) => {
                     if (stopped || isScreenLocked) {
-                        return;
+                        return false;
                     }
-                    if ((await raiseHubWindow(helper, windowId)) === 'fenced' &&
-                        (await clearStaleGlobalAbort())) {
-                        await raiseHubWindow(helper, windowId);
+                    const first = await raiseHubWindow(helper, windowId);
+                    if (first === 'ok') {
+                        return true;
                     }
+                    if (first === 'fenced' && (await clearStaleGlobalAbort())) {
+                        return (await raiseHubWindow(helper, windowId)) === 'ok';
+                    }
+                    return false;
                 },
             }
             : {}),

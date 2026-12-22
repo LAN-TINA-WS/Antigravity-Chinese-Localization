@@ -4,6 +4,22 @@
 
 ---
 
+<a id="v2430-2026-12-23"></a>
+## v2.43.0 (2026-12-23) — 全面适配官方 v2.43.0：macOS 计算机使用权限、侧栏刷新反馈、网关模型目录支持与 Foreground Side-by-Side Stage Mode
+
+### 1. 官方 v2.43.0 拆包核验与主进程架构同步
+- **官方 2.43.0 更新核验**：官方发布说明为 2 项改进、1 项修复，重点更新 macOS Computer Use 应用权限、侧栏刷新反馈与网关模型目录支持；完整拆包 `app.asar` 共 `1,204` 个文件，`212/212` `dist/*.js` 与 `378/378` `app.asar.unpacked` 精确对齐，`localize.js` 全量主进程补丁 **0 跳过**。
+- **主进程与新增模块同步**：同步 `28` 个变更模块（`computer/fgStage.js` `563→3192` 行、`computerActuator/computerActuatorHandler.js` `8732→11301` 行、`scriptJail.js` `1791→2439` 行、`desktopHost/host.js` `2028→2618` 行、`computerActuator/desktopHelperDriver.js` `2623→3005` 行等），新增 `computer/hubWindowSpace.js`（`397` 行），覆盖 Foreground Side-by-Side Stage Mode 窗口空间管理、macOS 权限判定与后台冻结策略等新版主进程逻辑。
+
+### 2. Web UI v2.43.0 新增文案覆盖与零误改
+- **新增 20 条零重复词条（`6,887` → `6,907`）**：补齐账户与套餐速率限制、订阅升级文案，远程对等端、自定义工作区、快照恢复、MCP 配置错误、Chrome Cookie 导入、配对码、插件同步与语音听写提示等 2.43.0 新界面文案。
+- **官方 `zh-CN.json` 7,577 条（7,418 条含中文 / 97.9%）零误改**。
+
+### 3. 全量打包与验收
+- **全量验收**：词典 **`6,907` 键（`0` 重复、`0` 大小写冲突）**，`coreWords` **`118` 词**，`DYNAMIC_RULES` **`815` 组（`730` 首词索引 + `85` 通配）**；瘦身规格 `app.asar.ready` **`11,182,863` 字节（`10.66 MiB`）**（`212/212` `dist/*.js` + `378/378` unpacked 精确对齐）；新增 `tests/ticket-76-v2430-features.test.js` 回归守护，全工程 **`93/93` 组 TDD 测试套件 100% ALL GREEN**。
+
+---
+
 <a id="v2420-2026-12-18"></a>
 ## v2.42.0 (2026-12-18) — 全面适配官方 2.42.0 大版本：计算机操作/远程控制配对/原生语音/插件组合包自动更新/暂停环境全覆盖，整合自动恢复安全校验、空属性代码区与 WSL 发行版保护（整合 PR #183 `@jchen0102`、PR #186 & PR #187 `@zzj2004`）
 

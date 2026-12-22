@@ -72,8 +72,14 @@ function windowsRaiseHubWindow(win, host) {
             }
         }
     }
+    if ((0, utils_1.getFocusedHubWindow)() === win) {
+        return;
+    }
     try {
-        void Promise.resolve(host?.focusHub?.(nativeWindowIdOf(win))).catch(() => { });
+        const lift = host?.focusHub?.(nativeWindowIdOf(win));
+        if (lift !== undefined) {
+            return Promise.resolve(lift).then((res) => res !== false, () => false);
+        }
     }
     catch {
         // Best-effort helper lift; never interrupts tray or notification flow.
@@ -94,7 +100,7 @@ function focusHub(host, raiseWindow) {
         win.restore();
     }
     win.show();
-    raiseWindow(win, host);
+    void raiseWindow(win, host);
     electron_1.app?.focus?.({ steal: true });
 }
 /**

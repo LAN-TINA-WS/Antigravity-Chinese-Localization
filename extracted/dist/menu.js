@@ -296,7 +296,15 @@ function setupApplicationMenu(url) {
             await electron_1.shell.openExternal('https://antigravity.google/docs');
         },
     }));
-    configureEditMenu(menu);
+    // On macOS, Electron maps built-in Edit roles (`copy`, `paste`, `undo`, etc.)
+    // to Cocoa First Responder selectors rather than calling
+    // `webContents.getFocusedWebContents()`. Leaving them intact keeps
+    // Cmd+C/V/X/A/Z working in native AppKit panels (About dialog, Open/Save
+    // pickers) while Chromium's `RenderWidgetHostViewCocoa` still routes edits
+    // to the focused frame in Hub windows.
+    if (!(0, utils_1.isMacOS)()) {
+        configureEditMenu(menu);
+    }
     configureViewZoomMenu(menu);
     (0, debugConsole_1.configureDebugConsoleMenu)(menu);
     // Re-apply the menu so the change takes effect.
