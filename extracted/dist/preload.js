@@ -9244,7 +9244,141 @@ if (!isRemoteWindow) {
     "Added plugins sync with Antigravity app.": "已添加的插件会与 Antigravity 应用同步。",
     "Retry loading media": "重试加载媒体",
     "Select the latest snapshot from the quick pick.": "从快速选择器中选择最新快照。",
-    "Go to Workspace > Restore to Snapshot in the top menu.": "在顶部菜单中前往“工作区 > 恢复到快照”。"
+    "Go to Workspace > Restore to Snapshot in the top menu.": "在顶部菜单中前往“工作区 > 恢复到快照”。",
+    "less than a minute": "不到 1 分钟",
+    "Third-Party Models": "第三方模型",
+    "Gemini Enterprise Quota": "Gemini Enterprise 配额",
+    "Your Gemini usage draws from your quota, with optional pay-as-you-go overages managed by your administrator. Contact your administrator for usage details.": "使用 Gemini 时优先消耗配额。管理员可以为超出配额的用量启用按量付费。如需了解用量详情，请联系管理员。",
+    "Your usage is billed through your organization's pay-as-you-go AI credits managed by your administrator. Contact your administrator for usage and billing details.": "您的用量通过组织的按量付费 AI 点数结算，点数由管理员管理。如需了解用量和结算详情，请联系管理员。",
+    "Not included in base quota. Usage is billed pay-as-you-go. Contact your administrator for access.": "不计入基础配额，按实际用量计费。如需使用，请联系管理员。",
+    "Third-party models use pay-as-you-go billing. Contact your administrator for access.": "第三方模型按实际用量计费。如需使用，请联系管理员。",
+    "Your project's weekly Gemini Enterprise base quota.": "此项目每周可用的 Gemini Enterprise 基础配额。",
+    "More send options": "更多发送选项",
+    "Send after current turn finishes": "本轮结束后发送",
+    "Cancel active turn and send now": "取消当前轮次并立即发送",
+    "Click to load video": "点击加载视频",
+    "Click to load audio": "点击加载音频",
+    "Click to load image": "点击加载图片",
+    "Remember your preferences across local chats. Uses your quota.": "在本机的不同对话中记住您的偏好。此功能会消耗配额。",
+    "Response Language": "回复语言",
+    "Choose the preferred language for agent responses. Code, identifiers, and commands stay in their project language.": "选择智能体回复时使用的语言。代码、标识符和命令仍沿用项目中的语言。",
+    "Notification badge": "通知角标",
+    "Color of unread count badges in the sidebar": "侧边栏未读消息数量角标的颜色",
+    "Free users and Google AI Plus users receive the minimum base limits on Antigravity. You can upgrade to Google AI Pro or above to receive higher rate limits.": "免费用户和 Google AI Plus 用户可使用 Antigravity 的最低基础额度。升级到 Google AI Pro 或更高方案可提高请求速率上限。",
+    "Your Google AI Pro trial has lower rate limits and fewer models than paid Pro. You can upgrade to a paid Google AI Pro or Ultra plan for full access.": "与付费版相比，Google AI Pro 试用版的请求速率上限更低，可用模型也更少。升级到付费的 Google AI Pro 或 Ultra 方案即可获得完整使用权限。",
+    "You can upgrade to a higher Google AI Ultra plan to receive the highest rate limits.": "升级到更高级别的 Google AI Ultra 方案，即可获得最高请求速率上限。",
+    "Upgrade for higher limits and uninterrupted access.": "升级可提高用量上限，避免使用中断。",
+    "This account is ineligible for higher rate limits through a Google AI plan at this time.": "此账户目前无法通过 Google AI 方案提高请求速率上限。",
+    "This account is ineligible for higher rate limits in your region at this time.": "此账户目前无法在您所在的地区提高请求速率上限。",
+    "Request an upgrade from your Workspace administrator for higher limits and uninterrupted access.": "请向 Workspace 管理员申请升级，以提高用量上限并避免使用中断。",
+    "Upgrade to AI Ultra for Business to receive the highest rate limits.": "升级到 AI Ultra for Business 即可获得最高请求速率上限。",
+    "Upgrade to AI Ultra Access to receive the highest rate limits.": "升级到 AI Ultra Access 即可获得最高请求速率上限。",
+    "Contact your Workspace admin to upgrade for the highest rate limits.": "请联系 Workspace 管理员升级，以获得最高请求速率上限。",
+    "You are subscribed to the best plan.": "您已订阅最高级别的方案。",
+    "Request upgrade": "申请升级",
+    "At least one exact DNS hostname is required (comma-separated; wildcards are not supported). Leaving this empty does not allow all hosts.": "请至少输入一个完整的 DNS 主机名。多个主机名用英文逗号分隔，不支持通配符。留空不会授予对所有主机的访问权限。",
+    "Select items to import": "选择要导入的内容",
+    "Rules, skills, plugins, and MCP servers": "规则、技能、插件和 MCP 服务器",
+    "Tools & setup categories": "工具与配置类别",
+    "Off until reviewed": "检查前保持停用",
+    "Recent chats": "最近的对话",
+    "Imports recent local chats from the last 30 days (up to 50).": "导入最近 30 天内的本地对话，最多 50 条。",
+    "Review available items before importing": "导入前检查可用内容",
+    "Import from another AI app": "从其他 AI 应用导入",
+    "Scanning for other AI apps…": "正在查找其他 AI 应用…",
+    "Configure model selection, orchestrator routing, and API keys.": "配置模型选择、编排器路由和 API 密钥。",
+    "Configure model selection and orchestrator routing.": "配置模型选择和编排器路由。",
+    "Manage your plan, model quota, and credits.": "管理订阅方案、模型配额和点数。",
+    "Auto (Default)": "自动（默认）",
+    "e.g., Dutch (Nederlands), Ukrainian (Українська), or concise Formal Japanese": "例如荷兰语（Nederlands）、乌克兰语（Українська），或简洁、正式的日语",
+    "Could not enable cloud device access": "无法启用云端对本机的访问",
+    "Could not disable cloud device access": "无法关闭云端对本机的访问",
+    "Available to your cloud conversations": "可在您的云端对话中使用",
+    "Allow cloud conversations to access this device": "允许云端对话访问此设备",
+    "Let your remote agent conversations run commands on this computer using your local terminal permissions and sandbox settings.": "允许远程智能体对话在此计算机上运行命令。执行时遵循本机的终端权限和沙盒设置。",
+    "Saved memories": "已保存的记忆",
+    "Ask the agent to view, update, or delete saved memories.": "您可以让智能体查看、更新或删除已保存的记忆。",
+    "Turn on Memory to manage saved memories.": "请先开启“记忆”，再管理已保存的记忆。",
+    "Not in Workspace": "未关联工作区",
+    "A bash script run in your cloud environment after cloning repositories (or configure interactively in chat with /env-setup). Each conversation runs in its own isolated cloud environment and starts in the cloned repository directory when a single repository is attached.": "克隆代码仓库后在云端环境中运行的 Bash 脚本。也可在对话中使用 /env-setup 交互式配置。每个对话都在独立的云端环境中运行。只关联一个仓库时，对话从克隆后的仓库目录启动。",
+    "A bash script run in your cloud environment after cloning repositories. Each conversation runs in its own temporary cloud environment (deleted after inactivity) and starts in the cloned repository directory when a single repository is attached.": "克隆代码仓库后在云端环境中运行的 Bash 脚本。每个对话都使用独立的临时云端环境，闲置一段时间后会被删除。只关联一个仓库时，对话从克隆后的仓库目录启动。",
+    "Deprecated": "已弃用",
+    "Paid plan": "付费方案",
+    "Pay-as-you-go": "按量付费",
+    "not available for remote agents": "远程智能体不可用",
+    "Play audio": "播放音频",
+    "Pause audio": "暂停音频",
+    "Seek audio": "调整音频播放进度",
+    "Toggle loop": "切换循环播放",
+    "Mute audio": "将音频静音",
+    "Unmute audio": "取消音频静音",
+    "Save audio": "保存音频",
+    "Open audio": "打开音频",
+    "Play video": "播放视频",
+    "Pause video": "暂停视频",
+    "Seek video": "调整视频播放进度",
+    "Mute video": "将视频静音",
+    "Unmute video": "取消视频静音",
+    "Open video": "打开视频",
+    "Expand video": "展开视频",
+    "Loading media…": "正在加载媒体…",
+    "Archiving stops any running work and hides this conversation from your active list. You can restore it later to view history, though once its cloud environment is cleared after inactivity, uncommitted files are lost and the conversation may become read-only.": "归档会停止所有正在进行的任务，并将此对话从活跃列表中隐藏。您可以稍后恢复对话并查看历史记录。云端环境因闲置被清理后，未提交的文件将丢失，对话也可能变为只读。",
+    "Are you sure you want to delete this conversation? Its cloud environment and any uncommitted files will no longer be accessible and may be permanently deleted. This action cannot be undone.": "确定要删除此对话吗？删除后，您将无法再访问该对话的云端环境及其中未提交的文件，它们可能会被永久删除。此操作无法撤销。",
+    "Unavailable computer": "计算机不可用",
+    "Create a new project.": "新建项目。",
+    "No Workspace": "无工作区",
+    "Remote Computer Permissions": "远程计算机权限",
+    "Loading remote computer permissions…": "正在加载远程计算机权限…",
+    "Remote computer permissions are unavailable": "远程计算机权限不可用",
+    "Change permissions on the remote computer": "在远程计算机上修改权限",
+    "Remote computer setting": "远程计算机设置",
+    "Holiday reset gift": "节日配额重置礼物",
+    "A holiday reset, on us": "送您一次节日配额重置",
+    "Your Gemini usage limits have been reset!": "您的 Gemini 用量额度已重置！",
+    "Enjoy the reset!": "配额已重置，尽情使用吧！",
+    "Happy holidays.": "节日快乐。",
+    "Hide holiday hat": "隐藏节日帽",
+    "Enjoy the reset! Happy holidays.": "配额已重置，祝您节日快乐！",
+    "Holiday gift": "节日礼物",
+    "Back to Plugins": "返回插件",
+    "Built-in marketplace": "内置扩展市场",
+    "All marketplaces": "所有扩展市场",
+    "Your marketplaces": "您的扩展市场",
+    "Manage marketplaces…": "管理扩展市场…",
+    "Choose which marketplace to browse": "选择要浏览的扩展市场",
+    "Add a marketplace": "添加扩展市场",
+    "Marketplace address": "扩展市场地址",
+    "Advanced (Git ref, sparse paths)": "高级选项（Git 引用、稀疏检出路径）",
+    "Git ref": "Git 引用",
+    "Sparse paths": "稀疏检出路径",
+    "Fetch marketplace": "获取扩展市场信息",
+    "Fetching...": "正在获取...",
+    "Adding a marketplace installs nothing. It only makes its plugins browsable. It has not been reviewed.": "添加扩展市场后只能浏览其中的插件，不会自动安装任何内容。此扩展市场尚未经过审核。",
+    "Marketplaces": "扩展市场",
+    "Every marketplace you can browse. Removing one leaves anything you installed from it installed.": "这里列出了您可以浏览的全部扩展市场。移除某个市场后，从中安装的插件仍会保留。",
+    "Added by you": "由您添加",
+    "Synced": "已同步",
+    "Not synced yet": "尚未同步",
+    "Loading marketplaces…": "正在加载扩展市场…",
+    "Create a plugin": "创建插件",
+    "Switched to Manual Order": "已切换为手动排序",
+    "Switched to Custom Order": "已切换为自定义排序",
+    "Your previous manual workspace order was replaced.": "原有的工作区手动排序已被替换。",
+    "Your previous manual project order was replaced.": "原有的项目手动排序已被替换。",
+    "Your previous custom workspace order was replaced.": "原有的工作区自定义排序已被替换。",
+    "Your previous custom project order was replaced.": "原有的项目自定义排序已被替换。",
+    "New Conversation in Separate Cloud Environment": "在独立的云端环境中新建对话",
+    "Paired devices": "已配对的设备",
+    "Loading PDF viewer": "正在加载 PDF 查看器",
+    "Unable to load PDF viewer.": "无法加载 PDF 查看器。",
+    "Browser tools aren't available in this conversation.": "此对话无法使用浏览器工具。",
+    "Browser tools are disabled in this conversation.": "此对话已停用浏览器工具。",
+    "Control which apps the agent can use without asking. Password managers, web browsers, system authentication prompts, and Terminal are always blocked.": "设置智能体无需询问即可使用哪些应用。密码管理器、网页浏览器、系统身份验证提示和终端始终禁止访问。",
+    "Could not apply the selected permissions: remote computer permissions are unavailable": "无法应用所选权限，远程计算机权限当前不可用。",
+    "Could not apply the selected permissions: organization permission policy is unavailable": "无法应用所选权限，组织的权限策略当前不可用。",
+    "Managed by the Memory plugin. Disable the plugin to turn off or switch to built-in Memory.": "当前由“记忆”插件管理。停用该插件后，即可关闭记忆功能或切换到内置记忆。",
+    "Connecting to your cloud conversations...": "正在连接您的云端对话...",
+    "User location is not supported for the API use.": "当前所在地区不支持使用此 API。"
 };
 
   const coreWords = {
@@ -9792,7 +9926,11 @@ if (!isRemoteWindow) {
     '远程': 'remote', '远程控制': 'remote', '电脑': 'computer', '计算机': 'computer', '桌面': 'computer',
     '智能体': 'agent', '表情': 'emotes', '像素': 'emotes', '编排器': 'orchestrator',
     '账户': 'account', '账号': 'account', '方案': 'plan', '订阅': 'plan', '企业': 'enterprise',
-    '语言': 'language', '实验': 'labs', '排队': 'queued', '自动运行': 'auto',
+    '语言': 'language', '显示语言': 'display language', '界面语言': 'display language',
+    '回复语言': 'response language', '回答语言': 'response language',
+    '记忆': 'memory', '已保存的记忆': 'saved memories', '管理记忆': 'memory',
+    '通知角标': 'notification badge', '未读角标': 'notification badge', '云端对话': 'cloud conversations',
+    '实验': 'labs', '排队': 'queued', '自动运行': 'auto',
     '对比度': 'contrast', '高对比度': 'high contrast', '配色': 'color', '界面布局': 'layout',
     '设备名称': 'device name', '二维码': 'qr code', '休眠': 'sleep', '版本': 'version',
     '环境变量': 'environment variables', '网络密钥': 'network secrets', '凭据': 'credentials',
@@ -18570,7 +18708,10 @@ if (!isRemoteWindow) {
         return replaceTrimmed(text, trimmed, fixed);
       }
       if ((_rx = /^Cost summary:\s*([^\r\n]{1,200})$/.exec(trimmed))) {
-        const fixed = '费用摘要：' + _rx[1];
+        const parts = _rx[1].split(' · ').map(part =>
+          /^(?:Turn|Tot): \d+(?:\.\d+)?[KM]?\/\d+(?:\.\d+)?[KM]?(?: \$\d+(?:\.\d+)?)?$/.test(part)
+            ? translateString(part) : part);
+        const fixed = '费用摘要：' + parts.join(' · ');
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
@@ -20262,6 +20403,7 @@ if (!isRemoteWindow) {
     'coordinator-hover-card-description',
     'side-question-tab-header-name',
     'side-question-followup-user',
+    'running-subagent-title',
     'running-group-title',
     'plugin-detail-footer-author',
     'plugins-nav-show-item',
@@ -20317,6 +20459,7 @@ if (!isRemoteWindow) {
     'chat-credential-card-action',
     'chat-credential-card-scope',
     'chat-automation-card-enable',
+    'chat-automation-card-enabled',
     'chat-automation-card-open'
   ]);
   const MARKDOWN_CARVED_OUT_SELECTOR = Array.from(MARKDOWN_CARVED_OUT_TESTIDS)
@@ -20349,6 +20492,23 @@ if (!isRemoteWindow) {
     if (!cur || cur.nodeType !== Node.ELEMENT_NODE) return false;
     const tag = preTag !== undefined ? preTag : (cur.tagName || '').toUpperCase();
     const tid = preTid !== undefined ? preTid : (cur.getAttribute ? (cur.getAttribute('data-testid') || '') : '');
+
+    // 2.43：只保护 MCP 上下文正文和市场元数据，保留操作、徽章、插件数与同步状态。
+    if (!tid && (tag === 'DIV' || tag === 'SPAN') && cur.classList) {
+      const cls = cur.classList;
+      if (tag === 'DIV' && cls.contains('min-w-0') && cls.contains('flex-1') &&
+          cur.parentElement?.getAttribute?.('data-testid') === 'mcp-app-context-group-item') return true;
+      const name = cls.contains('truncate') && cls.contains('font-medium') && cls.contains('text-foreground');
+      const description = tag === 'DIV' && cls.contains('text-sm') && cls.contains('text-secondary-foreground');
+      if (name || description) {
+        const box = cur.parentElement;
+        const info = tag === 'SPAN' ? box?.parentElement : box;
+        const row = info?.parentElement?.getAttribute?.('data-testid') || '';
+        if (row === 'add-marketplace-preview' && tag === 'DIV') return true;
+        if (row.startsWith('manage-marketplace-row-') && row !== 'manage-marketplace-row-default' &&
+            (description || (tag === 'SPAN' && box.firstElementChild === cur))) return true;
+      }
+    }
 
     // 删除确认首段的 strong 是用户命名的服务器或技能。下方不可撤销警告也用 strong。
     if (tag === 'STRONG' && !tid) {
@@ -22090,10 +22250,141 @@ if (!isRemoteWindow) {
     return id === 'computer-live-final-open-app' || id === 'computer-live-final-lightbox-open-app';
   }
 
+  // 2.43：同一个锁定原因会用于权限按钮和独立的悬浮提示。静态项交给原词典。
+  function remotePermissionReason(value) {
+    if (Object.prototype.hasOwnProperty.call(dictionary, value)) return null;
+    const m = /^(?:Loading ([^\r\n]+) permissions…|([^\r\n]+) permissions are unavailable|Change permissions on ([^\r\n]+))$/.exec(value);
+    if (!m) return null;
+    const name = m[1] || m[2] || m[3];
+    if (/^(?:the )?remote computer$/i.test(name)) return null;
+    if (m[1]) return '正在加载“' + name + '”的权限…';
+    return m[2] ? '“' + name + '”的权限不可用' : '在“' + name + '”上更改权限';
+  }
+
+  function computerTaskStatus(value) {
+    const task = /^(Starting|Started) (.+)$/.exec(value);
+    // Computer Use 和 Browser Use 继续使用旧版内置译名。
+    if (!task || task[2] === 'Computer Use' || task[2] === 'Browser Use') return null;
+    return (task[1] === 'Starting' ? '正在启动 ' : '已启动 ') + task[2];
+  }
+
+  function scopedButtonLabel(el, value) {
+    if (el.tagName !== 'BUTTON') return null;
+    const id = el.getAttribute('data-testid');
+    if (id === 'marketplace-switcher' && value.startsWith('Marketplace: ')) {
+      return '扩展市场：' + marketplaceName(value.slice('Marketplace: '.length));
+    }
+    if (id === 'project-selector-trigger' && value.startsWith('Select workspace, current: ')) {
+      const rest = value.slice('Select workspace, current: '.length);
+      const name = readElementLabelWithoutIcons(el).trim();
+      // 用可见名称确定徽章的边界，保留工作区名称自身的括号。
+      return '选择工作区，当前：' + (name && rest.startsWith(name + ' (') && rest.endsWith(')')
+        ? name + '（' + rest.slice(name.length + 2, -1) + '）' : rest);
+    }
+    if (id === 'permissions-selector-trigger' && el.getAttribute('aria-disabled') === 'true') {
+      const preset = /^Agent permissions preset: ([^,\r\n]+), (.+)$/.exec(value);
+      const reason = preset && remotePermissionReason(preset[2]);
+      if (reason) return '智能体权限预设：' + (lowerDictionary.get(preset[1].toLowerCase()) || preset[1]) + '，' + reason;
+    }
+    if (id === 'computer-subagent-open-live' && value.endsWith(', Watch live')) {
+      const status = computerTaskStatus(value.slice(0, -', Watch live'.length));
+      if (status) return status + '，实时观看';
+    }
+    if (id === 'model-selector-trigger' || el.hasAttribute?.('data-model-selected')) {
+      const count = /^(Select model, current: |Model: )((?:[3-9]|\d{2,}) models selected)$/.exec(value);
+      if (count && count[2] === el.getAttribute('data-model-label')) {
+        return (count[1] === 'Model: ' ? '模型：' : '选择模型，当前：') + translateString(count[2]);
+      }
+    }
+    return null;
+  }
+
+  function marketplaceName(value) {
+    return value === 'All marketplaces' || value === 'Built-in marketplace' ? dictionary[value] : value;
+  }
+
+  function marketplaceStatus(value) {
+    const sep = ' · Maintained by ';
+    const index = value.indexOf(sep);
+    const status = index < 0 ? value : value.slice(0, index);
+    const owner = index < 0 ? '' : ' · 由 ' + value.slice(index + sep.length) + ' 维护';
+    if (status === 'Not synced yet') return '尚未同步' + owner;
+    const m = /^(?:(\d[\d,]*) (?:plugins?|个插件)(?: · Synced ([^·\r\n]+))?|Synced ([^·\r\n]+))$/.exec(status);
+    if (!m) return null;
+    const count = m[1] ? m[1] + ' 个插件' : '';
+    const time = m[2] || m[3];
+    if (!time) return count + owner;
+    const age = /^(\d+) (minute|hour|day|week|month|year)s? ago$/.exec(time);
+    const when = age
+      ? age[1] + ' ' + ({ minute: '分钟', hour: '小时', day: '天', week: '周', month: '个月', year: '年' })[age[2]] + '前'
+      : ({ __proto__: null, now: '刚刚', yesterday: '昨天', 'last week': '上周', 'last month': '上个月', 'last year': '去年' })[time];
+    return when ? (count ? count + ' · ' : '') + '上次同步：' + when + owner : null;
+  }
+
   // 仅处理有明确界面标识的短词和名称插值，避免将用户的应用名、工具名等再次查词。
   function translateScopedText(el, value) {
     if (!el) return null;
+    // Memory 也可能是文件夹、项目或对话标题。仅处理设置区，保留输入框中的 /memory 草稿。
+    if (value === 'Memory') {
+      if (el.tagName === 'H3' && el.parentElement?.parentElement?.parentElement?.nextElementSibling?.getAttribute?.('id') === 'memory') {
+        return '记忆';
+      }
+      if (hasAncestorTestIdWithin(el, id => id === 'settings-memory-toggle-row', 8)) return '记忆';
+    }
+    if (value === 'Revert' || value === 'Enabled') {
+      const id = value === 'Revert' ? 'auto-locale-butter-bar-revert' : 'chat-automation-card-enabled';
+      if (el.getAttribute?.('data-testid') === id || hasAncestorTestIdWithin(el, t => t === id, 3)) {
+        return value === 'Revert' ? '还原' : '已启用';
+      }
+    }
+    if (el.classList?.contains('compact-tooltip') && el.getAttribute?.('role') === 'tooltip') {
+      const reason = remotePermissionReason(value);
+      if (reason) {
+        // CompactTooltip 通过 portal 渲染，aria-describedby 可能晚于提示正文挂载。
+        const buttons = el.ownerDocument?.querySelectorAll?.('button[data-testid="permissions-selector-trigger"][aria-disabled="true"]');
+        for (const button of buttons || []) {
+          const ids = button.getAttribute('aria-describedby');
+          const label = button.getAttribute('aria-label') || '';
+          if (ids ? ids.split(/\s+/).includes(el.getAttribute('id'))
+                  : button.matches?.(':hover, :focus-visible') &&
+                    (label.endsWith(', ' + value) || label.endsWith('，' + reason))) return reason;
+        }
+      }
+    }
+    if (value.startsWith('Always allow ') && hasAncestorTestIdWithin(el, (id, button) =>
+        id === 'computer-app-policy-always' && button.tagName === 'BUTTON' && hasAttr(button, 'data-decision-row'), 3)) {
+      return '始终允许 ' + value.slice('Always allow '.length);
+    }
+    if (el.tagName === 'DIV' && (value.includes('Synced ') || value.includes(' · Maintained by ')) &&
+        el.classList?.contains('text-muted-foreground') &&
+        hasAncestorTestIdWithin(el, id => id === 'add-marketplace-preview' || id.startsWith('manage-marketplace-row-'), 2)) {
+      return marketplaceStatus(value);
+    }
+    if (value.startsWith('Display language was automatically set to ') &&
+        hasAncestorTestIdWithin(el, id => id === 'auto-locale-butter-bar', 2)) {
+      const locale = /^Display language was automatically set to (.+) based on your system settings\.$/.exec(value);
+      if (locale) return '已根据您的系统设置将显示语言自动设为“' + locale[1] + '”。';
+    }
     if (el.tagName === 'P') {
+      if (value.endsWith(' has not synced yet. Its plugins show up here once it has.') &&
+          hasAncestorTestIdWithin(el, id => id === 'marketplace-unsynced', 2)) {
+        const name = value.slice(0, -' has not synced yet. Its plugins show up here once it has.'.length);
+        return '“' + name + '”尚未同步。同步后，此处会显示其中的插件。';
+      }
+      if (value.startsWith('Choose what to bring over from ') &&
+          hasAncestorTestIdWithin(el, id => id === 'settings-import-modal', 8)) {
+        const app = /^Choose what to bring over from (.+)\. Your existing setup won't be affected\.$/.exec(value);
+        if (app) return '请选择要从 ' + app[1] + ' 导入的内容。您现有的配置不会受到影响。';
+      }
+      if (value.includes('插件. Disabling or removing the bundle') && el.classList?.contains('text-sm') &&
+          hasAncestorTestIdWithin(el, id => id === 'bundle-detail', 8)) {
+        return translateString(value.replace(/^(\d+) 个插件\./, '$1 plugins.'));
+      }
+      if (value.includes('Managed by your organization.') && el.classList?.contains('text-sm') &&
+          hasAncestorTestIdWithin(el, id => id === 'bundle-detail', 8)) {
+        const bundle = /^(\d[\d,]*) (?:plugins?|个插件)\. Managed by your organization\.( Disabling the bundle turns off its plugins\.)?$/.exec(value);
+        if (bundle) return bundle[1] + ' 个插件。由你的组织管理。' + (bundle[2] ? '停用此组合包会同时停用其中的插件。' : '');
+      }
       if (el.getAttribute?.('data-testid') === 'automation-instructions-reads' && value.startsWith('Reads ')) {
         const sources = value.slice(6).replace(/, read-only$/, '（只读）');
         return '读取 ' + sources;
@@ -22126,6 +22417,20 @@ if (!isRemoteWindow) {
         return value.slice(0, -', read-only'.length) + '（只读）';
       }
       const tid = el.getAttribute?.('data-testid');
+      if (el.classList?.contains('truncate')) {
+        if (el.parentElement?.getAttribute?.('data-testid') === 'marketplace-switcher') return marketplaceName(value);
+        const option = el.parentElement?.parentElement?.getAttribute?.('data-testid');
+        if (option?.startsWith('marketplace-switcher-option-') &&
+            option !== 'marketplace-switcher-option-default' && option !== 'marketplace-switcher-option-all') return value;
+      }
+      if (tid === 'computer-subagent-label') return computerTaskStatus(value);
+      if (value.endsWith(')')) {
+        const category = /^(Tools & setup|Chat sessions|MCP servers) \((\d+|\d{1,3}(?:,\d{3})+)\)$/.exec(value);
+        if (category && hasAncestorTestIdWithin(el, id => id.startsWith('settings-import-category-option-'), 6)) {
+          const labels = { 'Tools & setup': '工具与配置', 'Chat sessions': '聊天会话', 'MCP servers': 'MCP 服务器' };
+          return labels[category[1]] + '（' + category[2] + '）';
+        }
+      }
       if (tid === 'automation-next-run' || tid === 'automation-last-run-error' ||
           el.parentElement?.getAttribute?.('data-testid') === 'automation-last-run') {
         return formatRunTimestamp(value);
@@ -22331,6 +22636,7 @@ if (!isRemoteWindow) {
     const upperTag = (node.tagName || '').toUpperCase();
     const role = node.getAttribute('role');
     const testId = node.getAttribute('data-testid');
+    const scoped = scopedButtonLabel(node, trimmed);
     let eligible = false;
     let isComposerSurface = false;
     let isSelfSkippedControl = false;
@@ -22339,9 +22645,10 @@ if (!isRemoteWindow) {
       isComposerSurface = eligible && isEditableSurface(node);
     } else if (VOICE_BUTTON_ARIA_ALLOWED.has(trimmed)) {
       eligible = upperTag === 'BUTTON';
-    } else if (upperTag === 'BUTTON' && testId === 'project-selector-trigger' && trimmed.startsWith('Select project, current: ')) {
+    } else if (scoped !== null ||
+        (upperTag === 'BUTTON' && testId === 'project-selector-trigger' && trimmed.startsWith('Select project, current: '))) {
       eligible = true;
-      isSelfSkippedControl = true;
+      isSelfSkippedControl = testId === 'project-selector-trigger';
     } else if (upperTag === 'SVG' && role === 'img' && trimmed === 'Remote Control link') {
       eligible = true;
       isSelfSkippedControl = true;
@@ -22357,7 +22664,7 @@ if (!isRemoteWindow) {
     } else if (!skipAncestorCheck && isProtectedFromComposerLabel(node)) {
       return;
     }
-    const translated = translateString(label);
+    const translated = scoped !== null ? replaceTrimmed(label, trimmed, scoped) : translateString(label);
     if (translated && translated !== label) {
       node.setAttribute('aria-label', translated);
     }
@@ -22719,6 +23026,12 @@ if (!isRemoteWindow) {
     }
     if (attrName === 'aria-label') {
       const testId = el.getAttribute('data-testid');
+      if (el.tagName === 'BUTTON' && testId === 'mcp-app-context-group-item-remove') {
+        const label = original.replace(/^Remove (?=[\s\S])/, '移除 ');
+        if (label !== original) el.setAttribute(attrName, label);
+        rememberAttrState(el, attrName, label);
+        return;
+      }
       if (el.tagName === 'INPUT' && testId === 'agent-remote-session-search-input' &&
           el.getAttribute('role') === 'searchbox') {
         // 只翻译控件的默认名称，调用方传入的搜索名称保留原文。
@@ -22780,7 +23093,8 @@ if (!isRemoteWindow) {
         return;
       }
     }
-    const scoped = attrName === 'title' && isFinalAppButton(el) ? translateScopedText(el, original) : null;
+    const scoped = attrName === 'aria-label' ? scopedButtonLabel(el, original)
+      : attrName === 'title' && isFinalAppButton(el) ? translateScopedText(el, original) : null;
     let translated = scoped ?? translateString(original);
     if (translated === original && attrName === 'aria-label') {
       translated = translateAriaActionLabel(original);

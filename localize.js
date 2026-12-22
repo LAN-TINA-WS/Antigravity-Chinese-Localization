@@ -1360,6 +1360,10 @@ const contextMenuTranslationMap = {
 };
 // 仅在对应命令下使用这些译文。对话的复制、分屏和派生子项使用从零开始的序号。
 const contextMenuCommandLabels = new Map([
+  ['feedback-good', { 'Good Response': '好评回复' }],
+  ['feedback-bad', { 'Bad Response': '差评回复' }],
+  ['holiday-hat-hide-menu-item', { 'Hide holiday hat': '隐藏节日帽' }],
+  ['open-in-new-tab', { 'New Tab': '新标签页', 'New Tab (Default)': '新标签页（默认）' }],
   ['copy-*', { 'Conversation Link': '对话链接' }],
   ['hide', { 'Hide from Sidebar': '从侧边栏隐藏' }],
   ['pin', { 'Pin Project': '置顶项目', 'Pin Workspace': '置顶工作区' }],
@@ -1676,6 +1680,34 @@ exports.updateActions = {
     replaceInFile(webviewSecurityPath, "label: 'Connection info…',", "label: '连接信息…',");
     replaceInFile(webviewSecurityPath, "title: 'Connection info',", "title: '连接信息',");
     replaceInFile(webviewSecurityPath, "buttons: ['OK'],", "buttons: ['确定'],");
+  }
+
+  // 13b. 仅匹配内置浏览器的剪贴板读取请求，保留来源、按钮索引及默认拒绝行为。
+  const webviewBrowserPath = path.join(targetExtractDir, 'dist', 'webviewBrowser.js');
+  if (fs.existsSync(webviewBrowserPath)) {
+    replaceInFile(
+      webviewBrowserPath,
+      `            const promptOptions = {
+                type: 'question',
+                buttons: ['Allow', 'Block'],
+                defaultId: 1,
+                cancelId: 1,
+                noLink: true,
+                title: 'Clipboard access',
+                message: \`\${origin} wants to read your clipboard.\`,
+                detail: 'Only allow clipboard access if you expect this site to paste text or data.',
+            };`,
+      `            const promptOptions = {
+                type: 'question',
+                buttons: ['允许', '阻止'],
+                defaultId: 1,
+                cancelId: 1,
+                noLink: true,
+                title: '剪贴板访问权限',
+                message: \`\${origin} 请求读取您的剪贴板。\`,
+                detail: '仅当您确实打算在此网站粘贴文本或数据时，才允许其读取剪贴板。',
+            };`
+    );
   }
 
   // 14. Localize dist/remote/disconnectedPage.js (Remote SSH 断开/重连/重启过渡页；兼容 v2.39 BUTTON_LABELS 与 v2.40 BODY_BUTTON_LABELS)

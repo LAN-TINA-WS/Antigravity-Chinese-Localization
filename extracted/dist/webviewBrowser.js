@@ -2564,13 +2564,13 @@ function configureWebviewBrowserContents(contents, options) {
             }
             const promptOptions = {
                 type: 'question',
-                buttons: ['Allow', 'Block'],
+                buttons: ['允许', '阻止'],
                 defaultId: 1,
                 cancelId: 1,
                 noLink: true,
-                title: 'Clipboard access',
-                message: `${origin} wants to read your clipboard.`,
-                detail: 'Only allow clipboard access if you expect this site to paste text or data.',
+                title: '剪贴板访问权限',
+                message: `${origin} 请求读取您的剪贴板。`,
+                detail: '仅当您确实打算在此网站粘贴文本或数据时，才允许其读取剪贴板。',
             };
             pendingClipboardPromptWindows.add(parent);
             try {

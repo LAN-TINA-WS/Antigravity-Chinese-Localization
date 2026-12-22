@@ -433,7 +433,11 @@
     '远程': 'remote', '远程控制': 'remote', '电脑': 'computer', '计算机': 'computer', '桌面': 'computer',
     '智能体': 'agent', '表情': 'emotes', '像素': 'emotes', '编排器': 'orchestrator',
     '账户': 'account', '账号': 'account', '方案': 'plan', '订阅': 'plan', '企业': 'enterprise',
-    '语言': 'language', '实验': 'labs', '排队': 'queued', '自动运行': 'auto',
+    '语言': 'language', '显示语言': 'display language', '界面语言': 'display language',
+    '回复语言': 'response language', '回答语言': 'response language',
+    '记忆': 'memory', '已保存的记忆': 'saved memories', '管理记忆': 'memory',
+    '通知角标': 'notification badge', '未读角标': 'notification badge', '云端对话': 'cloud conversations',
+    '实验': 'labs', '排队': 'queued', '自动运行': 'auto',
     '对比度': 'contrast', '高对比度': 'high contrast', '配色': 'color', '界面布局': 'layout',
     '设备名称': 'device name', '二维码': 'qr code', '休眠': 'sleep', '版本': 'version',
     '环境变量': 'environment variables', '网络密钥': 'network secrets', '凭据': 'credentials',
@@ -9211,7 +9215,10 @@
         return replaceTrimmed(text, trimmed, fixed);
       }
       if ((_rx = /^Cost summary:\s*([^\r\n]{1,200})$/.exec(trimmed))) {
-        const fixed = '费用摘要：' + _rx[1];
+        const parts = _rx[1].split(' · ').map(part =>
+          /^(?:Turn|Tot): \d+(?:\.\d+)?[KM]?\/\d+(?:\.\d+)?[KM]?(?: \$\d+(?:\.\d+)?)?$/.test(part)
+            ? translateString(part) : part);
+        const fixed = '费用摘要：' + parts.join(' · ');
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
@@ -10903,6 +10910,7 @@
     'coordinator-hover-card-description',
     'side-question-tab-header-name',
     'side-question-followup-user',
+    'running-subagent-title',
     'running-group-title',
     'plugin-detail-footer-author',
     'plugins-nav-show-item',
@@ -10958,6 +10966,7 @@
     'chat-credential-card-action',
     'chat-credential-card-scope',
     'chat-automation-card-enable',
+    'chat-automation-card-enabled',
     'chat-automation-card-open'
   ]);
   const MARKDOWN_CARVED_OUT_SELECTOR = Array.from(MARKDOWN_CARVED_OUT_TESTIDS)
@@ -10990,6 +10999,23 @@
     if (!cur || cur.nodeType !== Node.ELEMENT_NODE) return false;
     const tag = preTag !== undefined ? preTag : (cur.tagName || '').toUpperCase();
     const tid = preTid !== undefined ? preTid : (cur.getAttribute ? (cur.getAttribute('data-testid') || '') : '');
+
+    // 2.43：只保护 MCP 上下文正文和市场元数据，保留操作、徽章、插件数与同步状态。
+    if (!tid && (tag === 'DIV' || tag === 'SPAN') && cur.classList) {
+      const cls = cur.classList;
+      if (tag === 'DIV' && cls.contains('min-w-0') && cls.contains('flex-1') &&
+          cur.parentElement?.getAttribute?.('data-testid') === 'mcp-app-context-group-item') return true;
+      const name = cls.contains('truncate') && cls.contains('font-medium') && cls.contains('text-foreground');
+      const description = tag === 'DIV' && cls.contains('text-sm') && cls.contains('text-secondary-foreground');
+      if (name || description) {
+        const box = cur.parentElement;
+        const info = tag === 'SPAN' ? box?.parentElement : box;
+        const row = info?.parentElement?.getAttribute?.('data-testid') || '';
+        if (row === 'add-marketplace-preview' && tag === 'DIV') return true;
+        if (row.startsWith('manage-marketplace-row-') && row !== 'manage-marketplace-row-default' &&
+            (description || (tag === 'SPAN' && box.firstElementChild === cur))) return true;
+      }
+    }
 
     // 删除确认首段的 strong 是用户命名的服务器或技能。下方不可撤销警告也用 strong。
     if (tag === 'STRONG' && !tid) {
@@ -12731,10 +12757,141 @@
     return id === 'computer-live-final-open-app' || id === 'computer-live-final-lightbox-open-app';
   }
 
+  // 2.43：同一个锁定原因会用于权限按钮和独立的悬浮提示。静态项交给原词典。
+  function remotePermissionReason(value) {
+    if (Object.prototype.hasOwnProperty.call(dictionary, value)) return null;
+    const m = /^(?:Loading ([^\r\n]+) permissions…|([^\r\n]+) permissions are unavailable|Change permissions on ([^\r\n]+))$/.exec(value);
+    if (!m) return null;
+    const name = m[1] || m[2] || m[3];
+    if (/^(?:the )?remote computer$/i.test(name)) return null;
+    if (m[1]) return '正在加载“' + name + '”的权限…';
+    return m[2] ? '“' + name + '”的权限不可用' : '在“' + name + '”上更改权限';
+  }
+
+  function computerTaskStatus(value) {
+    const task = /^(Starting|Started) (.+)$/.exec(value);
+    // Computer Use 和 Browser Use 继续使用旧版内置译名。
+    if (!task || task[2] === 'Computer Use' || task[2] === 'Browser Use') return null;
+    return (task[1] === 'Starting' ? '正在启动 ' : '已启动 ') + task[2];
+  }
+
+  function scopedButtonLabel(el, value) {
+    if (el.tagName !== 'BUTTON') return null;
+    const id = el.getAttribute('data-testid');
+    if (id === 'marketplace-switcher' && value.startsWith('Marketplace: ')) {
+      return '扩展市场：' + marketplaceName(value.slice('Marketplace: '.length));
+    }
+    if (id === 'project-selector-trigger' && value.startsWith('Select workspace, current: ')) {
+      const rest = value.slice('Select workspace, current: '.length);
+      const name = readElementLabelWithoutIcons(el).trim();
+      // 用可见名称确定徽章的边界，保留工作区名称自身的括号。
+      return '选择工作区，当前：' + (name && rest.startsWith(name + ' (') && rest.endsWith(')')
+        ? name + '（' + rest.slice(name.length + 2, -1) + '）' : rest);
+    }
+    if (id === 'permissions-selector-trigger' && el.getAttribute('aria-disabled') === 'true') {
+      const preset = /^Agent permissions preset: ([^,\r\n]+), (.+)$/.exec(value);
+      const reason = preset && remotePermissionReason(preset[2]);
+      if (reason) return '智能体权限预设：' + (lowerDictionary.get(preset[1].toLowerCase()) || preset[1]) + '，' + reason;
+    }
+    if (id === 'computer-subagent-open-live' && value.endsWith(', Watch live')) {
+      const status = computerTaskStatus(value.slice(0, -', Watch live'.length));
+      if (status) return status + '，实时观看';
+    }
+    if (id === 'model-selector-trigger' || el.hasAttribute?.('data-model-selected')) {
+      const count = /^(Select model, current: |Model: )((?:[3-9]|\d{2,}) models selected)$/.exec(value);
+      if (count && count[2] === el.getAttribute('data-model-label')) {
+        return (count[1] === 'Model: ' ? '模型：' : '选择模型，当前：') + translateString(count[2]);
+      }
+    }
+    return null;
+  }
+
+  function marketplaceName(value) {
+    return value === 'All marketplaces' || value === 'Built-in marketplace' ? dictionary[value] : value;
+  }
+
+  function marketplaceStatus(value) {
+    const sep = ' · Maintained by ';
+    const index = value.indexOf(sep);
+    const status = index < 0 ? value : value.slice(0, index);
+    const owner = index < 0 ? '' : ' · 由 ' + value.slice(index + sep.length) + ' 维护';
+    if (status === 'Not synced yet') return '尚未同步' + owner;
+    const m = /^(?:(\d[\d,]*) (?:plugins?|个插件)(?: · Synced ([^·\r\n]+))?|Synced ([^·\r\n]+))$/.exec(status);
+    if (!m) return null;
+    const count = m[1] ? m[1] + ' 个插件' : '';
+    const time = m[2] || m[3];
+    if (!time) return count + owner;
+    const age = /^(\d+) (minute|hour|day|week|month|year)s? ago$/.exec(time);
+    const when = age
+      ? age[1] + ' ' + ({ minute: '分钟', hour: '小时', day: '天', week: '周', month: '个月', year: '年' })[age[2]] + '前'
+      : ({ __proto__: null, now: '刚刚', yesterday: '昨天', 'last week': '上周', 'last month': '上个月', 'last year': '去年' })[time];
+    return when ? (count ? count + ' · ' : '') + '上次同步：' + when + owner : null;
+  }
+
   // 仅处理有明确界面标识的短词和名称插值，避免将用户的应用名、工具名等再次查词。
   function translateScopedText(el, value) {
     if (!el) return null;
+    // Memory 也可能是文件夹、项目或对话标题。仅处理设置区，保留输入框中的 /memory 草稿。
+    if (value === 'Memory') {
+      if (el.tagName === 'H3' && el.parentElement?.parentElement?.parentElement?.nextElementSibling?.getAttribute?.('id') === 'memory') {
+        return '记忆';
+      }
+      if (hasAncestorTestIdWithin(el, id => id === 'settings-memory-toggle-row', 8)) return '记忆';
+    }
+    if (value === 'Revert' || value === 'Enabled') {
+      const id = value === 'Revert' ? 'auto-locale-butter-bar-revert' : 'chat-automation-card-enabled';
+      if (el.getAttribute?.('data-testid') === id || hasAncestorTestIdWithin(el, t => t === id, 3)) {
+        return value === 'Revert' ? '还原' : '已启用';
+      }
+    }
+    if (el.classList?.contains('compact-tooltip') && el.getAttribute?.('role') === 'tooltip') {
+      const reason = remotePermissionReason(value);
+      if (reason) {
+        // CompactTooltip 通过 portal 渲染，aria-describedby 可能晚于提示正文挂载。
+        const buttons = el.ownerDocument?.querySelectorAll?.('button[data-testid="permissions-selector-trigger"][aria-disabled="true"]');
+        for (const button of buttons || []) {
+          const ids = button.getAttribute('aria-describedby');
+          const label = button.getAttribute('aria-label') || '';
+          if (ids ? ids.split(/\s+/).includes(el.getAttribute('id'))
+                  : button.matches?.(':hover, :focus-visible') &&
+                    (label.endsWith(', ' + value) || label.endsWith('，' + reason))) return reason;
+        }
+      }
+    }
+    if (value.startsWith('Always allow ') && hasAncestorTestIdWithin(el, (id, button) =>
+        id === 'computer-app-policy-always' && button.tagName === 'BUTTON' && hasAttr(button, 'data-decision-row'), 3)) {
+      return '始终允许 ' + value.slice('Always allow '.length);
+    }
+    if (el.tagName === 'DIV' && (value.includes('Synced ') || value.includes(' · Maintained by ')) &&
+        el.classList?.contains('text-muted-foreground') &&
+        hasAncestorTestIdWithin(el, id => id === 'add-marketplace-preview' || id.startsWith('manage-marketplace-row-'), 2)) {
+      return marketplaceStatus(value);
+    }
+    if (value.startsWith('Display language was automatically set to ') &&
+        hasAncestorTestIdWithin(el, id => id === 'auto-locale-butter-bar', 2)) {
+      const locale = /^Display language was automatically set to (.+) based on your system settings\.$/.exec(value);
+      if (locale) return '已根据您的系统设置将显示语言自动设为“' + locale[1] + '”。';
+    }
     if (el.tagName === 'P') {
+      if (value.endsWith(' has not synced yet. Its plugins show up here once it has.') &&
+          hasAncestorTestIdWithin(el, id => id === 'marketplace-unsynced', 2)) {
+        const name = value.slice(0, -' has not synced yet. Its plugins show up here once it has.'.length);
+        return '“' + name + '”尚未同步。同步后，此处会显示其中的插件。';
+      }
+      if (value.startsWith('Choose what to bring over from ') &&
+          hasAncestorTestIdWithin(el, id => id === 'settings-import-modal', 8)) {
+        const app = /^Choose what to bring over from (.+)\. Your existing setup won't be affected\.$/.exec(value);
+        if (app) return '请选择要从 ' + app[1] + ' 导入的内容。您现有的配置不会受到影响。';
+      }
+      if (value.includes('插件. Disabling or removing the bundle') && el.classList?.contains('text-sm') &&
+          hasAncestorTestIdWithin(el, id => id === 'bundle-detail', 8)) {
+        return translateString(value.replace(/^(\d+) 个插件\./, '$1 plugins.'));
+      }
+      if (value.includes('Managed by your organization.') && el.classList?.contains('text-sm') &&
+          hasAncestorTestIdWithin(el, id => id === 'bundle-detail', 8)) {
+        const bundle = /^(\d[\d,]*) (?:plugins?|个插件)\. Managed by your organization\.( Disabling the bundle turns off its plugins\.)?$/.exec(value);
+        if (bundle) return bundle[1] + ' 个插件。由你的组织管理。' + (bundle[2] ? '停用此组合包会同时停用其中的插件。' : '');
+      }
       if (el.getAttribute?.('data-testid') === 'automation-instructions-reads' && value.startsWith('Reads ')) {
         const sources = value.slice(6).replace(/, read-only$/, '（只读）');
         return '读取 ' + sources;
@@ -12767,6 +12924,20 @@
         return value.slice(0, -', read-only'.length) + '（只读）';
       }
       const tid = el.getAttribute?.('data-testid');
+      if (el.classList?.contains('truncate')) {
+        if (el.parentElement?.getAttribute?.('data-testid') === 'marketplace-switcher') return marketplaceName(value);
+        const option = el.parentElement?.parentElement?.getAttribute?.('data-testid');
+        if (option?.startsWith('marketplace-switcher-option-') &&
+            option !== 'marketplace-switcher-option-default' && option !== 'marketplace-switcher-option-all') return value;
+      }
+      if (tid === 'computer-subagent-label') return computerTaskStatus(value);
+      if (value.endsWith(')')) {
+        const category = /^(Tools & setup|Chat sessions|MCP servers) \((\d+|\d{1,3}(?:,\d{3})+)\)$/.exec(value);
+        if (category && hasAncestorTestIdWithin(el, id => id.startsWith('settings-import-category-option-'), 6)) {
+          const labels = { 'Tools & setup': '工具与配置', 'Chat sessions': '聊天会话', 'MCP servers': 'MCP 服务器' };
+          return labels[category[1]] + '（' + category[2] + '）';
+        }
+      }
       if (tid === 'automation-next-run' || tid === 'automation-last-run-error' ||
           el.parentElement?.getAttribute?.('data-testid') === 'automation-last-run') {
         return formatRunTimestamp(value);
@@ -12972,6 +13143,7 @@
     const upperTag = (node.tagName || '').toUpperCase();
     const role = node.getAttribute('role');
     const testId = node.getAttribute('data-testid');
+    const scoped = scopedButtonLabel(node, trimmed);
     let eligible = false;
     let isComposerSurface = false;
     let isSelfSkippedControl = false;
@@ -12980,9 +13152,10 @@
       isComposerSurface = eligible && isEditableSurface(node);
     } else if (VOICE_BUTTON_ARIA_ALLOWED.has(trimmed)) {
       eligible = upperTag === 'BUTTON';
-    } else if (upperTag === 'BUTTON' && testId === 'project-selector-trigger' && trimmed.startsWith('Select project, current: ')) {
+    } else if (scoped !== null ||
+        (upperTag === 'BUTTON' && testId === 'project-selector-trigger' && trimmed.startsWith('Select project, current: '))) {
       eligible = true;
-      isSelfSkippedControl = true;
+      isSelfSkippedControl = testId === 'project-selector-trigger';
     } else if (upperTag === 'SVG' && role === 'img' && trimmed === 'Remote Control link') {
       eligible = true;
       isSelfSkippedControl = true;
@@ -12998,7 +13171,7 @@
     } else if (!skipAncestorCheck && isProtectedFromComposerLabel(node)) {
       return;
     }
-    const translated = translateString(label);
+    const translated = scoped !== null ? replaceTrimmed(label, trimmed, scoped) : translateString(label);
     if (translated && translated !== label) {
       node.setAttribute('aria-label', translated);
     }
@@ -13360,6 +13533,12 @@
     }
     if (attrName === 'aria-label') {
       const testId = el.getAttribute('data-testid');
+      if (el.tagName === 'BUTTON' && testId === 'mcp-app-context-group-item-remove') {
+        const label = original.replace(/^Remove (?=[\s\S])/, '移除 ');
+        if (label !== original) el.setAttribute(attrName, label);
+        rememberAttrState(el, attrName, label);
+        return;
+      }
       if (el.tagName === 'INPUT' && testId === 'agent-remote-session-search-input' &&
           el.getAttribute('role') === 'searchbox') {
         // 只翻译控件的默认名称，调用方传入的搜索名称保留原文。
@@ -13421,7 +13600,8 @@
         return;
       }
     }
-    const scoped = attrName === 'title' && isFinalAppButton(el) ? translateScopedText(el, original) : null;
+    const scoped = attrName === 'aria-label' ? scopedButtonLabel(el, original)
+      : attrName === 'title' && isFinalAppButton(el) ? translateScopedText(el, original) : null;
     let translated = scoped ?? translateString(original);
     if (translated === original && attrName === 'aria-label') {
       translated = translateAriaActionLabel(original);
