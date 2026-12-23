@@ -17,8 +17,8 @@ Antigravity 深度汉化与高性能本地化补丁程序
 
 | 汉化方式 | 适用范围 | 下载与使用 |
 | --- | --- | --- |
-| **原生多语言解锁** | Windows x64，面向 v2.42.0 及后续兼容版本（已实测 v2.43.0） | [下载解锁工具 EXE](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/download/v2.43.0/Antigravity-Native-i18n-Windows-x64.exe)，双击运行并创建独立副本，在设置 → 外观 → 语言中切换 Google 官方内置语言。 |
 | **社区深度汉化补丁** | Windows / macOS / Linux，需匹配客户端版本 | [下载深度汉化补丁](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/latest)，按下方快速安装指南使用，覆盖更多界面文案与原生菜单。 |
+| **原生多语言解锁** | Windows x64，面向 v2.42.0 及后续兼容版本（已实测 v2.43.0） | [下载解锁工具 EXE](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/download/v2.43.0/Antigravity-Native-i18n-Windows-x64.exe)，双击运行并创建独立副本，在设置 → 外观 → 语言中切换 Google 官方内置语言。 |
 
 [查看原生多语言工具详细说明与 Go 源码](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/tag/v2.43.0)。请在同一份客户端中选择一种方式使用。
 
