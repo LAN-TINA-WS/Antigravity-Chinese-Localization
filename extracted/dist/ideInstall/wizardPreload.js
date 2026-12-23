@@ -17929,6 +17929,9 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
   const V241_PROTECTED_USER_TESTIDS = new Set([
     'sidebar-agent-hover-card-title',
     'sidebar-agent-hover-card-description',
+    'context-provider-hover-card-link',
+    'context-provider-hover-card-title',
+    'context-provider-hover-card-description',
     'coordinator-card-title',
     'coordinator-card-latest-line',
     'coordinator-hover-card-description',
@@ -19827,6 +19830,13 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     if (el.tagName === 'SPAN' && el.parentElement?.getAttribute?.('data-testid') === 'worked-for-collapsible') {
       const elapsed = /^(?:Worked for|已工作|处理用时) (\d+[dhms](?: \d+[hms]){0,2})$/.exec(value);
       if (elapsed) return '总耗时 ' + formatDurationCn(elapsed[1]);
+    }
+    // Amber 也可能是人名，仅翻译通知角标颜色切换按钮。
+    if (el.tagName === 'BUTTON' && el.parentElement?.getAttribute?.('data-slot') === 'toggle-group' &&
+        hasAncestorTestIdWithin(el, t => t === 'sidebar-notification-badge-color-setting-row', 4)) {
+      if (value === 'Red') return '红色';
+      if (value === 'Amber') return '琥珀色';
+      if (value === 'Subtle') return '柔和';
     }
     if (value === 'Yes' && (el.getAttribute?.('data-testid') === 'home-migrate-card-yes' ||
         hasAncestorTestIdWithin(el, t => t === 'home-migrate-card-yes', 2))) return '前往导入';
