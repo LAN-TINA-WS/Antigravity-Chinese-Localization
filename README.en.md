@@ -13,6 +13,17 @@ Deep Localization & High-Performance Chinese Patch for Google Antigravity
 [![Node Runtime](https://img.shields.io/badge/Node.js-%3E%3D%2018.18.0-informational)](https://nodejs.org/)
 [![license](https://img.shields.io/github/license/antigravity-cn-community/Antigravity-Chinese-Localization)](LICENSE)
 
+## Two localization options
+
+| Method | Compatibility | Download and use |
+| --- | --- | --- |
+| **Native multilingual unlock** | Windows x64, v2.42.0 and later compatible builds (tested on v2.43.0) | [Download the EXE](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/download/v2.43.0/Antigravity-Native-i18n-Windows-x64.exe), run it to create a separate copy, and select a built-in Google language under Settings → Appearance → Language. |
+| **Community deep localization patch** | Windows / macOS / Linux, matching client version required | [Download the patch](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/latest) and follow the Quick Installation guide below for expanded UI and native-menu coverage. |
+
+[Native multilingual tool instructions and Go source](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/tag/v2.43.0). Choose one method for each client installation.
+
+---
+
 A high-performance, non-destructive deep Chinese localization patch for **Google Antigravity v2.43.0+**, co-maintained by **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)**:
 
 - **Full-Stack Coverage**: `7,067` zero-duplicate UI entries + `821` first-token-bucketed dynamic rules (`736` prefix-indexed + `85` wildcards) + native main-process patches covering `v2.43.0` rewritten onboarding modal, native Memory, Response Language, Notification Badge colors, custom marketplaces, Local Machine Bridge, media/CSV/PDF viewers, Clipboard permission prompts, Computer Use, Remote Control pairing, Native Audio Dictation, Plugin Bundle auto-updates, Token Cost popover, inline widgets & `Add to Chat`, MCP Store org allowlists, and Settings Search quick-chips — while coexisting with **0 regressions** across all `7,418` upstream `zh-CN.json` CJK entries.
