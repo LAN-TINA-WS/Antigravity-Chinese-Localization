@@ -420,6 +420,22 @@ for (const [en, zh] of dynamicCases) {
   check('aria-label: Pause Daily Sync', pauseBtn.getAttribute('aria-label'), '暂停 Daily Sync');
 }
 
+// 2.43 通知角标的颜色只在对应设置行中翻译。
+{
+  const colors = ['Accent', 'Red', 'Amber', 'Subtle'].map(label => mockEl('button', [
+    mockEl('span', [mockEl('span', [], { 'aria-hidden': 'true' })]), mockText(label),
+  ]));
+  const group = mockEl('div', colors, { 'data-slot': 'toggle-group' });
+  const row = mockEl('div', [mockEl('div', [mockEl('div', [group])])],
+    { 'data-testid': 'sidebar-notification-badge-color-setting-row' });
+  translateNode(row);
+  check('通知角标颜色选项', colors.map(button => button.textContent), ['强调色', '红色', '琥珀色', '柔和']);
+
+  const name = mockEl('button', [mockText('Amber')]);
+  translateNode(mockEl('div', [name], { 'data-slot': 'toggle-group' }));
+  check('其他按钮中的人名 Amber 保留原文', name.textContent, 'Amber');
+}
+
 // ---------------------------------------------------------------------------
 // 4. [data-markdown-root] 内嵌官方控件放行与严格隔离边界
 // ---------------------------------------------------------------------------
@@ -479,6 +495,15 @@ for (const [en, zh] of dynamicCases) {
   const hoverCard = mockEl('div', [hoverTitle, hoverDesc, hoverStatus], { 'data-testid': 'sidebar-agent-hover-card' });
   translateNode(hoverCard);
   check('sidebar-agent-hover-card-title/description 保护，status 放行', [hoverTitle.textContent, hoverDesc.textContent, hoverStatus.textContent], ['Settings', 'Preview', '空闲']);
+
+  const providerLink = mockEl('a', [mockText('Docs')], { 'data-testid': 'context-provider-hover-card-link' });
+  const providerCopy = mockEl('button', [], { 'data-testid': 'context-provider-hover-card-copy', 'aria-label': 'Copy link' });
+  const providerTitle = mockEl('div', [mockText('Settings')], { 'data-testid': 'context-provider-hover-card-title' });
+  const providerDesc = mockEl('div', [mockText('Preview')], { 'data-testid': 'context-provider-hover-card-description' });
+  translateNode(mockEl('div', [mockEl('div', [providerLink, providerCopy]), providerTitle, providerDesc]));
+  check('上下文提供方的链接名、标题和描述保留原文，复制按钮正常汉化',
+    [providerLink.textContent, providerTitle.textContent, providerDesc.textContent, providerCopy.getAttribute('aria-label')],
+    ['Docs', 'Settings', 'Preview', '复制链接']);
 
   const threadTitleSpan = mockEl('span', [mockText('Settings')], {}, ['min-w-0', 'flex-1', 'truncate']);
   const threadRow = mockEl('a', [threadTitleSpan], { 'data-testid': 'sidebar-agent-thread-a1-t1', 'data-sidebar-agent-thread-id': 't1', title: 'Settings' });
