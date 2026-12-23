@@ -13,17 +13,6 @@ Antigravity 深度汉化与高性能本地化补丁程序
 [![Node Runtime](https://img.shields.io/badge/Node.js-%3E%3D%2018.18.0-informational)](https://nodejs.org/)
 [![license](https://img.shields.io/github/license/antigravity-cn-community/Antigravity-Chinese-Localization)](LICENSE)
 
-## 两种汉化方式，按需选择
-
-| 汉化方式 | 适用范围 | 下载与使用 |
-| --- | --- | --- |
-| **原生多语言解锁** | Windows x64，面向 v2.42.0 及后续兼容版本（已实测 v2.43.0） | [下载解锁工具 EXE](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/download/v2.43.0/Antigravity-Native-i18n-Windows-x64.exe)，双击运行并创建独立副本，在设置 → 外观 → 语言中切换 Google 官方内置语言。 |
-| **社区深度汉化补丁** | Windows / macOS / Linux，需匹配客户端版本 | [下载深度汉化补丁](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/latest)，按下方快速安装指南使用，覆盖更多界面文案与原生菜单。 |
-
-[查看原生多语言工具详细说明与 Go 源码](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/tag/v2.43.0)。请在同一份客户端中选择一种方式使用。
-
----
-
 专为 **Google Antigravity v2.43.0+** 打造的高性能、非破坏性深度中文汉化补丁，由 **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)** 社区联合维护：
 
 - **全链路深度覆盖**：`7,067` 条零重复词典 + `821` 组首词分桶动态规则（`736` 首词索引 + `85` 通配）+ 原生主进程补丁，完整适配 `v2.43.0` 重写版首次启动引导页、原生记忆、回复语言、通知角标配色、自定义扩展市场、本机桥接与配对设备、媒体/CSV/PDF 查看器、剪贴板权限弹窗、计算机操作、远程控制配对、原生音频听写、插件组合包自动更新、Token 费用摘要、`Add to Chat` 划词引用、MCP 商店组织白名单徽章及 `Settings Search` 中文联想；同步兼容官方 `chrome.i18n`（`enable-i18n`）`7,418` 条中文零误改共存。
