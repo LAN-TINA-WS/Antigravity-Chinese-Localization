@@ -98,11 +98,11 @@ if "%PS_CODE%"=="10" goto LEGACY_ALREADY_LOCALIZED
 if "%PS_CODE%"=="11" goto LEGACY_NO_READY
 if "%PS_CODE%"=="20" goto LEGACY_VERSION_MISMATCH
 if "%PS_CODE%"=="22" goto LEGACY_VERSION_UNKNOWN
+if "%PS_CODE%"=="23" goto LEGACY_NOT_LOCALIZED
 if not "%PS_CODE%"=="0" goto LEGACY_PRECHECK_FAILED
 
 echo.
-echo 注意：汉化安装需要关闭当前运行的 Antigravity 客户端以解除文件占用。
-echo 如果您有未保存的工作，请先保存。
+echo 即将关闭 Antigravity，请先保存工作。
 echo.
 if not defined ANTIGRAVITY_BATCH_NOPAUSE pause
 echo.
@@ -121,6 +121,7 @@ set "PS_CODE=%errorlevel%"
 if "%PS_CODE%"=="10" goto LEGACY_ALREADY_LOCALIZED
 if "%PS_CODE%"=="20" goto LEGACY_VERSION_MISMATCH
 if "%PS_CODE%"=="22" goto LEGACY_VERSION_UNKNOWN
+if "%PS_CODE%"=="23" goto LEGACY_NOT_LOCALIZED
 if not "%PS_CODE%"=="0" goto LEGACY_INSTALL_FAILED
 
 echo.
@@ -203,8 +204,7 @@ if "%PS_CODE%"=="33" goto LEGACY_RESTORE_NO_BACKUP
 if not "%PS_CODE%"=="0" goto LEGACY_RESTORE_FAILED
 
 echo.
-echo 注意：还原英文原版需要关闭当前运行的 Antigravity 客户端以解除文件占用。
-echo 如果您有未保存的工作，请先保存。
+echo 即将关闭 Antigravity，请先保存工作。
 echo.
 if not defined ANTIGRAVITY_BATCH_NOPAUSE pause
 echo.
@@ -312,6 +312,14 @@ echo 目标文件可能不完整或已损坏，为避免客户端白屏，本次
 echo.
 if not defined ANTIGRAVITY_BATCH_NOPAUSE pause
 set "EXIT_CODE=2"
+goto CLEANUP
+
+:LEGACY_NOT_LOCALIZED
+echo [错误] 在补丁包中未检测到汉化指纹，已中止安装。
+echo 请下载与客户端版本一致的汉化包，替换 app.asar.ready 后重试。
+echo.
+if not defined ANTIGRAVITY_BATCH_NOPAUSE pause
+set "EXIT_CODE=1"
 goto CLEANUP
 
 :LEGACY_PRECHECK_FAILED
@@ -653,6 +661,8 @@ if ($appNorm -ne $readyNorm) {
   exit 20
 }
 
+if (-not (Test-LocalizedAsar $readyFile)) { exit 23 }
+
 if ($action -eq 'precheck') {
   Write-Host "  版本校验通过: 客户端与补丁包均为 v$appVer"
   exit 0
@@ -697,6 +707,7 @@ if ($action -eq 'install') {
     if ((Normalize-Ver (Read-AsarPackageVersion $stageTemp)) -ne $appNorm -or (Normalize-Ver (Read-AsarPackageVersion $asarFile)) -ne $appNorm) {
       exit 20
     }
+    if (-not (Test-LocalizedAsar $stageTemp)) { exit 23 }
     Replace-FileSafely -TempFile $stageTemp -DestFile $asarFile
     exit 0
   } catch {
