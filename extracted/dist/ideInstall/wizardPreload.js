@@ -6916,7 +6916,13 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
     "Added plugins sync with Antigravity app.": "已添加的插件会与 Antigravity 应用同步。",
     "Retry loading media": "重试加载媒体",
     "Select the latest snapshot from the quick pick.": "从快速选择器中选择最新快照。",
-    "Go to Workspace > Restore to Snapshot in the top menu.": "在顶部菜单中前往“工作区 > 恢复到快照”。"
+    "Go to Workspace > Restore to Snapshot in the top menu.": "在顶部菜单中前往“工作区 > 恢复到快照”。",
+    "Generated image preview": "生成的图片预览",
+    "Generated media": "生成的媒体",
+    "Artifact image": "产物图片",
+    "Let's review and manage my saved memories...": "我们来查看并管理我已保存的记忆...",
+    "hourly, daily, or weekly schedule": "每小时、每天或每周时间表",
+    "account connection": "账户连接"
 };
 
   const coreWords = {
@@ -16385,7 +16391,7 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
       const len = trimmed.length;
       if (len < 8 || len > 200) return;
       const lastCh = trimmed.charCodeAt(len - 1);
-      if (lastCh !== 46 && lastCh !== 41 && lastCh !== 100 && lastCh !== 101) return;
+      if (lastCh !== 46 && lastCh !== 41 && lastCh !== 100 && lastCh !== 101 && lastCh !== 114) return;
       let _rx;
       if (lastCh === 46 && trimmed.includes("can't be controlled by Computer Use.")) {
         if ((_rx = /^([^\r\n]{1,60}) can't be controlled by Computer Use\. Browser Use is disabled by your organization's administrator\.$/.exec(trimmed))) {
@@ -16416,6 +16422,65 @@ electron_1.contextBridge.exposeInMainWorld('wizardAPI', wizardAPI);
       }
       if ((lastCh === 100 || lastCh === 101) && (trimmed.endsWith(', completed') || trimmed.endsWith(', live')) && !/[\u4e00-\u9fff]/.test(trimmed) && (_rx = /^([^,.\r\n]{1,60}), (completed|live)$/.exec(trimmed))) {
         const fixed = _rx[1] + (_rx[2] === 'completed' ? '，已完成' : '，实时');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if (lastCh === 114 && trimmed.endsWith(' color picker') && !/[\u4e00-\u9fff]/.test(trimmed) && (_rx = /^([^\r\n]{1,60}) color picker$/.exec(trimmed))) {
+        const field = _rx[1].trim();
+        const translatedField = Object.prototype.hasOwnProperty.call(dictionary, field) ? dictionary[field] : field;
+        const fixed = translatedField + '颜色选择器';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if (lastCh === 46 && trimmed.endsWith(' has not synced yet. Its plugins show up here once it has.') && !/[\u4e00-\u9fff]/.test(trimmed) && (_rx = /^([^\r\n]{1,80}) has not synced yet\. Its plugins show up here once it has\.$/.exec(trimmed))) {
+        const fixed = _rx[1] + ' 尚未同步。同步后，其中的插件会显示在此处。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["open"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Open image preview (\d+) of (\d+), ([^\r\n]{1,120}), (\d+) more$/.exec(trimmed))) {
+        const fixed = '打开第 ' + _rx[1] + ' 个图片预览（共 ' + _rx[2] + ' 个），“' + _rx[3] + '”，还有 ' + _rx[4] + ' 个';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Open image preview (\d+) of (\d+), (\d+) more$/.exec(trimmed))) {
+        const fixed = '打开第 ' + _rx[1] + ' 个图片预览（共 ' + _rx[2] + ' 个），还有 ' + _rx[3] + ' 个';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Open image preview (\d+) of (\d+), ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '打开第 ' + _rx[1] + ' 个图片预览（共 ' + _rx[2] + ' 个），“' + _rx[3] + '”';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Open video preview (\d+) of (\d+), ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '打开第 ' + _rx[1] + ' 个视频预览（共 ' + _rx[2] + ' 个），“' + _rx[3] + '”';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["view"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^View video attachment (\d+)$/.exec(trimmed))) {
+        const fixed = '查看视频附件 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["delete"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Delete side question: ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '删除分支问题：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["authenticated"], (trimmed, text) => {
+      let _rx;
+      if (!/[\u4e00-\u9fff]/.test(trimmed) && (_rx = /^Authenticated as ([^\r\n]{1,80})$/.exec(trimmed))) {
+        const fixed = '已以 ' + _rx[1] + ' 身份通过身份验证';
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }

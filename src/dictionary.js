@@ -7003,7 +7003,13 @@ const dictionary = {
     "Added plugins sync with Antigravity app.": "已添加的插件会与 Antigravity 应用同步。",
     "Retry loading media": "重试加载媒体",
     "Select the latest snapshot from the quick pick.": "从快速选择器中选择最新快照。",
-    "Go to Workspace > Restore to Snapshot in the top menu.": "在顶部菜单中前往“工作区 > 恢复到快照”。"
+    "Go to Workspace > Restore to Snapshot in the top menu.": "在顶部菜单中前往“工作区 > 恢复到快照”。",
+    "Generated image preview": "生成的图片预览",
+    "Generated media": "生成的媒体",
+    "Artifact image": "产物图片",
+    "Let's review and manage my saved memories...": "我们来查看并管理我已保存的记忆...",
+    "hourly, daily, or weekly schedule": "每小时、每天或每周时间表",
+    "account connection": "账户连接"
 };
 
 const coreWords = {
