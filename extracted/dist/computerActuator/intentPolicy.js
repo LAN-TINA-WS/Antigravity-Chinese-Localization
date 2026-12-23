@@ -9,8 +9,8 @@
  * ops, `clickRef: true`, or `forceForeground: true`, and never steals focus or
  * cursor. When an intent cannot be delivered in the background, it terminates
  * the script with uncatchable `NEEDS_FOREGROUND` — except for background-only
- * apps (Xcode, System Settings, or `backgroundOnlyAppIds`), which receive
- * catchable `ACTION_NOT_SUPPORTED`.
+ * apps listed in `backgroundOnlyAppIds`, which receive catchable
+ * `ACTION_NOT_SUPPORTED`.
  *
  * Platform-free: zero Electron or Node built-in imports, and binds OS policy to
  * the actuator's reported `hostOs` (never `process.platform`).
@@ -199,48 +199,8 @@ const DARWIN_FN_NAV = Object.assign(Object.create(null), {
 /** macOS `blockedCombos` (`Confinement.swift`), sorted `cmd,ctrl,option,shift`. */
 const DARWIN_BLOCKED_COMBOS = new Set([
     'cmd+ctrl+q',
-    'cmd+shift+q',
     'cmd+option+shift+q',
-    'cmd+option+escape',
-    'cmd+space',
-    'cmd+option+space',
-    'ctrl+space',
-    'cmd+tab',
-    'cmd+shift+tab',
-    'ctrl+up',
-    'ctrl+down',
-    'ctrl+left',
-    'ctrl+right',
-    'cmd+option+h',
-    'cmd+option+d',
-    'cmd+q',
-    'cmd+option+q',
-    'cmd+h',
-    'cmd+m',
-    'cmd+option+m',
-    'cmd+f5',
-    'cmd+option+f5',
-    'cmd+option+8',
-    'cmd+option+=',
-    'cmd+option++',
-    'cmd+option+shift+=',
-    'cmd+option+-',
-    'cmd+ctrl+power',
-    'cmd+option+power',
-    'cmd+ctrl+option+8',
-    'cmd+ctrl+option+,',
-    'cmd+ctrl+option+.',
-    'ctrl+f1',
-    'ctrl+f2',
-    'ctrl+f3',
-    'ctrl+f4',
-    'ctrl+f5',
-    'ctrl+f6',
-    'ctrl+f7',
-    'ctrl+f8',
-    'f11',
-    'f12',
-    'cmd+ctrl+space',
+    'cmd+shift+q',
 ]);
 const KEY_ALIASES = Object.assign(Object.create(null), {
     enter: 'return',
@@ -268,19 +228,7 @@ const WINDOWS_CTRL_ALT_DENIED = new Set([
     'delete',
     'forward_delete',
     'end',
-    'up',
-    'down',
-    'left',
-    'right',
 ]);
-const WINDOWS_ALT_DENIED = new Set([
-    'tab',
-    'escape',
-    'f4',
-    'f6',
-    'space',
-]);
-const DARWIN_SHOT_KEYS = new Set(['3', '4', '5', '6']);
 const HARD_STOP_CODES = new Set([
     'ELEMENT_DISABLED',
     'SECURE_FIELD',
@@ -432,24 +380,15 @@ function isXcodeApp(app) {
     const stripped = lower.endsWith('.app') ? lower.slice(0, -4).trim() : lower;
     return XCODE_APP_NAME_RE.test(stripped);
 }
-/** True for apps that may never escalate to foreground (Xcode, System Settings). */
+/** True for apps explicitly configured in `extraIds` as background-only. */
 function isBackgroundOnlyApp(app, extraIds) {
     const lower = app.trim().toLowerCase();
-    if (!lower) {
+    if (!lower || !extraIds) {
         return false;
     }
-    if (isXcodeApp(lower) || lower === 'com.apple.systempreferences') {
-        return true;
-    }
-    const stripped = lower.endsWith('.app') ? lower.slice(0, -4).trim() : lower;
-    if (stripped === 'system settings' || stripped === 'system preferences') {
-        return true;
-    }
-    if (extraIds) {
-        for (const id of extraIds) {
-            if (id.trim().toLowerCase() === lower) {
-                return true;
-            }
+    for (const id of extraIds) {
+        if (id.trim().toLowerCase() === lower) {
+            return true;
         }
     }
     return false;
@@ -461,23 +400,10 @@ function isWindowsDenied(mods, key) {
         mods.has('globe')) {
         return true;
     }
-    if (key === 'win' ||
-        key === 'cmd' ||
-        key === 'fn' ||
-        key === 'globe' ||
-        key === 'print_screen') {
+    if (key === 'win' || key === 'cmd' || key === 'fn' || key === 'globe') {
         return true;
     }
-    if (mods.has('ctrl') && mods.has('alt') && WINDOWS_CTRL_ALT_DENIED.has(key)) {
-        return true;
-    }
-    if (mods.has('ctrl') && key === 'escape') {
-        return true;
-    }
-    if (mods.has('alt') && WINDOWS_ALT_DENIED.has(key)) {
-        return true;
-    }
-    return false;
+    return (mods.has('ctrl') && mods.has('alt') && WINDOWS_CTRL_ALT_DENIED.has(key));
 }
 function darwinWireCombo(mods, key) {
     const sorted = [...mods].map((m) => (m === 'alt' ? 'option' : m)).sort();
@@ -494,13 +420,7 @@ function isDarwinDenied(mods, key) {
     if (mods.has('fn')) {
         return !(mods.size === 1 && DARWIN_FN_NAV[key] !== undefined);
     }
-    if (mods.has('cmd') && mods.has('shift') && DARWIN_SHOT_KEYS.has(key)) {
-        return true;
-    }
-    if (DARWIN_BLOCKED_COMBOS.has(darwinWireCombo(mods, key))) {
-        return true;
-    }
-    return key === '+' && DARWIN_BLOCKED_COMBOS.has(darwinWireCombo(mods, '='));
+    return DARWIN_BLOCKED_COMBOS.has(darwinWireCombo(mods, key));
 }
 /**
  * Classifies a key combo for pure-BG `app.key()` against the actuator's OS.
@@ -570,6 +490,9 @@ function classifyIntentKeyCombo(rawCombo, hostOs, opts) {
                 reason: `KEY_DENIED: system hotkey "${canon}" is blocked`,
             };
         }
+        if (key === 'print_screen' || key === 'power') {
+            return { kind: 'invalid', reason: `unsupported key "${key}"` };
+        }
         if (mods.size === 0 && exports.WINDOWS_BG_KEY_ALLOWLIST.has(key)) {
             return { kind: 'bg_allowed', canon, wireCombo: key };
         }
@@ -595,6 +518,9 @@ function classifyIntentKeyCombo(rawCombo, hostOs, opts) {
                 reason: `KEY_DENIED: system hotkey "${canon}" is blocked`,
             };
         }
+        if (key === 'power' || key === 'print_screen') {
+            return { kind: 'invalid', reason: `unsupported key "${key}"` };
+        }
         if (mods.has('fn')) {
             const translated = DARWIN_FN_NAV[key];
             return { kind: 'bg_allowed', canon, wireCombo: translated };
@@ -616,6 +542,9 @@ function classifyIntentKeyCombo(rawCombo, hostOs, opts) {
             canon,
             reason: `KEY_DENIED: system hotkey "${canon}" is blocked`,
         };
+    }
+    if (key === 'power' || key === 'print_screen') {
+        return { kind: 'invalid', reason: `unsupported key "${key}"` };
     }
     return {
         kind: 'needs_foreground',
@@ -898,6 +827,8 @@ class IntentCallContext {
         this.anyAmbiguous = false;
         this.anyRepeatSuppressed = false;
         this.extraMutating = 0;
+        /** True when Sticky FG promoted this app-scoped verb into foreground Stage mode. */
+        this.stickyForeground = false;
     }
     /** Records that a non-final substep parked on `NEEDS_CONFIRMATION` (never typed text). */
     noteParkedPartial(route, charsTyped) {
@@ -1006,8 +937,15 @@ class IntentCallContext {
         }
         let out;
         try {
-            const hasMeta = meta && (meta.fromRef || meta.toRef || meta.requireApproval);
-            out = await this.host.opts.exec(action, hasMeta ? meta : undefined);
+            const effectiveMeta = this.stickyForeground
+                ? { ...meta, stickyForeground: true }
+                : meta;
+            const hasMeta = effectiveMeta &&
+                (effectiveMeta.stickyForeground ||
+                    effectiveMeta.fromRef ||
+                    effectiveMeta.toRef ||
+                    effectiveMeta.requireApproval);
+            out = await this.host.opts.exec(action, hasMeta ? effectiveMeta : undefined);
         }
         catch (err) {
             return {

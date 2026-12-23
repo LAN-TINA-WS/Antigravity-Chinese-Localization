@@ -420,6 +420,22 @@ for (const [en, zh] of dynamicCases) {
   check('aria-label: Pause Daily Sync', pauseBtn.getAttribute('aria-label'), '暂停 Daily Sync');
 }
 
+// 2.43 通知角标的颜色只在对应设置行中翻译（PR #198）。
+{
+  const colors = ['Accent', 'Red', 'Amber', 'Subtle'].map(label => mockEl('button', [
+    mockEl('span', [mockEl('span', [], { 'aria-hidden': 'true' })]), mockText(label),
+  ]));
+  const group = mockEl('div', colors, { 'data-slot': 'toggle-group' });
+  const row = mockEl('div', [mockEl('div', [mockEl('div', [group])])],
+    { 'data-testid': 'sidebar-notification-badge-color-setting-row' });
+  translateNode(row);
+  check('通知角标颜色选项', colors.map(button => button.textContent), ['强调色', '红色', '琥珀色', '柔和']);
+
+  const name = mockEl('button', [mockText('Amber')]);
+  translateNode(mockEl('div', [name], { 'data-slot': 'toggle-group' }));
+  check('其他按钮中的人名 Amber 保留原文', name.textContent, 'Amber');
+}
+
 // ---------------------------------------------------------------------------
 // 4. [data-markdown-root] 内嵌官方控件放行与严格隔离边界
 // ---------------------------------------------------------------------------
@@ -479,6 +495,15 @@ for (const [en, zh] of dynamicCases) {
   const hoverCard = mockEl('div', [hoverTitle, hoverDesc, hoverStatus], { 'data-testid': 'sidebar-agent-hover-card' });
   translateNode(hoverCard);
   check('sidebar-agent-hover-card-title/description 保护，status 放行', [hoverTitle.textContent, hoverDesc.textContent, hoverStatus.textContent], ['Settings', 'Preview', '空闲']);
+
+  const providerLink = mockEl('a', [mockText('Docs')], { 'data-testid': 'context-provider-hover-card-link' });
+  const providerCopy = mockEl('button', [], { 'data-testid': 'context-provider-hover-card-copy', 'aria-label': 'Copy link' });
+  const providerTitle = mockEl('div', [mockText('Settings')], { 'data-testid': 'context-provider-hover-card-title' });
+  const providerDesc = mockEl('div', [mockText('Preview')], { 'data-testid': 'context-provider-hover-card-description' });
+  translateNode(mockEl('div', [mockEl('div', [providerLink, providerCopy]), providerTitle, providerDesc]));
+  check('上下文提供方的链接名、标题和描述保留原文，复制按钮正常汉化',
+    [providerLink.textContent, providerTitle.textContent, providerDesc.textContent, providerCopy.getAttribute('aria-label')],
+    ['Docs', 'Settings', 'Preview', '复制链接']);
 
   const threadTitleSpan = mockEl('span', [mockText('Settings')], {}, ['min-w-0', 'flex-1', 'truncate']);
   const threadRow = mockEl('a', [threadTitleSpan], { 'data-testid': 'sidebar-agent-thread-a1-t1', 'data-sidebar-agent-thread-id': 't1', title: 'Settings' });
@@ -1075,6 +1100,254 @@ for (const [en, zh] of [
   const straightQuoteTerms = mockEl('div', [straightQuoteP], { 'data-testid': 'post-onboarding-terms-body' });
   translateNode(straightQuoteTerms);
   check('post-onboarding-terms-body 直引号兼容', straightQuoteP.textContent, 'Antigravity 不会收集您的提示词、内容或模型回复，但会收集功能使用情况、活跃用户数等总体使用数据（“产品分析”）。遥测数据将按照《Google 隐私权政策》处理。');
+}
+
+// v2.43.0 客户端文案，覆盖权限、发送时机、导入范围与扩展市场提示（PR #195）。
+{
+  for (const [en, zh] of [
+    ['Manage your plan, model quota, and credits.', '管理您的订阅方案、模型配额和 AI 点数。'],
+    ['Third-Party Models', '第三方模型'],
+    ['More send options', '更多发送选项'],
+    ['Send after current turn finishes', '本轮结束后发送'],
+    ['Cancel active turn and send now', '取消当前轮次并立即发送'],
+    ['Remember your preferences across local chats. Uses your quota.', '在本机的不同对话中记住您的偏好。此功能会消耗配额。'],
+    ['Response Language', '回复语言'],
+    ['Saved memories', '已保存的记忆'],
+    ['Notification badge', '通知角标'],
+    ['Off until reviewed', '检查前保持停用'],
+    ['Imports recent local chats from the last 30 days (up to 50).', '导入最近 30 天内的本地对话，最多 50 条。'],
+    ['Allow cloud conversations to access this device', '允许云端对话访问此设备'],
+    ['New Conversation in Separate Cloud Environment', '在独立的云端环境中新建对话'],
+    ['Remote computer setting', '远程计算机设置'],
+    ['Could not apply the selected permissions: remote computer permissions are unavailable', '无法应用所选权限，远程计算机权限当前不可用。'],
+    ['Hide holiday hat', '隐藏节日帽'],
+    ['Your Gemini usage limits have been reset!', '您的 Gemini 用量额度已重置！'],
+    ['Advanced (Git ref, sparse paths)', '高级选项（Git 引用、稀疏检出路径）'],
+    ['Adding a marketplace installs nothing. It only makes its plugins browsable. It has not been reviewed.', '添加扩展市场后只能浏览其中的插件，不会自动安装任何内容。此扩展市场尚未经过审核。'],
+    ['User location is not supported for the API use.', '当前所在地区不支持使用此 API。'],
+  ]) {
+    check('2.43 界面提示 ' + en, translateString(en), zh);
+    check('2.43 重复渲染 ' + en, translateString(zh), zh);
+  }
+  for (const [query, keyword] of [['回复语言', 'response language'], ['显示语言', 'display language'],
+    ['通知角标', 'notification badge'], ['记忆', 'memory'], ['已保存的记忆', 'saved memories']]) {
+    check('2.43 设置搜索 ' + query, translateString('No settings match “' + query + '”'),
+      '未找到与“' + query + '”匹配的设置。可试试英文关键词 ' + keyword + '。');
+  }
+  const heading = mockEl('h3', [mockText('Memory')], {}, ['font-medium']);
+  const label = mockEl('div', [mockText('Memory')]);
+  const section = mockEl('div', [
+    mockEl('div', [mockEl('div', [mockEl('div', [heading])])]),
+    mockEl('div', [mockEl('div', [label], { 'data-testid': 'settings-memory-toggle-row' })], { id: 'memory' }),
+  ]);
+  translateNode(section);
+  check('记忆设置的标题及开关', [heading.textContent, label.textContent], ['记忆', '记忆']);
+  const revert = mockEl('button', [mockText('Revert')], { 'data-testid': 'auto-locale-butter-bar-revert' });
+  const enabled = mockEl('button', [mockText('Enabled')], { 'data-testid': 'chat-automation-card-enabled' });
+  translateNode(mockEl('div', [revert]));
+  translateNode(mockEl('div', [enabled, mockText('Memory')], { 'data-markdown-root': '' }));
+  check('仅放行语言提示和自动化卡片的操作', [revert.textContent, enabled.textContent], ['还原', '已启用']);
+  const plain = mockEl('div', [mockEl('span', [mockText('Memory')]), mockEl('span', [mockText('Revert')])]);
+  translateNode(plain);
+  check('保留同名外部内容', plain.textContent, 'MemoryRevert');
+}
+
+// 2.43.0 运行列表、插件市场和 MCP 上下文只保护动态内容，相邻控件仍需翻译。
+{
+  const title = mockEl('button', [mockText('Settings')], { 'data-testid': 'running-subagent-title' }, ['truncate', 'font-medium']);
+  const badge = mockEl('span', [mockText('subagent')], {}, ['shrink-0', 'text-sm', 'text-muted-foreground']);
+  const header = mockEl('div', [mockEl('svg'), title, badge, mockEl('span', [mockText('· 1')])]);
+  translateNode(mockEl('div', [header], { role: 'group', 'data-testid': 'running-subagent-group' }));
+  check('运行列表只保护子智能体名', [shouldSkipNode(title.firstChild), title.textContent, badge.textContent], [true, 'Settings', '子智能体']);
+
+  const nameClasses = ['truncate', 'text-base', 'font-medium', 'text-foreground'];
+  const info = children => mockEl('div', children, {}, ['min-w-0', 'flex-1']);
+  const name = mockEl('div', [mockText('Settings')], {}, nameClasses);
+  const desc = mockEl('div', [mockText('Search')], {}, ['text-sm', 'text-secondary-foreground']);
+  const count = mockEl('div', [mockText('2 plugins')], {}, ['mt-0.5', 'text-sm', 'text-muted-foreground']);
+  translateNode(mockEl('div', [mockEl('span'), info([name, desc, count])], { 'data-testid': 'add-marketplace-preview' }));
+  check('市场预览保留名称与描述', [name.textContent, desc.textContent], ['Settings', 'Search']);
+  check('插件数量保留数字并翻译单位', [shouldSkipNode(count.firstChild), /^2\s*(?:个)?\s*插件$/.test(count.textContent)], [false, true]);
+  translateNode(mockEl('div', [info([name, desc])]));
+  check('同样式节点离开市场预览后恢复翻译', [name.textContent, desc.textContent], ['设置', '搜索']);
+
+  for (const key of ['demo', 'default']) {
+    const custom = key !== 'default';
+    const label = mockEl('span', [mockText('Tools')], {}, nameClasses);
+    const tag = mockEl('span', [mockText('Default')]);
+    const line = mockEl('div', [label, tag], {}, ['flex', 'flex-wrap', 'items-center', 'gap-2']);
+    const summary = mockEl('div', [mockText('Review')], {}, ['mt-0.5', 'text-sm', custom ? 'text-secondary-foreground' : 'text-muted-foreground']);
+    const refresh = mockEl('button', [mockText('Refresh')], { 'data-testid': custom ? 'manage-marketplace-sync' : 'manage-marketplace-default-refresh' });
+    const row = mockEl('div', [mockEl('span'), info([line, summary]), custom ? mockEl('div', [refresh]) : refresh],
+      { 'data-testid': 'manage-marketplace-row-' + key });
+    translateNode(row);
+    check('市场管理名称与描述 ' + key, [shouldSkipNode(label.firstChild), label.textContent, summary.textContent],
+      custom ? [true, 'Tools', 'Review'] : [false, '工具', '审查']);
+    check('市场徽章与操作仍可翻译 ' + key, [tag.textContent, refresh.textContent], ['默认', '刷新']);
+  }
+
+  const label = mockEl('div', [mockText('Search')], {}, ['truncate', 'text-foreground']);
+  const detail = mockEl('div', [mockText('Open')], {}, ['truncate', 'text-muted-foreground']);
+  const remove = mockEl('button', [mockEl('svg')], { 'data-testid': 'mcp-app-context-group-item-remove', 'aria-label': 'Remove Search' });
+  const item = mockEl('div', [info([label, detail]), remove], { 'data-testid': 'mcp-app-context-group-item' });
+  translateNode(item);
+  check('MCP 分组保留标题和正文', [shouldSkipNode(label.firstChild), label.textContent, detail.textContent], [true, 'Search', 'Open']);
+  check('MCP 移除操作只译动词', remove.getAttribute('aria-label'), '移除 Search');
+  label.firstChild.nodeValue = 'Settings $& / 方案';
+  remove.setAttribute('aria-label', 'Remove Settings $& / 方案');
+  translateNode(item);
+  translateNode(item);
+  check('MCP 名称变化后重复翻译', [label.textContent, remove.getAttribute('aria-label')], ['Settings $& / 方案', '移除 Settings $& / 方案']);
+  translateNode(info([detail]));
+  check('同样式节点离开 MCP 分组后恢复翻译', detail.textContent, '打开');
+}
+
+// 2.43.0 动态提示只翻译操作及状态，保留名称和费用精度。
+{
+  const tid = id => ({ 'data-testid': id });
+  const button = (id, label, attrs = {}) => mockEl('button', [], { ...tid(id), 'aria-label': label, ...attrs });
+  for (const [text, expected] of [
+    ['Loading QA $& permissions…', '正在加载“QA $&”的权限…'],
+    ['Settings permissions are unavailable', '“Settings”的权限不可用'],
+    ['Change permissions on Lab (Dev)', '在“Lab (Dev)”上更改权限'],
+  ]) {
+    const trigger = button('permissions-selector-trigger', 'Agent permissions preset: Default, ' + text,
+      { 'aria-disabled': 'true', 'aria-describedby': 'hint remote' });
+    const tip = mockEl('div', [mockText(text)], { role: 'tooltip', id: 'remote' }, ['compact-tooltip']);
+    tip.ownerDocument = { querySelectorAll: () => [trigger] };
+    translateNode(trigger);
+    translateNode(tip);
+    check('远端权限按钮和悬浮提示 ' + text, [trigger.getAttribute('aria-label'), tip.textContent],
+      ['智能体权限预设：默认，' + expected, expected]);
+    const other = mockEl('div', [mockText(text)], { role: 'tooltip', id: 'other' }, ['compact-tooltip']);
+    other.ownerDocument = tip.ownerDocument;
+    translateNode(other);
+    check('不改其他悬浮提示和普通文本 ' + text, [other.textContent, translateString(text)], [text, text]);
+  }
+  for (const text of ['Remote computer permissions are unavailable', 'Loading remote computer permissions…', 'Change permissions on the remote computer']) {
+    const trigger = button('permissions-selector-trigger', 'Agent permissions preset: Default, ' + text,
+      { 'aria-disabled': 'true', 'aria-describedby': 'base' });
+    const tip = mockEl('div', [mockText(text)], { role: 'tooltip', id: 'base' }, ['compact-tooltip']);
+    tip.ownerDocument = { querySelectorAll: () => [trigger] };
+    translateNode(trigger);
+    translateNode(tip);
+    check('静态权限优先 ' + text, [trigger.getAttribute('aria-label'), tip.textContent],
+      ['智能体权限预设：默认，' + translateString(text), translateString(text)]);
+  }
+  for (const focused of [true, false]) {
+    const source = 'Loading Lab 02 permissions…';
+    const trigger = button('permissions-selector-trigger', 'Agent permissions preset: Default, ' + source, { 'aria-disabled': 'true' });
+    trigger.matches = () => focused;
+    const tip = mockEl('div', [mockText(source)], { role: 'tooltip', id: 'new' }, ['compact-tooltip']);
+    tip.ownerDocument = { querySelectorAll: () => [trigger] };
+    translateNode(trigger);
+    translateNode(tip);
+    check('未关联的权限提示，焦点状态 ' + focused, tip.textContent, focused ? '正在加载“Lab 02”的权限…' : source);
+  }
+  const hidden = button('project-selector-trigger', 'Select workspace, current: Settings');
+  translateNode(mockEl('pre', [hidden]));
+  check('代码内仿冒工作区按钮跳过', hidden.getAttribute('aria-label'), 'Select workspace, current: Settings');
+  const allow = mockEl('span', [mockText('Always allow Settings')]);
+  const choice = mockEl('button', [mockEl('span', [mockEl('span', [allow])])],
+    { ...tid('computer-app-policy-always'), 'data-decision-row': 'true' });
+  translateNode(choice);
+  check('权限选项保留应用名', allow.textContent, '始终允许 Settings');
+  allow.firstChild.nodeValue = 'Always allow Run ($& / $1)';
+  translateNode(choice);
+  check('应用名称中的替换符原样保留', allow.textContent, '始终允许 Run ($& / $1)');
+  const task = mockEl('span', [mockText('Starting Review')], tid('computer-subagent-label'));
+  translateNode(task);
+  check('任务标题与词典重名', task.textContent, '正在启动 Review');
+  task.firstChild.nodeValue = 'Started Run QA ($1)';
+  translateNode(task);
+  translateNode(task);
+  check('任务进度刷新及重复处理', task.textContent, '已启动 Run QA ($1)');
+  for (const text of ['Always allow QA $&', 'Starting Run QA', 'Started Run QA ($1)']) {
+    const other = mockEl('span', [mockText(text)]);
+    translateNode(other);
+    check('无控件上下文时保留原文 ' + text, other.textContent, text);
+  }
+  const live = button('computer-subagent-open-live', 'Started Run, QA $&, Watch live');
+  translateNode(live);
+  check('实时观看保留任务名内的逗号', live.getAttribute('aria-label'), '已启动 Run, QA $&，实时观看');
+  task.firstChild.nodeValue = 'Starting Computer Use';
+  translateNode(task);
+  check('内置计算机操作保留原译', task.textContent, '正在启动桌面控制');
+  const protectedName = mockEl('span', [mockText('Starting Review')], tid('automation-name'));
+  translateNode(protectedName);
+  check('自动化名称不套用动作翻译', protectedName.textContent, 'Starting Review');
+
+  for (const badge of ['', ' (Lab-02)']) {
+    const name = mockEl('span', [mockText('QA (Dev)')]);
+    const pick = mockEl('button', [mockEl('svg', [], { 'data-project-icon': 'folder' }),
+      ...(badge ? [mockEl('span', [], tid('project-selector-trigger-badge'))] : []), name],
+      { ...tid('project-selector-trigger'), 'aria-label': 'Select workspace, current: QA (Dev)' + badge });
+    translateNode(pick);
+    check('工作区名称与徽章 ' + badge, [pick.getAttribute('aria-label'), name.textContent],
+      ['选择工作区，当前：QA (Dev)' + (badge ? '（Lab-02）' : ''), 'QA (Dev)']);
+  }
+  for (const [prefix, expected] of [['Select model, current: ', '选择模型，当前：'], ['Model: ', '模型：']]) {
+    const model = button('model-selector-trigger', prefix + '3 models selected', { 'data-model-label': '3 models selected' });
+    translateNode(model);
+    check('模型选择器保留底层属性 ' + prefix, [model.getAttribute('aria-label'), model.getAttribute('data-model-label')],
+      [expected + '已选择 3 个模型', '3 models selected']);
+  }
+  const custom = button('model-selector-trigger', 'Select model, current: Plan (Trial)', { 'data-model-label': 'Plan (Trial)' });
+  translateNode(custom);
+  check('旧版模型名保留原样', custom.getAttribute('aria-label'), '选择模型，当前为: Plan (Trial)');
+  const cost = button('usage', 'Cost summary: Turn: 1.2K/42 $0.020 · Tot: 2.5K/123 $0.070');
+  translateNode(cost);
+  check('费用摘要内层保留美元精度', cost.getAttribute('aria-label'), '费用摘要：本轮：1.2K/42 $0.020 · 总计：2.5K/123 $0.070');
+  for (const [id, tag, en, zh] of [
+    ['settings-import-modal', 'p', "Choose what to bring over from VS Code. Your existing setup won't be affected.", '请选择要从 VS Code 导入的内容。您现有的配置不会受到影响。'],
+    ['settings-import-category-option-toolsAndSetup', 'span', 'Tools & setup (7)', '工具与配置（7）'],
+    ['settings-import-category-option-chatSessions', 'span', 'Chat sessions (1,234)', '聊天会话（1,234）'],
+    ['settings-import-category-option-mcp', 'span', 'MCP servers (3)', 'MCP 服务器（3）'],
+    ['settings-import-category-option-prompts', 'span', 'Prompts (5)', '提示词（5）'],
+    ['auto-locale-butter-bar', 'span', 'Display language was automatically set to 简体中文 based on your system settings.', '已根据您的系统设置将显示语言自动设为“简体中文”。'],
+    ['manage-marketplace-row-dev', 'div', '3 plugins · Synced 2 minutes ago · Maintained by Settings', '3 个插件 · 上次同步：2 分钟前 · 由 Settings 维护'],
+    ['bundle-detail', 'p', '4 个插件. Managed by your organization. Disabling the bundle turns off its plugins.', '4 个插件。由您的组织管理。停用此组合包会同时停用其中的插件。'],
+  ]) {
+    const item = mockEl(tag, [mockText(en)], {}, ['text-sm', 'text-muted-foreground']);
+    const parent = mockEl('div', [item], tid(id));
+    translateNode(parent);
+    translateNode(parent);
+    check('动态文案 ' + id, item.textContent, zh);
+  }
+}
+
+// 市场预览、状态与切换器共享来源名称。只处理系统文案，名称和维护者原样显示。
+{
+  for (const [id, source, expected] of [
+    ['manage-marketplace-row-work', 'Synced yesterday', '上次同步：昨天'],
+    ['manage-marketplace-row-work', 'Not synced yet · Maintained by Run $&', '尚未同步 · 由 Run $& 维护'],
+    ['manage-marketplace-row-work', '1 plugin · Synced now', '1 个插件 · 上次同步：刚刚'],
+    ['manage-marketplace-row-work', '1,200 plugins · Synced last month', '1,200 个插件 · 上次同步：上个月'],
+    ['add-marketplace-preview', '3 plugins · Maintained by Settings', '3 个插件 · 由 Settings 维护'],
+    ['add-marketplace-preview', '1 个插件 · Maintained by Test $1', '1 个插件 · 由 Test $1 维护'],
+    ['marketplace-unsynced', 'Settings has not synced yet. Its plugins show up here once it has.', 'Settings 尚未同步。同步后，其中的插件会显示在此处。'],
+    ['bundle-detail', '3 个插件. Disabling or removing the bundle applies only to the ones it installed.', '共 3 个插件。禁用或移除组合包仅影响由该组合包安装的插件。'],
+    ['other', 'Synced yesterday', 'Synced yesterday'],
+  ]) {
+    const label = mockEl(id === 'bundle-detail' || id === 'marketplace-unsynced' ? 'p' : 'div',
+      [mockText(source)], {}, ['text-sm', 'text-muted-foreground']);
+    const row = mockEl('div', [mockEl('div', [label])], { 'data-testid': id });
+    translateNode(row);
+    translateNode(row);
+    check('市场状态 ' + source, label.textContent, expected);
+  }
+  for (const [id, label, expected] of [
+    ['custom', 'Settings', 'Settings'], ['all', 'All marketplaces', '所有扩展市场'],
+    ['default', 'Built-in marketplace', '内置扩展市场'],
+  ]) {
+    const option = mockEl('span', [mockText(label)], {}, ['truncate']);
+    const current = mockEl('span', [mockText(label)], {}, ['truncate', 'min-w-0', 'text-foreground']);
+    const trigger = mockEl('button', [current], { 'data-testid': 'marketplace-switcher', 'aria-label': 'Marketplace: ' + label });
+    translateNode(trigger);
+    translateNode(mockEl('div', [mockEl('span', [option])], { 'data-testid': 'marketplace-switcher-option-' + id }));
+    check('市场切换器保留原始名称 ' + id, [option.textContent, current.textContent, trigger.getAttribute('aria-label')],
+      [expected, expected, '扩展市场：' + expected]);
+  }
 }
 
 console.log(`\n=== Ticket-75 测试结果: ${passed}/${total} 断言通过 ===`);

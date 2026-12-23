@@ -73,11 +73,13 @@ exports.MAX_SCRIPT_JAIL_TIMEOUT_MS = 30000;
 exports.MIN_SCRIPT_JAIL_TIMEOUT_MS = 50;
 /**
  * Error codes an untrusted Worker may surface via `errorDetailCode` on
- * `RUNTIME_ERROR`. Everything else collapses to `SCRIPT_ERROR`.
+ * `RUNTIME_ERROR`. Everything else (including `GATE_BG_UNRESOLVABLE`, since
+ * real v2 `FOREGROUND_STEP` refusals exit via a host `NEEDS_FOREGROUND` kill)
+ * collapses to `SCRIPT_ERROR`.
  */
 exports.DEFAULT_SCRIPT_JAIL_ERROR_CODES = new Set([
     ...scriptRunner_1.DEFAULT_SCRIPT_ERROR_CODES,
-    ...scriptMediator_1.CATCHABLE_CODES,
+    ...[...scriptMediator_1.CATCHABLE_CODES].filter((c) => c !== 'GATE_BG_UNRESOLVABLE'),
     'ELEMENT_DISABLED',
     'NOT_IMPLEMENTED',
 ]);
@@ -349,6 +351,7 @@ class ScriptJailRun {
         this.rpcCount = 0;
         this.jailId = `cua-${crypto.randomUUID()}`;
         this.startedAt = Date.now();
+        this.lastFailedRpcCode = null;
         this.timeoutMs = clampJailTimeout(runOptions.timeoutMs);
         this.sourceBytes = Buffer.byteLength(source, 'utf8');
         this.sourceSha256Prefix = crypto
@@ -533,18 +536,21 @@ class ScriptJailRun {
         }
         if (isPlainObject(r) && isPlainObject(r['error'])) {
             const { code, message } = r['error'];
+            const errCode = typeof code === 'string' ? code : scriptRunner_1.ScriptRunnerCode.SCRIPT_ERROR;
+            this.lastFailedRpcCode = errCode;
             this.postReply({
                 type: 'rpc-result',
                 id,
                 ok: false,
                 error: {
-                    code: typeof code === 'string' ? code : scriptRunner_1.ScriptRunnerCode.SCRIPT_ERROR,
+                    code: errCode,
                     message: typeof message === 'string' ? message : '',
                 },
             });
             return;
         }
         if (isPlainObject(r) && isPlainObject(r['result'])) {
+            this.lastFailedRpcCode = null;
             this.postReply({
                 type: 'rpc-result',
                 id,
@@ -650,7 +656,15 @@ class ScriptJailRun {
             case 'SYNTAX_ERROR':
             case 'SERIALIZATION_ERROR': {
                 const detail = res.errorCode === 'RUNTIME_ERROR' ? res.errorDetailCode : undefined;
-                const code = typeof detail === 'string' && this.allowedErrorCodes.has(detail)
+                const verifiedDetail = typeof detail === 'string' &&
+                    detail &&
+                    this.lastFailedRpcCode !== null &&
+                    detail === this.lastFailedRpcCode
+                    ? detail
+                    : undefined;
+                const code = typeof detail === 'string' &&
+                    (this.allowedErrorCodes.has(detail) ||
+                        verifiedDetail === 'TARGET_CHANGED')
                     ? detail
                     : scriptRunner_1.ScriptRunnerCode.SCRIPT_ERROR;
                 const message = typeof res.errorMessage === 'string'
@@ -661,6 +675,12 @@ class ScriptJailRun {
                     code,
                     message,
                     killed: false,
+                    ...(typeof detail === 'string' &&
+                        detail &&
+                        this.lastFailedRpcCode !== null &&
+                        detail === this.lastFailedRpcCode
+                        ? { desktopCode: detail }
+                        : {}),
                 };
                 if (typeof res.stack === 'string' && res.stack) {
                     outcome.stack = (0, scriptRunner_1.truncateUtf8)(res.stack, scriptRunner_1.MAX_SCRIPT_ERROR_TEXT_BYTES);

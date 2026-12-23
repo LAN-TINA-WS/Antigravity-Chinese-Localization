@@ -1424,6 +1424,10 @@ const contextMenuTranslationMap = {
 };
 // 仅在对应命令下使用这些译文。对话的复制、分屏和派生子项使用从零开始的序号。
 const contextMenuCommandLabels = new Map([
+  ['feedback-good', { 'Good Response': '好评回复' }],
+  ['feedback-bad', { 'Bad Response': '差评回复' }],
+  ['holiday-hat-hide-menu-item', { 'Hide holiday hat': '隐藏节日帽' }],
+  ['open-in-new-tab', { 'New Tab': '新标签页', 'New Tab (Default)': '新标签页（默认）' }],
   ['copy-*', { 'Conversation Link': '对话链接' }],
   ['hide', { 'Hide from Sidebar': '从侧边栏隐藏' }],
   ['pin', { 'Pin Project': '置顶项目', 'Pin Workspace': '置顶工作区' }],

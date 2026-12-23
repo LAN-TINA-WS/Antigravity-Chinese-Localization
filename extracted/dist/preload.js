@@ -777,16 +777,42 @@ function openSettingsResultOf(v) {
         appName: typeof name === 'string' ? name.slice(0, 256) : '',
     };
 }
+/**
+ * Truncates `v` to at most `max` Unicode code points, replacing the last kept
+ * code point with U+2026 when truncated. Kept inline because sandboxed preload
+ * cannot use relative runtime imports; matches `capStr` in
+ * `src/computer/desktopHelperDriver.ts` without splitting surrogate pairs or
+ * allocating an array over the full string.
+ */
+function capCodePoints(v, max) {
+    if (max <= 0) {
+        return '';
+    }
+    if (v.length <= max) {
+        return v;
+    }
+    let count = 0;
+    let end = 0;
+    for (const ch of v) {
+        if (count === max) {
+            return `${v.slice(0, end)}\u2026`;
+        }
+        if (count < max - 1) {
+            end += ch.length;
+        }
+        count++;
+    }
+    return v;
+}
 /** P0-1B: a parked confirmation from main, only its known fields. */
 function parkedConfirmationOf(v) {
     if (!v || typeof v !== 'object') {
         return null;
     }
     const o = v;
-    const s = (k, max = 500) => typeof k === 'string' ? k.slice(0, max) : '';
-    const sn = (k, max = 500) => typeof k === 'string' && k ? k.slice(0, max) : null;
+    const s = (k, max = 500) => typeof k === 'string' ? capCodePoints(k, max) : '';
+    const sn = (k, max = 500) => typeof k === 'string' && k ? capCodePoints(k, max) || null : null;
     const el = (o['element'] && typeof o['element'] === 'object' ? o['element'] : {});
-    const crop = o['cropDataUrl'];
     return {
         category: s(o['category'], 16),
         source: o['source'] === 'layer2' ? 'layer2' : 'layer1',
@@ -807,9 +833,6 @@ function parkedConfirmationOf(v) {
         agentSays: null,
         expiresAtMs: typeof o['expiresAtMs'] === 'number' ? o['expiresAtMs'] : 0,
         canApprove: o['canApprove'] === true && o['secureField'] !== true,
-        cropDataUrl: typeof crop === 'string' && crop.startsWith('data:image/png;base64,')
-            ? crop
-            : null,
     };
 }
 const CONFIRM_REFUSALS = [
@@ -1679,7 +1702,11 @@ const computerPreviewAPI = {
         }
     },
     confirmParkedOp: async (displayId, choice) => {
-        if (!userActivated()) {
+        // Fail-closed `deny` and `take_over` drop the parked op immediately with
+        // zero desktop actuation even when an unfocused tiled-window click consumed
+        // transient activation; `approve` (and any unknown choice) requires an
+        // active user gesture.
+        if (choice !== 'deny' && choice !== 'take_over' && !userActivated()) {
             return { ok: false, reason: 'no_user_activation' };
         }
         try {
@@ -1992,7 +2019,10 @@ if (isRemoteWindow) {
     electron_1.contextBridge.exposeInMainWorld('desktopMic', remoteDesktopMic);
 }
 else {
-    electron_1.contextBridge.exposeInMainWorld('electronUpdater', updaterAPI);
+    // Repeats updater.ts: on Linux only AppImages update themselves.
+    if (process.platform !== 'linux' || process.env.APPIMAGE) {
+        electron_1.contextBridge.exposeInMainWorld('electronUpdater', updaterAPI);
+    }
     electron_1.contextBridge.exposeInMainWorld('dialog', dialogAPI);
     electron_1.contextBridge.exposeInMainWorld('logs', logsAPI);
     electron_1.contextBridge.exposeInMainWorld('deepLink', deepLinkAPI);
@@ -9244,7 +9274,187 @@ if (!isRemoteWindow) {
     "Added plugins sync with Antigravity app.": "已添加的插件会与 Antigravity 应用同步。",
     "Retry loading media": "重试加载媒体",
     "Select the latest snapshot from the quick pick.": "从快速选择器中选择最新快照。",
-    "Go to Workspace > Restore to Snapshot in the top menu.": "在顶部菜单中前往“工作区 > 恢复到快照”。"
+    "Go to Workspace > Restore to Snapshot in the top menu.": "在顶部菜单中前往“工作区 > 恢复到快照”。",
+    "Not included in base quota. Usage is billed pay-as-you-go. Contact your administrator for access.": "不包含在基础配额中。用量按随用随付方式结算。如需获取访问权限，请联系您的管理员。",
+    "Third-party models use pay-as-you-go billing. Contact your administrator for access.": "第三方模型采用随用随付结算方式。如需获取访问权限，请联系您的管理员。",
+    "Your project's weekly Gemini Enterprise base quota.": "您的项目每周的 Gemini Enterprise 基础配额。",
+    "You can upgrade to a higher Google AI Ultra plan to receive the highest rate limits.": "您可以升级到更高级别的 Google AI Ultra 方案，以获享最高速率限制。",
+    "Upgrade for higher limits and uninterrupted access.": "升级即可获享更高用量限额及不间断的访问权限。",
+    "This account is ineligible for higher rate limits through a Google AI plan at this time.": "此账户目前不符合通过 Google AI 方案获享更高速率限制的资格。",
+    "This account is ineligible for higher rate limits in your region at this time.": "此账户目前在您所在的地区不符合获享更高速率限制的资格。",
+    "Request an upgrade from your Workspace administrator for higher limits and uninterrupted access.": "请向您的 Workspace 管理员请求升级，以获享更高用量限额及不间断的访问权限。",
+    "Upgrade to AI Ultra for Business to receive the highest rate limits.": "升级到 AI Ultra for Business，即可获享最高速率限制。",
+    "Upgrade to AI Ultra Access to receive the highest rate limits.": "升级到 AI Ultra Access，即可获享最高速率限制。",
+    "Contact your Workspace admin to upgrade for the highest rate limits.": "请联系您的 Workspace 管理员进行升级，以获享最高速率限制。",
+    "You are subscribed to the best plan.": "您已订阅最高级别的方案。",
+    "You are subscribed to the best Google Workspace plan.": "您已订阅最高级别的 Google Workspace 方案。",
+    "A few things to know and two settings to review.": "需要了解几点，并检查两项设置。",
+    "Create a custom workspace using normal folders and/or CitC workspaces.": "使用普通文件夹和/或 CitC 工作区创建自定义工作区。",
+    "Create a custom workspace from one or more folders.": "使用一个或多个文件夹创建自定义工作区。",
+    "Create a workspace to set the agent and environment for its conversations.": "创建工作区，为其对话设置智能体和环境。",
+    "Remote peer is unavailable.": "远程对等端不可用。",
+    "Remote peer settings are unavailable.": "远程对等端设置不可用。",
+    "Verify agent actions": "验证智能体操作",
+    "less than a minute": "不到 1 分钟",
+    "Third-Party Models": "第三方模型",
+    "Gemini Enterprise Quota": "Gemini Enterprise 配额",
+    "Your Gemini usage draws from your quota, with optional pay-as-you-go overages managed by your administrator. Contact your administrator for usage details.": "使用 Gemini 时优先消耗配额。管理员可以为超出配额的用量启用按量付费。如需了解用量详情，请联系管理员。",
+    "Your usage is billed through your organization's pay-as-you-go AI credits managed by your administrator. Contact your administrator for usage and billing details.": "您的用量通过组织的按量付费 AI 点数结算，点数由管理员管理。如需了解用量和结算详情，请联系管理员。",
+    "More send options": "更多发送选项",
+    "Send after current turn finishes": "本轮结束后发送",
+    "Cancel active turn and send now": "取消当前轮次并立即发送",
+    "Click to load video": "点击加载视频",
+    "Click to load audio": "点击加载音频",
+    "Click to load image": "点击加载图片",
+    "Remember your preferences across local chats. Uses your quota.": "在本机的不同对话中记住您的偏好。此功能会消耗配额。",
+    "Response Language": "回复语言",
+    "Choose the preferred language for agent responses. Code, identifiers, and commands stay in their project language.": "选择智能体回复时使用的语言。代码、标识符和命令仍沿用项目中的语言。",
+    "Notification badge": "通知角标",
+    "Color of unread count badges in the sidebar": "侧边栏未读消息数量角标的颜色",
+    "Free users and Google AI Plus users receive the minimum base limits on Antigravity. You can upgrade to Google AI Pro or above to receive higher rate limits.": "免费用户和 Google AI Plus 用户可使用 Antigravity 的最低基础额度。升级到 Google AI Pro 或更高方案可提高请求速率上限。",
+    "Your Google AI Pro trial has lower rate limits and fewer models than paid Pro. You can upgrade to a paid Google AI Pro or Ultra plan for full access.": "与付费版相比，Google AI Pro 试用版的请求速率上限更低，可用模型也更少。升级到付费的 Google AI Pro 或 Ultra 方案即可获得完整使用权限。",
+    "Request upgrade": "申请升级",
+    "At least one exact DNS hostname is required (comma-separated; wildcards are not supported). Leaving this empty does not allow all hosts.": "请至少输入一个完整的 DNS 主机名。多个主机名用英文逗号分隔，不支持通配符。留空不会授予对所有主机的访问权限。",
+    "Select items to import": "选择要导入的内容",
+    "Rules, skills, plugins, and MCP servers": "规则、技能、插件和 MCP 服务器",
+    "Tools & setup categories": "工具与配置类别",
+    "Off until reviewed": "检查前保持停用",
+    "Recent chats": "最近的对话",
+    "Imports recent local chats from the last 30 days (up to 50).": "导入最近 30 天内的本地对话，最多 50 条。",
+    "Review available items before importing": "导入前检查可用内容",
+    "Import from another AI app": "从其他 AI 应用导入",
+    "Scanning for other AI apps…": "正在查找其他 AI 应用…",
+    "Configure model selection, orchestrator routing, and API keys.": "配置模型选择、编排器路由和 API 密钥。",
+    "Configure model selection and orchestrator routing.": "配置模型选择和编排器路由。",
+    "Manage your plan, model quota, and credits.": "管理您的订阅方案、模型配额和 AI 点数。",
+    "Auto (Default)": "自动（默认）",
+    "e.g., Dutch (Nederlands), Ukrainian (Українська), or concise Formal Japanese": "例如荷兰语（Nederlands）、乌克兰语（Українська），或简洁、正式的日语",
+    "Could not enable cloud device access": "无法启用云端对本机的访问",
+    "Could not disable cloud device access": "无法关闭云端对本机的访问",
+    "Available to your cloud conversations": "可在您的云端对话中使用",
+    "Allow cloud conversations to access this device": "允许云端对话访问此设备",
+    "Let your remote agent conversations run commands on this computer using your local terminal permissions and sandbox settings.": "允许远程智能体对话在此计算机上运行命令。执行时遵循本机的终端权限和沙盒设置。",
+    "Saved memories": "已保存的记忆",
+    "Ask the agent to view, update, or delete saved memories.": "您可以让智能体查看、更新或删除已保存的记忆。",
+    "Turn on Memory to manage saved memories.": "请先开启“记忆”，再管理已保存的记忆。",
+    "Not in Workspace": "未关联工作区",
+    "A bash script run in your cloud environment after cloning repositories (or configure interactively in chat with /env-setup). Each conversation runs in its own isolated cloud environment and starts in the cloned repository directory when a single repository is attached.": "克隆代码仓库后在云端环境中运行的 Bash 脚本。也可在对话中使用 /env-setup 交互式配置。每个对话都在独立的云端环境中运行。只关联一个仓库时，对话从克隆后的仓库目录启动。",
+    "A bash script run in your cloud environment after cloning repositories. Each conversation runs in its own temporary cloud environment (deleted after inactivity) and starts in the cloned repository directory when a single repository is attached.": "克隆代码仓库后在云端环境中运行的 Bash 脚本。每个对话都使用独立的临时云端环境，闲置一段时间后会被删除。只关联一个仓库时，对话从克隆后的仓库目录启动。",
+    "Deprecated": "已弃用",
+    "Paid plan": "付费方案",
+    "Pay-as-you-go": "按量付费",
+    "not available for remote agents": "远程智能体不可用",
+    "Play audio": "播放音频",
+    "Pause audio": "暂停音频",
+    "Seek audio": "调整音频播放进度",
+    "Toggle loop": "切换循环播放",
+    "Mute audio": "将音频静音",
+    "Unmute audio": "取消音频静音",
+    "Save audio": "保存音频",
+    "Open audio": "打开音频",
+    "Play video": "播放视频",
+    "Pause video": "暂停视频",
+    "Seek video": "调整视频播放进度",
+    "Mute video": "将视频静音",
+    "Unmute video": "取消视频静音",
+    "Open video": "打开视频",
+    "Expand video": "展开视频",
+    "Loading media…": "正在加载媒体…",
+    "Archiving stops any running work and hides this conversation from your active list. You can restore it later to view history, though once its cloud environment is cleared after inactivity, uncommitted files are lost and the conversation may become read-only.": "归档会停止所有正在进行的任务，并将此对话从活跃列表中隐藏。您可以稍后恢复对话并查看历史记录。云端环境因闲置被清理后，未提交的文件将丢失，对话也可能变为只读。",
+    "Are you sure you want to delete this conversation? Its cloud environment and any uncommitted files will no longer be accessible and may be permanently deleted. This action cannot be undone.": "确定要删除此对话吗？删除后，您将无法再访问该对话的云端环境及其中未提交的文件，它们可能会被永久删除。此操作无法撤销。",
+    "Unavailable computer": "计算机不可用",
+    "Create a new project.": "新建项目。",
+    "No Workspace": "无工作区",
+    "Remote Computer Permissions": "远程计算机权限",
+    "Loading remote computer permissions…": "正在加载远程计算机权限…",
+    "Remote computer permissions are unavailable": "远程计算机权限不可用",
+    "Change permissions on the remote computer": "在远程计算机上修改权限",
+    "Remote computer setting": "远程计算机设置",
+    "Holiday reset gift": "节日配额重置礼物",
+    "A holiday reset, on us": "送您一次节日配额重置",
+    "Your Gemini usage limits have been reset!": "您的 Gemini 用量额度已重置！",
+    "Enjoy the reset!": "配额已重置，尽情使用吧！",
+    "Happy holidays.": "节日快乐。",
+    "Hide holiday hat": "隐藏节日帽",
+    "Enjoy the reset! Happy holidays.": "配额已重置，祝您节日快乐！",
+    "Holiday gift": "节日礼物",
+    "Back to Plugins": "返回插件",
+    "Built-in marketplace": "内置扩展市场",
+    "All marketplaces": "所有扩展市场",
+    "Your marketplaces": "您的扩展市场",
+    "Manage marketplaces…": "管理扩展市场…",
+    "Choose which marketplace to browse": "选择要浏览的扩展市场",
+    "Add a marketplace": "添加扩展市场",
+    "Marketplace address": "扩展市场地址",
+    "Advanced (Git ref, sparse paths)": "高级选项（Git 引用、稀疏检出路径）",
+    "Git ref": "Git 引用",
+    "Sparse paths": "稀疏检出路径",
+    "Fetch marketplace": "获取扩展市场信息",
+    "Fetching...": "正在获取...",
+    "Adding a marketplace installs nothing. It only makes its plugins browsable. It has not been reviewed.": "添加扩展市场后只能浏览其中的插件，不会自动安装任何内容。此扩展市场尚未经过审核。",
+    "Marketplaces": "扩展市场",
+    "Every marketplace you can browse. Removing one leaves anything you installed from it installed.": "这里列出了您可以浏览的全部扩展市场。移除某个市场后，从中安装的插件仍会保留。",
+    "Added by you": "由您添加",
+    "Synced": "已同步",
+    "Not synced yet": "尚未同步",
+    "Loading marketplaces…": "正在加载扩展市场…",
+    "Create a plugin": "创建插件",
+    "Switched to Manual Order": "已切换为手动排序",
+    "Switched to Custom Order": "已切换为自定义排序",
+    "Your previous manual workspace order was replaced.": "原有的工作区手动排序已被替换。",
+    "Your previous manual project order was replaced.": "原有的项目手动排序已被替换。",
+    "Your previous custom workspace order was replaced.": "原有的工作区自定义排序已被替换。",
+    "Your previous custom project order was replaced.": "原有的项目自定义排序已被替换。",
+    "New Conversation in Separate Cloud Environment": "在独立的云端环境中新建对话",
+    "Paired devices": "已配对的设备",
+    "Loading PDF viewer": "正在加载 PDF 查看器",
+    "Unable to load PDF viewer.": "无法加载 PDF 查看器。",
+    "Browser tools aren't available in this conversation.": "此对话无法使用浏览器工具。",
+    "Browser tools are disabled in this conversation.": "此对话已停用浏览器工具。",
+    "Control which apps the agent can use without asking. Password managers, web browsers, system authentication prompts, and Terminal are always blocked.": "设置智能体无需询问即可使用哪些应用。密码管理器、网页浏览器、系统身份验证提示和终端始终禁止访问。",
+    "Could not apply the selected permissions: remote computer permissions are unavailable": "无法应用所选权限，远程计算机权限当前不可用。",
+    "Could not apply the selected permissions: organization permission policy is unavailable": "无法应用所选权限，组织的权限策略当前不可用。",
+    "Managed by the Memory plugin. Disable the plugin to turn off or switch to built-in Memory.": "当前由“记忆”插件管理。停用该插件后，即可关闭记忆功能或切换到内置记忆。",
+    "Connecting to your cloud conversations...": "正在连接您的云端对话...",
+    "User location is not supported for the API use.": "当前所在地区不支持使用此 API。",
+    "Generated image preview": "生成的图片预览",
+    "Generated media": "生成的媒体",
+    "Artifact image": "产物图片",
+    "Let's review and manage my saved memories...": "我们来查看并管理我已保存的记忆...",
+    "hourly, daily, or weekly schedule": "每小时、每天或每周时间表",
+    "account connection": "账户连接",
+    "Authorize": "授权",
+    "Beta": "Beta 版",
+    "Summary": "摘要",
+    "Archive Cloud Conversation": "归档云端对话",
+    "Daily Limit Remaining": "每日剩余限额",
+    "Custom Language": "自定义语言",
+    "Custom...": "自定义...",
+    "Show dismissed options": "显示已关闭的选项",
+    "Hide dismissed options": "隐藏已关闭的选项",
+    "Add marketplace": "添加扩展市场",
+    "Add marketplace…": "添加扩展市场…",
+    "Failed to load video": "视频加载失败",
+    "Failed to load audio": "音频加载失败",
+    "Upload skill": "上传技能",
+    "Remote Execution": "远程执行",
+    "Remote Project": "远程项目",
+    "Remote Agents": "远程智能体",
+    "Remote Permissions": "远程权限",
+    "Remote Conversations": "远程对话",
+    "New Custom Workspace": "新建自定义工作区",
+    "Before you get started": "开始之前",
+    "Customize your setup": "自定义您的配置",
+    "Adjust preferences and agent behavior in Settings and add plugins from the Marketplace. Antigravity doesn’t show ads, and advertisers don’t influence responses.": "在“设置”中调整偏好和智能体行为，并从扩展市场添加插件。Antigravity 不会展示广告，广告主也不会影响回复内容。",
+    "Adjust preferences and agent behavior in Settings and add plugins from the Marketplace. Antigravity doesn't show ads, and advertisers don't influence responses.": "在“设置”中调整偏好和智能体行为，并从扩展市场添加插件。Antigravity 不会展示广告，广告主也不会影响回复内容。",
+    "Know the security risks": "了解安全风险",
+    "Automated safeguards help protect your conversations from unsafe or insecure content, but agents still carry risks, including data exfiltration or unintended data exposure.": "自动安全防护有助于保护您的对话免受不安全或不可靠内容的影响，但智能体仍存在风险，包括数据泄露或意外数据暴露。",
+    "Agents in Antigravity can act and make changes on your behalf. Review and verify their actions before relying on the results.": "Antigravity 中的智能体可以代表您执行操作并作出更改。在采信结果前，请审查并验证它们的操作。",
+    "Get emails with newsletters, tips, and other updates about Antigravity.": "接收包含新闻通讯、使用技巧及其他 Antigravity 更新的电子邮件。",
+    ". You can change this in Settings at any time.": "。您随时可以在“设置”中更改此项。",
+    "You can change this in Settings at any time.": "您随时可以在“设置”中更改此项。",
+    "Telemetry is turned off for your account. Antigravity does not collect any of your prompts, content, or model responses but still collects general usage patterns such as feature adoption and active user counts.": "您的账户已关闭遥测功能。Antigravity 不会收集您的任何提示词、内容或模型回复，但仍会收集功能采用率、活跃用户数等常规使用模式。",
+    "Antigravity does not collect any of your prompts, content, or model responses but still collects general usage patterns such as feature adoption and active user counts.": "Antigravity 不会收集您的任何提示词、内容或模型回复，但仍会收集功能采用率、活跃用户数等常规使用模式。"
 };
 
   const coreWords = {
@@ -9476,6 +9686,12 @@ if (!isRemoteWindow) {
       .replace(/(\d+)\s*s(?:ec(?:ond)?s?)?\b/gi, '$1 秒 ')
       .replace(/\s+/g, ' ')
       .trim();
+  }
+
+  function formatLimitDurationCn(str) {
+    const raw = String(str || '').trim();
+    if (/^less than a minute$/i.test(raw)) return '不到 1 分钟';
+    return formatDurationCn(raw.replace(/,\s*/g, ' '));
   }
 
   // 自动化摘要由客户端按英文星期和 12 小时制拼接。只转换显示格式，不换算时区。
@@ -9792,7 +10008,12 @@ if (!isRemoteWindow) {
     '远程': 'remote', '远程控制': 'remote', '电脑': 'computer', '计算机': 'computer', '桌面': 'computer',
     '智能体': 'agent', '表情': 'emotes', '像素': 'emotes', '编排器': 'orchestrator',
     '账户': 'account', '账号': 'account', '方案': 'plan', '订阅': 'plan', '企业': 'enterprise',
-    '语言': 'language', '实验': 'labs', '排队': 'queued', '自动运行': 'auto',
+    '语言': 'language', '显示语言': 'display language', '界面语言': 'display language',
+    '回复语言': 'response language', '回答语言': 'response language',
+    '记忆': 'memory', '已保存的记忆': 'saved memories', '管理记忆': 'memory',
+    '通知角标': 'notification badge', '未读角标': 'notification badge',
+    '通知徽章': 'notification badge', '未读徽章': 'notification badge', '云端对话': 'cloud conversations',
+    '实验': 'labs', '排队': 'queued', '自动运行': 'auto',
     '对比度': 'contrast', '高对比度': 'high contrast', '配色': 'color', '界面布局': 'layout',
     '设备名称': 'device name', '二维码': 'qr code', '休眠': 'sleep', '版本': 'version',
     '环境变量': 'environment variables', '网络密钥': 'network secrets', '凭据': 'credentials',
@@ -12004,6 +12225,15 @@ if (!isRemoteWindow) {
             cacheSet(trimmed, fixed);
             return replaceTrimmed(text, trimmed, fixed);
           }
+      if ((_rx = /^Select workspace, current: (.+)$/i.exec(trimmed))) {
+            const fixed = ((_m, v) => {
+              if (v === 'No Workspace') return '选择工作区，当前：无工作区';
+              if (v === 'New Workspace') return '选择工作区，当前：新建工作区';
+              return '选择工作区，当前：' + v;
+            }).apply(null, _rx);
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
     }],
     [["where"], (trimmed, text) => {
       let _rx;
@@ -12395,7 +12625,12 @@ if (!isRemoteWindow) {
     }],
     [["connecting"], (trimmed, text) => {
       let _rx;
-      if ((_rx = /^Connecting to\s+(?!the\s+live\s+preview\b|language\s+server\b)(.+?)[.…]*$/i.exec(trimmed))) {
+      if ((_rx = /^Connecting to your cloud conversations(\.{3}|…)?$/i.exec(trimmed))) {
+            const fixed = '正在连接到您的云端对话' + (_rx[1] === '...' ? '...' : '…');
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
+      if ((_rx = /^Connecting to\s+(?!the\s+live\s+preview\b|language\s+server\b|your\s+cloud\s+conversations\b|terminal\b)(.+?)[.…]*$/i.exec(trimmed))) {
             const fixed = applyAnchoredMatch(_rx, '正在连接到 $1…');
             cacheSet(trimmed, fixed);
             return replaceTrimmed(text, trimmed, fixed);
@@ -15572,6 +15807,11 @@ if (!isRemoteWindow) {
           }
     }],
     [["managed"], (trimmed, text) => {
+      if (/^Managed by the Memory plugin\. Disable the plugin to turn off or switch to built-in Memory\.?$/.test(trimmed)) {
+            const fixed = '由“记忆”插件管理。请停用该插件以关闭此功能或切换到内置记忆。';
+            cacheSet(trimmed, fixed);
+            return replaceTrimmed(text, trimmed, fixed);
+          }
       if (/^Managed by ([^\r\n]{1,80}[^.\r\n\s])(\.)?$/.test(trimmed)) {
             const lowerExact = lowerDictionary.get(trimmed.replace(/\.$/, '').toLowerCase());
             if (lowerExact !== undefined) {
@@ -15581,9 +15821,10 @@ if (!isRemoteWindow) {
             }
             const m = trimmed.match(/^Managed by ([^\r\n]{1,80}[^.\r\n\s])(\.)?$/);
             const who = m[1];
-            if (!/^(?:Terraform|Kubernetes|systemd|Docker|Helm|Ansible|Chef|Puppet|npm|yarn|pnpm|pip|cargo|brew)$/i.test(who)) {
+            if (!/[.!?]\s/.test(who) && !/^(?:Terraform|Kubernetes|systemd|Docker|Helm|Ansible|Chef|Puppet|npm|yarn|pnpm|pip|cargo|brew)$/i.test(who)) {
               const whoLow = who.toLowerCase();
               const mByPlugin = /^plugin\s+(.+)$/i.exec(who);
+              const mByTheKind = /^the\s+(.+?)\s+(plugin|automation)$/i.exec(who);
               const whoCn = whoLow === 'your organization'
                 ? '您的组织'
                 : (whoLow === 'plugin' || whoLow === 'a plugin')
@@ -15592,7 +15833,9 @@ if (!isRemoteWindow) {
                     ? '自动化'
                     : mByPlugin
                       ? '插件 ' + mByPlugin[1]
-                      : who;
+                      : mByTheKind
+                        ? (/automation/i.test(mByTheKind[2]) ? '自动化任务“' + mByTheKind[1] + '”' : '“' + mByTheKind[1] + '”插件')
+                        : who;
               const fixed = padCjk('由', whoCn, '管理') + (m[2] ? '。' : '');
               cacheSet(trimmed, fixed);
               return replaceTrimmed(text, trimmed, fixed);
@@ -17421,7 +17664,23 @@ if (!isRemoteWindow) {
         return replaceTrimmed(text, trimmed, fixed);
       }
       if ((_rx = /^Could not apply the selected permissions:\s*([^\r\n]{1,200})$/.exec(trimmed))) {
-        const fixed = '无法应用所选权限：' + _rx[1];
+        const rawReason = _rx[1].trim();
+        const reasonLow = rawReason.toLowerCase();
+        const knownReasonMap = {
+          'remote computer permissions are unavailable': '远程电脑权限不可用',
+          'organization permission policy is unavailable': '组织权限策略不可用'
+        };
+        const reasonCn = knownReasonMap[reasonLow] ||
+          (Object.prototype.hasOwnProperty.call(dictionary, rawReason) ? dictionary[rawReason] : null) ||
+          lowerDictionary.get(reasonLow) ||
+          remotePermissionReason(rawReason) ||
+          rawReason;
+        const fixed = '无法应用所选权限：' + reasonCn;
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Could not add marketplace:\s*([^\r\n]{1,200})$/.exec(trimmed))) {
+        const fixed = '无法添加' + (dictionary['Marketplace'] || '扩展市场') + '：' + _rx[1];
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
@@ -18570,7 +18829,10 @@ if (!isRemoteWindow) {
         return replaceTrimmed(text, trimmed, fixed);
       }
       if ((_rx = /^Cost summary:\s*([^\r\n]{1,200})$/.exec(trimmed))) {
-        const fixed = '费用摘要：' + _rx[1];
+        const parts = _rx[1].split(' · ').map(part =>
+          /^(?:Turn|Tot): \d+(?:\.\d+)?[KM]?\/\d+(?:\.\d+)?[KM]?(?: \$\d+(?:\.\d+)?)?$/.test(part)
+            ? translateString(part) : part);
+        const fixed = '费用摘要：' + parts.join(' · ');
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
@@ -18713,7 +18975,7 @@ if (!isRemoteWindow) {
       const len = trimmed.length;
       if (len < 8 || len > 200) return;
       const lastCh = trimmed.charCodeAt(len - 1);
-      if (lastCh !== 46 && lastCh !== 41 && lastCh !== 100 && lastCh !== 101) return;
+      if (lastCh !== 46 && lastCh !== 41 && lastCh !== 100 && lastCh !== 101 && lastCh !== 114) return;
       let _rx;
       if (lastCh === 46 && trimmed.includes("can't be controlled by Computer Use.")) {
         if ((_rx = /^([^\r\n]{1,60}) can't be controlled by Computer Use\. Browser Use is disabled by your organization's administrator\.$/.exec(trimmed))) {
@@ -18744,6 +19006,255 @@ if (!isRemoteWindow) {
       }
       if ((lastCh === 100 || lastCh === 101) && (trimmed.endsWith(', completed') || trimmed.endsWith(', live')) && !/[\u4e00-\u9fff]/.test(trimmed) && (_rx = /^([^,.\r\n]{1,60}), (completed|live)$/.exec(trimmed))) {
         const fixed = _rx[1] + (_rx[2] === 'completed' ? '，已完成' : '，实时');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if (lastCh === 114 && trimmed.endsWith(' color picker') && !/[\u4e00-\u9fff]/.test(trimmed) && (_rx = /^([^\r\n]{1,60}) color picker$/.exec(trimmed))) {
+        const field = _rx[1].trim();
+        const translatedField = Object.prototype.hasOwnProperty.call(dictionary, field) ? dictionary[field] : field;
+        const fixed = translatedField + '颜色选择器';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["open"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Open image preview (\d+) of (\d+), ([^\r\n]{1,120}), (\d+) more$/.exec(trimmed))) {
+        const fixed = '打开第 ' + _rx[1] + ' 个图片预览（共 ' + _rx[2] + ' 个），“' + _rx[3] + '”，还有 ' + _rx[4] + ' 个';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Open image preview (\d+) of (\d+), (\d+) more$/.exec(trimmed))) {
+        const fixed = '打开第 ' + _rx[1] + ' 个图片预览（共 ' + _rx[2] + ' 个），还有 ' + _rx[3] + ' 个';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Open image preview (\d+) of (\d+), ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '打开第 ' + _rx[1] + ' 个图片预览（共 ' + _rx[2] + ' 个），“' + _rx[3] + '”';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Open image preview (\d+) of (\d+)$/.exec(trimmed))) {
+        const fixed = '打开第 ' + _rx[1] + ' 个图片预览（共 ' + _rx[2] + ' 个）';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Open video preview (\d+) of (\d+), ([^\r\n]{1,120}), (\d+) more$/.exec(trimmed))) {
+        const fixed = '打开第 ' + _rx[1] + ' 个视频预览（共 ' + _rx[2] + ' 个），“' + _rx[3] + '”，还有 ' + _rx[4] + ' 个';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Open video preview (\d+) of (\d+), (\d+) more$/.exec(trimmed))) {
+        const fixed = '打开第 ' + _rx[1] + ' 个视频预览（共 ' + _rx[2] + ' 个），还有 ' + _rx[3] + ' 个';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Open video preview (\d+) of (\d+), ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '打开第 ' + _rx[1] + ' 个视频预览（共 ' + _rx[2] + ' 个），“' + _rx[3] + '”';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Open video preview (\d+) of (\d+)$/.exec(trimmed))) {
+        const fixed = '打开第 ' + _rx[1] + ' 个视频预览（共 ' + _rx[2] + ' 个）';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Open ([^\r\n]{1,300})\?\s+Terminal hyperlinks can point to a different address than the displayed text\.$/.exec(trimmed))) {
+        const fixed = '要打开 ' + _rx[1] + ' 吗？\n\n终端超链接可能会指向与显示文本不同的地址。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["view"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^View video attachment (\d+)$/.exec(trimmed))) {
+        const fixed = '查看视频附件 ' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^View (\d+) comments?$/.exec(trimmed))) {
+        const fixed = '查看 ' + _rx[1] + ' 条评论';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^View all (\d+) comments?$/.exec(trimmed))) {
+        const fixed = '查看全部 ' + _rx[1] + ' 条评论';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["delete"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Delete side question: ([^\r\n]{1,160})$/.exec(trimmed))) {
+        const fixed = '删除分支问题：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["authenticated"], (trimmed, text) => {
+      let _rx;
+      if (!/[\u4e00-\u9fff]/.test(trimmed) && (_rx = /^Authenticated as ([^\r\n]{1,80})$/.exec(trimmed))) {
+        const fixed = '已以 ' + _rx[1] + ' 身份通过身份验证';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+    }],
+    [["imported", "loaded", "click", "this", "agent", "available", "allowed", "wildcard", "billing", "run", "detected", "point", "new", "up", "you", "your", "import", "authorize", "stop", "playback", "subagent", "comment", "__digit__", "image", "video", "audio"], (trimmed, text) => {
+      let _rx;
+      if ((_rx = /^Imported (\d+) items?\.$/.exec(trimmed))) {
+        const fixed = '已导入 ' + _rx[1] + ' 项内容。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Loaded (image|video|audio) from ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const kindMap = { image: '图片', video: '视频', audio: '音频' };
+        const fixed = '已从 ' + _rx[2] + ' 加载' + kindMap[_rx[1]];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Click to load (?:(image|video|audio) )?from ([^\r\n—]{1,120})(?: — "([^\r\n]{1,160})")?$/.exec(trimmed))) {
+        const kindMap = { image: '图片', video: '视频', audio: '音频' };
+        const actionCn = '点击从 ' + _rx[2].trim() + ' 加载' + (_rx[1] ? kindMap[_rx[1]] : '');
+        const fixed = _rx[3] ? actionCn + '：“' + _rx[3] + '”' : actionCn;
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(Image|Video|Audio): "([^\r\n]{1,160})"$/.exec(trimmed))) {
+        const kindMap = { Image: '图片', Video: '视频', Audio: '音频' };
+        const fixed = kindMap[_rx[1]] + '：“' + _rx[2] + '”';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^This (workspace|project) is managed by the ([^\r\n]{1,120}) automation and can only be deleted by deleting that automation\.$/.exec(trimmed))) {
+        const fixed = '此' + (_rx[1] === 'workspace' ? '工作区' : '项目') + '由自动化任务“' + _rx[2] + '”管理，只能通过删除该自动化任务来将其删除。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Agent note \(unverified\):\s*([^\r\n]{1,200})$/.exec(trimmed))) {
+        const fixed = '智能体备注（未验证）：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Available to your cloud conversations as ([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '可供您的云端对话使用（显示为“' + _rx[1] + '”）';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Allowed host "([^\r\n"]{1,160})" must be an exact DNS hostname \(for example, api\.example\.com\)\.$/.exec(trimmed))) {
+        const fixed = '允许的主机“' + _rx[1] + '”必须是确切的 DNS 主机名（例如 api.example.com）。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Wildcard host "([^\r\n"]{1,160})" is not supported\. Enter exact DNS hostnames \(for example, api\.example\.com\)\.$/.exec(trimmed))) {
+        const fixed = '不支持通配符主机“' + _rx[1] + '”。请输入确切的 DNS 主机名（例如 api.example.com）。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Billing is not enabled for your organization\. Please ask your administrator to review billing in the Gemini Admin Console at ([^\s\r\n]{1,200})\.$/.exec(trimmed))) {
+        const fixed = '您的组织尚未启用结算功能。请联系管理员前往 Gemini 管理控制台（' + _rx[1] + '）检查结算设置。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Run of "([^\r\n"]{1,120})" failed\.$/.exec(trimmed))) {
+        const fixed = '“' + _rx[1] + '”运行失败。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Detected setup that can be added to ([^\r\n]{1,60})$/.exec(trimmed))) {
+        const fixed = '可添加到 ' + _rx[1] + ' 的已检测配置';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Point at a ([^\r\n]{1,80}) on any HTTPS server, or at a git remote that contains one\.$/.exec(trimmed))) {
+        const fixed = '指定任何 HTTPS 服务器上的 ' + _rx[1] + ' 文件，或包含该文件的 Git 远程代码库。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^New (Remote|Cloud|Local|Personal Agents|Team Agents) Workspace$/i.exec(trimmed))) {
+        const low = _rx[1].toLowerCase();
+        const surfCn = low === 'local' ? '本地' : (SURFACE_MAP[low] || _rx[1]);
+        const fixed = '新建' + surfCn + '工作区';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Up to (\d+) characters \(for example, Dutch \(Nederlands\) or concise Formal Japanese\)\.$/.exec(trimmed))) {
+        const fixed = '最多 ' + _rx[1] + ' 个字符（例如，荷兰语 (Nederlands) 或简洁的正式日语）。';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^You have hit your 5-hour limit, it will refresh in ([^\r\n.]{1,80})\. If on a supported paid plan, you can use AI credits in the interim\.$/.exec(trimmed))) {
+        const durCn = formatLimitDurationCn(_rx[1]);
+        const fixed = '您已达到 5 小时限额，该限额' + padCjk('将在', durCn, '后刷新。如果您使用的是受支持的付费方案，在此期间可以使用 AI 点数。');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^You have hit your 5-hour limit, it will refresh in ([^\r\n.]{1,80})\. Contact your administrator for pay-as-you-go overages\.$/.exec(trimmed))) {
+        const durCn = formatLimitDurationCn(_rx[1]);
+        const fixed = '您已达到 5 小时限额，该限额' + padCjk('将在', durCn, '后刷新。如需使用随用随付超额用量，请联系您的管理员。');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^You have hit your 5-hour limit, so the weekly limit does not currently apply\. Your 5-hour limit will refresh in ([^\r\n.]{1,80})\.$/.exec(trimmed))) {
+        const durCn = formatLimitDurationCn(_rx[1]);
+        const fixed = '您已达到 5 小时限额，因此每周限额目前不适用。您的 5 小时限额' + padCjk('将在', durCn, '后刷新。');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^You have hit your weekly limit, it refreshes in ([^\r\n.]{1,80})\. Contact your administrator for pay-as-you-go overages\.$/.exec(trimmed))) {
+        const durCn = formatLimitDurationCn(_rx[1]);
+        const fixed = '您已达到每周限额，该限额' + padCjk('将在', durCn, '后刷新。如需使用随用随付超额用量，请联系您的管理员。');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Your daily limit refreshes in ([^\r\n.]{1,80})\.$/.exec(trimmed))) {
+        const durCn = formatLimitDurationCn(_rx[1]);
+        const fixed = '您的每日限额' + padCjk('将在', durCn, '后刷新。');
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Import from ([^\r\n.!?;]{1,60})$/.exec(trimmed)) &&
+          !/\b(?:another|other|your|this|that|a|an|the|file|files)\b/i.test(_rx[1])) {
+        const fixed = '从 ' + _rx[1] + ' 导入';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Authorize in ([^\r\n.!?;]{1,60})$/.exec(trimmed))) {
+        const fixed = '在 ' + _rx[1] + ' 中授权';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Stop all (\d+) items?$/.exec(trimmed))) {
+        const fixed = '停止全部 ' + _rx[1] + ' 项';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Playback speed (\d+(?:\.\d+)?)x$/i.exec(trimmed))) {
+        const fixed = '播放速度：' + _rx[1] + ' 倍';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Playback speed ([^\r\n]{1,40})$/.exec(trimmed))) {
+        const fixed = '播放速度：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Subagent:\s*([^\r\n]{1,120})$/.exec(trimmed))) {
+        const fixed = '子智能体：' + _rx[1];
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^Comment on ([^\r\n]{1,160})\. Open$/.exec(trimmed))) {
+        const fixed = '针对“' + _rx[1] + '”的评论。打开';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) comments on ([^\r\n]{1,160})\. Open$/.exec(trimmed))) {
+        const fixed = '针对“' + _rx[2] + '”的 ' + _rx[1] + ' 条评论。打开';
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
+      }
+      if ((_rx = /^(\d+) comments on ([^\r\n]{1,160})$/.exec(trimmed))) {
+        const fixed = '针对“' + _rx[2] + '”的 ' + _rx[1] + ' 条评论';
         cacheSet(trimmed, fixed);
         return replaceTrimmed(text, trimmed, fixed);
       }
@@ -19200,6 +19711,7 @@ if (!isRemoteWindow) {
     'select project', '选择项目',
     'select workspace', '选择工作区',
     'no project', '无项目',
+    'no workspace', '无工作区',
     'new workspace', '新建工作区',
     'unknown project', '未知项目',
     'unknown workspace', '未知工作区'
@@ -20253,16 +20765,21 @@ if (!isRemoteWindow) {
     return false;
   }
 
-  // 13) v2.41.1 新增用户内容与动态名称防误译（侧栏智能体悬浮卡片/话题、协调器卡片、选中智能体芯片、侧边提问/子智能体/运行组标题、二进制无预览文件名、MCP 商店/自定义服务器、插件作者与视图标题、命令/URL/Webview/LSP/Frontmatter 等）
+  // 13) v2.41.1 / v2.43.0 新增用户内容与动态名称防误译（侧栏智能体悬浮卡片/话题、上下文提供方悬浮卡片、协调器卡片、选中智能体芯片、侧边提问/子智能体/运行组标题、二进制无预览文件名、MCP 商店/自定义服务器/上下文胶囊、插件作者与视图标题、命令/URL/Webview/LSP/Frontmatter 等）
   const V241_PROTECTED_USER_TESTIDS = new Set([
     'sidebar-agent-hover-card-title',
     'sidebar-agent-hover-card-description',
+    'context-provider-hover-card-link',
+    'context-provider-hover-card-title',
+    'context-provider-hover-card-description',
     'coordinator-card-title',
     'coordinator-card-latest-line',
     'coordinator-hover-card-description',
     'side-question-tab-header-name',
     'side-question-followup-user',
+    'running-subagent-title',
     'running-group-title',
+    'mcp-app-context-group-pill',
     'plugin-detail-footer-author',
     'plugins-nav-show-item',
     'automation-name',
@@ -20294,6 +20811,33 @@ if (!isRemoteWindow) {
     'rc-pairing-code',
     'custom-mcp-server-url-readonly'
   ]);
+  // v2.43.0 深度用户内容容器（不限嵌套层级，完整保护 CSV/TSV 表格视口、PDF 可选文本层及行内产物评论引用/正文）
+  const PROTECTED_CONTENT_CONTAINER_TESTIDS = new Set([
+    'csv-scroll-viewport',
+    'pdf-text-layer',
+    'inline-artifact-comment-quote',
+    'inline-artifact-comment-body'
+  ]);
+  const SETTINGS_FULLSCREEN_CRUMB_OWNERS = new Set([
+    'project', 'projects', '项目',
+    'workspace', 'workspaces', '工作区'
+  ]);
+  const USER_STEP_CARVED_OUT_TESTIDS = new Set([
+    'queued-decorators',
+    'user-message-actions',
+    'inline-artifact-comment-header',
+    'inline-artifact-comment-view-all'
+  ]);
+  function isBuiltinMarketplaceLabel(txt) {
+    return txt === 'All marketplaces' ||
+      txt === 'Built-in marketplace' ||
+      txt === dictionary['All marketplaces'] ||
+      txt === dictionary['Built-in marketplace'] ||
+      txt === '所有扩展市场' ||
+      txt === '内置扩展市场' ||
+      txt === '所有插件市场' ||
+      txt === '内置插件市场';
+  }
   const SUBAGENT_LABEL_WHITELIST = new Set(['subagent', '子智能体']);
   const PLUGIN_VIEW_TITLE_WHITELIST = new Set(['apps', '应用']);
   const UNNAMED_MCP_SERVER_WHITELIST = new Set(['unnamed mcp server', '未命名的 mcp 服务器']);
@@ -20317,6 +20861,7 @@ if (!isRemoteWindow) {
     'chat-credential-card-action',
     'chat-credential-card-scope',
     'chat-automation-card-enable',
+    'chat-automation-card-enabled',
     'chat-automation-card-open'
   ]);
   const MARKDOWN_CARVED_OUT_SELECTOR = Array.from(MARKDOWN_CARVED_OUT_TESTIDS)
@@ -20349,6 +20894,70 @@ if (!isRemoteWindow) {
     if (!cur || cur.nodeType !== Node.ELEMENT_NODE) return false;
     const tag = preTag !== undefined ? preTag : (cur.tagName || '').toUpperCase();
     const tid = preTid !== undefined ? preTid : (cur.getAttribute ? (cur.getAttribute('data-testid') || '') : '');
+
+    // 2.43：保护 MCP 上下文正文/浮层标题、自定义市场元数据与切换器、全屏设置项目/工作区面包屑、产物评论标题、命令目标环境名及行内音视频文件名。
+    if (!tid && (tag === 'DIV' || tag === 'SPAN') && cur.classList) {
+      const cls = cur.classList;
+      if (tag === 'DIV' && cls.contains('min-w-0') && cls.contains('flex-1') &&
+          cur.parentElement?.getAttribute?.('data-testid') === 'mcp-app-context-group-item') return true;
+      if (tag === 'DIV' && cls.contains('border-b') &&
+          cur.nextElementSibling?.firstElementChild?.getAttribute?.('data-testid') === 'mcp-app-context-group-item') return true;
+      const name = cls.contains('truncate') && cls.contains('font-medium') && cls.contains('text-foreground');
+      const description = tag === 'DIV' && cls.contains('text-sm') && cls.contains('text-secondary-foreground');
+      if (name || description) {
+        const box = cur.parentElement;
+        const info = tag === 'SPAN' ? box?.parentElement : box;
+        const row = info?.parentElement?.getAttribute?.('data-testid') || '';
+        if (row === 'add-marketplace-preview' && tag === 'DIV') return true;
+        if (row.startsWith('manage-marketplace-row-') && row !== 'manage-marketplace-row-default' &&
+            (description || (tag === 'SPAN' && box.firstElementChild === cur))) return true;
+      }
+      if (tag === 'DIV' && cls.contains('truncate') && cls.contains('text-muted-foreground') &&
+          cur.parentElement?.getAttribute?.('data-testid') === 'inline-video-player') {
+        const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim().toLowerCase();
+        if (txt && txt !== 'generated media' && txt !== '生成的媒体') return true;
+      }
+      if (tag === 'SPAN') {
+        const parentTid = cur.parentElement?.getAttribute?.('data-testid') || '';
+        const grandParentTid = cur.parentElement?.parentElement?.getAttribute?.('data-testid') || '';
+        if (cls.contains('truncate')) {
+          if (parentTid === 'inline-artifact-comment-header' || grandParentTid === 'inline-artifact-comment-header') return true;
+          if (parentTid === 'run-command-target-badge') return true;
+          if (grandParentTid === 'inline-audio-player' &&
+              (cur.parentElement?.tagName || '').toUpperCase() === 'DIV') {
+            const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim().toLowerCase();
+            if (txt && txt !== 'generated media' && txt !== '生成的媒体') return true;
+          }
+          if (parentTid === 'marketplace-switcher') {
+            const txt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim();
+            if (txt && !isBuiltinMarketplaceLabel(txt)) return true;
+          }
+          if (grandParentTid.startsWith('marketplace-switcher-option-') &&
+              grandParentTid !== 'marketplace-switcher-option-default' &&
+              grandParentTid !== 'marketplace-switcher-option-all') return true;
+        }
+        if (parentTid === 'settings-fullscreen-breadcrumbs' && !isFontIconElement(cur)) {
+          const kids = cur.parentElement.childNodes || [];
+          let firstCrumb = null;
+          let crumbIndex = -1;
+          for (let i = 0; i < kids.length; i++) {
+            const ch = kids[i];
+            if (!ch || ch.nodeType !== Node.ELEMENT_NODE) continue;
+            if ((ch.tagName || '').toUpperCase() !== 'SPAN' || isFontIconElement(ch)) continue;
+            crumbIndex++;
+            if (crumbIndex === 0) firstCrumb = ch;
+            if (ch === cur) break;
+          }
+          if (crumbIndex === 1 && firstCrumb) {
+            const firstTxt = (readDirectSingleText(firstCrumb) || readElementLabelWithoutIcons(firstCrumb)).trim().toLowerCase();
+            if (SETTINGS_FULLSCREEN_CRUMB_OWNERS.has(firstTxt)) {
+              const selfTxt = (readDirectSingleText(cur) || readElementLabelWithoutIcons(cur)).trim().toLowerCase();
+              if (selfTxt && !PROJECT_PLACEHOLDER_LABELS.has(selfTxt)) return true;
+            }
+          }
+        }
+      }
+    }
 
     // 删除确认首段的 strong 是用户命名的服务器或技能。下方不可撤销警告也用 strong。
     if (tag === 'STRONG' && !tid) {
@@ -20496,7 +21105,11 @@ if (!isRemoteWindow) {
     'markdown-code-block-preview',
     'automation-instructions-markdown',
     'chat-credential-card-hosts',
-    'user-message-content'
+    'user-message-content',
+    'csv-scroll-viewport',
+    'pdf-text-layer',
+    'inline-artifact-comment-quote',
+    'inline-artifact-comment-body'
   ]);
 
   function isMarkdownCarveOutBlockerEl(el) {
@@ -20693,7 +21306,7 @@ if (!isRemoteWindow) {
     }
     if (cur.getAttribute) {
       const tid = preTid !== undefined ? preTid : (cur.getAttribute('data-testid') || '');
-      if (tid === 'user-message-content') return true;
+      if (tid === 'user-message-content' || (tid && PROTECTED_CONTENT_CONTAINER_TESTIDS.has(tid))) return true;
       const role = cur.getAttribute('role');
       if (role === 'textbox' || role === 'code') return true;
       if (
@@ -20834,7 +21447,7 @@ if (!isRemoteWindow) {
     const projectHeaderMachine = tid === 'project-header-machine' ? el : pCtx.projectHeaderMachine;
     const menuOptionLabel = tid === 'menu-option-label' ? el : pCtx.menuOptionLabel;
     const thinkingTrigger = (tag === 'BUTTON' && tid === 'thinking-collapsible-trigger') ? el : pCtx.thinkingTrigger;
-    const userActionDecorator = (tid === 'queued-decorators' || tid === 'user-message-actions') ? el : pCtx.userActionDecorator;
+    const userActionDecorator = (tid && USER_STEP_CARVED_OUT_TESTIDS.has(tid)) ? el : pCtx.userActionDecorator;
     const inUserMsgContent = tid === 'user-message-content' || pCtx.inUserMsgContent;
 
     const inUiMarkdownChrome = Boolean(pCtx.inUiMarkdownChrome || (tid && UI_MARKDOWN_CHROME_TESTIDS.has(tid)));
@@ -21108,8 +21721,23 @@ if (!isRemoteWindow) {
       return false;
     }
 
-    // 排队发送控制栏与用户消息操作栏（且自身及内部未嵌套编辑器/正文/代码块）：放行汉化
-    const isUserActionDecorator = element.closest && element.closest('[data-testid="queued-decorators"], [data-testid="user-message-actions"]');
+    // 排队发送控制栏、用户消息操作栏与行内产物评论头/查看全部按钮（且自身及内部未嵌套编辑器/正文/代码块）：放行汉化
+    let isUserActionDecorator = null;
+    if (element.closest) {
+      isUserActionDecorator = element.closest('[data-testid="queued-decorators"], [data-testid="user-message-actions"], [data-testid="inline-artifact-comment-header"], [data-testid="inline-artifact-comment-view-all"]');
+    } else {
+      let uCur = element;
+      let uHop = 0;
+      while (uCur && uCur !== document.body && uHop < 8) {
+        const uTid = uCur.getAttribute ? (uCur.getAttribute('data-testid') || '') : '';
+        if (uTid && USER_STEP_CARVED_OUT_TESTIDS.has(uTid)) {
+          isUserActionDecorator = uCur;
+          break;
+        }
+        uCur = uCur.parentElement;
+        uHop++;
+      }
+    }
     if (isUserActionDecorator && !(element.closest && element.closest('[data-testid="user-message-content"]'))) {
       let innerProtected = false;
       let dCur = element;
@@ -22090,10 +22718,151 @@ if (!isRemoteWindow) {
     return id === 'computer-live-final-open-app' || id === 'computer-live-final-lightbox-open-app';
   }
 
+  // 2.43：同一个锁定原因会用于权限按钮和独立的悬浮提示。静态项交给原词典。
+  function remotePermissionReason(value) {
+    if (Object.prototype.hasOwnProperty.call(dictionary, value)) return null;
+    const m = /^(?:Loading ([^\r\n]+) permissions…|([^\r\n]+) permissions are unavailable|Change permissions on ([^\r\n]+))$/.exec(value);
+    if (!m) return null;
+    const name = m[1] || m[2] || m[3];
+    if (/^(?:the )?remote computer$/i.test(name)) return null;
+    if (m[1]) return '正在加载“' + name + '”的权限…';
+    return m[2] ? '“' + name + '”的权限不可用' : '在“' + name + '”上更改权限';
+  }
+
+  function computerTaskStatus(value) {
+    const task = /^(Starting|Started) (.+)$/.exec(value);
+    // Computer Use 和 Browser Use 继续使用旧版内置译名。
+    if (!task || task[2] === 'Computer Use' || task[2] === 'Browser Use') return null;
+    return (task[1] === 'Starting' ? '正在启动 ' : '已启动 ') + task[2];
+  }
+
+  function scopedButtonLabel(el, value) {
+    if (el.tagName !== 'BUTTON') return null;
+    const id = el.getAttribute('data-testid');
+    if (id === 'marketplace-switcher' && value.startsWith('Marketplace: ')) {
+      return (dictionary['Marketplace'] || '扩展市场') + '：' + marketplaceName(value.slice('Marketplace: '.length));
+    }
+    if (id === 'project-selector-trigger' && value.startsWith('Select workspace, current: ')) {
+      const rest = value.slice('Select workspace, current: '.length);
+      if (rest === 'No Workspace') return '选择工作区，当前：无工作区';
+      if (rest === 'New Workspace') return '选择工作区，当前：新建工作区';
+      const name = readElementLabelWithoutIcons(el).trim();
+      // 用可见名称确定徽章的边界，保留工作区名称自身的括号。
+      return '选择工作区，当前：' + (name && rest.startsWith(name + ' (') && rest.endsWith(')')
+        ? name + '（' + rest.slice(name.length + 2, -1) + '）' : rest);
+    }
+    if (id === 'permissions-selector-trigger' && el.getAttribute('aria-disabled') === 'true') {
+      const preset = /^Agent permissions preset: ([^,\r\n]+), (.+)$/.exec(value);
+      const reason = preset && remotePermissionReason(preset[2]);
+      if (reason) return '智能体权限预设：' + (lowerDictionary.get(preset[1].toLowerCase()) || preset[1]) + '，' + reason;
+    }
+    if (id === 'computer-subagent-open-live' && value.endsWith(', Watch live')) {
+      const status = computerTaskStatus(value.slice(0, -', Watch live'.length));
+      if (status) return status + '，实时观看';
+    }
+    if (id === 'model-selector-trigger' || el.hasAttribute?.('data-model-selected')) {
+      const count = /^(Select model, current: |Model: )((?:[3-9]|\d{2,}) models selected)$/.exec(value);
+      if (count && count[2] === el.getAttribute('data-model-label')) {
+        return (count[1] === 'Model: ' ? '模型：' : '选择模型，当前：') + translateString(count[2]);
+      }
+    }
+    if (id === 'inline-artifact-comment-header') {
+      const single = /^Comment on ([^\r\n]{1,160})\. Open$/.exec(value);
+      if (single) return '针对“' + single[1] + '”的评论。打开';
+      const multi = /^(\d+) comments on ([^\r\n]{1,160})\. Open$/.exec(value);
+      if (multi) return '针对“' + multi[2] + '”的 ' + multi[1] + ' 条评论。打开';
+    }
+    return null;
+  }
+
+  function marketplaceName(value) {
+    if (value === 'All marketplaces') return dictionary[value] || '所有扩展市场';
+    if (value === 'Built-in marketplace') return dictionary[value] || '内置扩展市场';
+    return value;
+  }
+
+  function marketplaceStatus(value) {
+    const sep = ' · Maintained by ';
+    const index = value.indexOf(sep);
+    const status = index < 0 ? value : value.slice(0, index);
+    const owner = index < 0 ? '' : ' · 由 ' + value.slice(index + sep.length) + ' 维护';
+    if (status === 'Not synced yet') return '尚未同步' + owner;
+    const m = /^(?:(\d[\d,]*) (?:plugins?|个插件)(?: · Synced ([^·\r\n]+))?|Synced ([^·\r\n]+))$/.exec(status);
+    if (!m) return null;
+    const count = m[1] ? m[1] + ' 个插件' : '';
+    const time = m[2] || m[3];
+    if (!time) return count + owner;
+    const age = /^(\d+) (minute|hour|day|week|month|year)s? ago$/.exec(time);
+    const when = age
+      ? age[1] + ' ' + ({ minute: '分钟', hour: '小时', day: '天', week: '周', month: '个月', year: '年' })[age[2]] + '前'
+      : ({ __proto__: null, now: '刚刚', yesterday: '昨天', 'last week': '上周', 'last month': '上个月', 'last year': '去年' })[time];
+    return when ? (count ? count + ' · ' : '') + '上次同步：' + when + owner : null;
+  }
+
   // 仅处理有明确界面标识的短词和名称插值，避免将用户的应用名、工具名等再次查词。
   function translateScopedText(el, value) {
     if (!el) return null;
+    // Memory 也可能是文件夹、项目或对话标题。仅处理设置区，保留输入框中的 /memory 草稿。
+    if (value === 'Memory') {
+      if (el.tagName === 'H3' && el.parentElement?.parentElement?.parentElement?.nextElementSibling?.getAttribute?.('id') === 'memory') {
+        return '记忆';
+      }
+      if (hasAncestorTestIdWithin(el, id => id === 'settings-memory-toggle-row', 8)) return '记忆';
+    }
+    if (value === 'Revert' || value === 'Enabled') {
+      const id = value === 'Revert' ? 'auto-locale-butter-bar-revert' : 'chat-automation-card-enabled';
+      if (el.getAttribute?.('data-testid') === id || hasAncestorTestIdWithin(el, t => t === id, 3)) {
+        return value === 'Revert' ? '还原' : '已启用';
+      }
+    }
+    if (el.classList?.contains('compact-tooltip') && el.getAttribute?.('role') === 'tooltip') {
+      const reason = remotePermissionReason(value);
+      if (reason) {
+        // CompactTooltip 通过 portal 渲染，aria-describedby 可能晚于提示正文挂载。
+        const buttons = el.ownerDocument?.querySelectorAll?.('button[data-testid="permissions-selector-trigger"][aria-disabled="true"]');
+        for (const button of buttons || []) {
+          const ids = button.getAttribute('aria-describedby');
+          const label = button.getAttribute('aria-label') || '';
+          if (ids ? ids.split(/\s+/).includes(el.getAttribute('id'))
+                  : button.matches?.(':hover, :focus-visible') &&
+                    (label.endsWith(', ' + value) || label.endsWith('，' + reason))) return reason;
+        }
+      }
+    }
+    if (value.startsWith('Always allow ') && hasAncestorTestIdWithin(el, (id, button) =>
+        id === 'computer-app-policy-always' && button.tagName === 'BUTTON' && hasAttr(button, 'data-decision-row'), 3)) {
+      return '始终允许 ' + value.slice('Always allow '.length);
+    }
+    if (el.tagName === 'DIV' && (value.includes('Synced ') || value.includes(' · Maintained by ')) &&
+        el.classList?.contains('text-muted-foreground') &&
+        hasAncestorTestIdWithin(el, id => id === 'add-marketplace-preview' || id.startsWith('manage-marketplace-row-'), 2)) {
+      return marketplaceStatus(value);
+    }
+    if (value.startsWith('Display language was automatically set to ') &&
+        hasAncestorTestIdWithin(el, id => id === 'auto-locale-butter-bar', 2)) {
+      const locale = /^Display language was automatically set to (.+) based on your system settings\.$/.exec(value);
+      if (locale) return '已根据您的系统设置将显示语言自动设为“' + locale[1] + '”。';
+    }
     if (el.tagName === 'P') {
+      if (value.endsWith(' has not synced yet. Its plugins show up here once it has.') &&
+          hasAncestorTestIdWithin(el, id => id === 'marketplace-unsynced', 2)) {
+        const name = value.slice(0, -' has not synced yet. Its plugins show up here once it has.'.length);
+        return padCjk('', name, '尚未同步。同步后，其中的插件会显示在此处。');
+      }
+      if (value.startsWith('Choose what to bring over from ') &&
+          hasAncestorTestIdWithin(el, id => id === 'settings-import-modal', 8)) {
+        const app = /^Choose what to bring over from (.+)\. Your existing setup won't be affected\.$/.exec(value);
+        if (app) return '请选择要从 ' + app[1] + ' 导入的内容。您现有的配置不会受到影响。';
+      }
+      if (value.includes('插件. Disabling or removing the bundle') && el.classList?.contains('text-sm') &&
+          hasAncestorTestIdWithin(el, id => id === 'bundle-detail', 8)) {
+        return translateString(value.replace(/^(\d+) 个插件\./, '$1 plugins.'));
+      }
+      if (value.includes('Managed by your organization.') && el.classList?.contains('text-sm') &&
+          hasAncestorTestIdWithin(el, id => id === 'bundle-detail', 8)) {
+        const bundle = /^(\d[\d,]*) (?:plugins?|个插件)\. Managed by your organization\.( Disabling the bundle turns off its plugins\.)?$/.exec(value);
+        if (bundle) return bundle[1] + ' 个插件。由您的组织管理。' + (bundle[2] ? '停用此组合包会同时停用其中的插件。' : '');
+      }
       if (el.getAttribute?.('data-testid') === 'automation-instructions-reads' && value.startsWith('Reads ')) {
         const sources = value.slice(6).replace(/, read-only$/, '（只读）');
         return '读取 ' + sources;
@@ -22126,6 +22895,25 @@ if (!isRemoteWindow) {
         return value.slice(0, -', read-only'.length) + '（只读）';
       }
       const tid = el.getAttribute?.('data-testid');
+      if (el.classList?.contains('truncate')) {
+        if (el.parentElement?.getAttribute?.('data-testid') === 'marketplace-switcher') return marketplaceName(value);
+        const option = el.parentElement?.parentElement?.getAttribute?.('data-testid');
+        if (option?.startsWith('marketplace-switcher-option-') &&
+            option !== 'marketplace-switcher-option-default' && option !== 'marketplace-switcher-option-all') return value;
+      }
+      if (hasAncestorTestIdWithin(el, id => id === 'inline-artifact-comment-header', 2)) {
+        if (value === 'Comment on') return '评论于';
+        const mCommentPrefix = /^(\d+) comments on$/.exec(value);
+        if (mCommentPrefix) return mCommentPrefix[1] + ' 条评论于';
+      }
+      if (tid === 'computer-subagent-label') return computerTaskStatus(value);
+      if (value.endsWith(')')) {
+        const category = /^(Tools & setup|Chat sessions|MCP servers|Prompts) \((\d+|\d{1,3}(?:,\d{3})+)\)$/.exec(value);
+        if (category && hasAncestorTestIdWithin(el, id => id.startsWith('settings-import-category-option-'), 6)) {
+          const labels = { 'Tools & setup': '工具与配置', 'Chat sessions': '聊天会话', 'MCP servers': 'MCP 服务器', Prompts: '提示词' };
+          return labels[category[1]] + '（' + category[2] + '）';
+        }
+      }
       if (tid === 'automation-next-run' || tid === 'automation-last-run-error' ||
           el.parentElement?.getAttribute?.('data-testid') === 'automation-last-run') {
         return formatRunTimestamp(value);
@@ -22155,6 +22943,13 @@ if (!isRemoteWindow) {
     if (el.tagName === 'SPAN' && el.parentElement?.getAttribute?.('data-testid') === 'worked-for-collapsible') {
       const elapsed = /^(?:Worked for|已工作|处理用时) (\d+[dhms](?: \d+[hms]){0,2})$/.exec(value);
       if (elapsed) return '总耗时 ' + formatDurationCn(elapsed[1]);
+    }
+    // Amber 也可能是人名，仅翻译通知角标颜色切换按钮。
+    if (el.tagName === 'BUTTON' && el.parentElement?.getAttribute?.('data-slot') === 'toggle-group' &&
+        hasAncestorTestIdWithin(el, t => t === 'sidebar-notification-badge-color-setting-row', 6)) {
+      if (value === 'Red') return '红色';
+      if (value === 'Amber') return '琥珀色';
+      if (value === 'Subtle') return '柔和';
     }
     if (value === 'Yes' && (el.getAttribute?.('data-testid') === 'home-migrate-card-yes' ||
         hasAncestorTestIdWithin(el, t => t === 'home-migrate-card-yes', 2))) return '前往导入';
@@ -22263,7 +23058,7 @@ if (!isRemoteWindow) {
     ) {
       return true;
     }
-    if (tid === 'user-message-content') return true;
+    if (tid === 'user-message-content' || (tid && PROTECTED_CONTENT_CONTAINER_TESTIDS.has(tid))) return true;
     if (cur.getAttribute && (cur.getAttribute('role') === 'code' || hasCodeMarker(cur))) {
       return true;
     }
@@ -22331,6 +23126,7 @@ if (!isRemoteWindow) {
     const upperTag = (node.tagName || '').toUpperCase();
     const role = node.getAttribute('role');
     const testId = node.getAttribute('data-testid');
+    const scoped = scopedButtonLabel(node, trimmed);
     let eligible = false;
     let isComposerSurface = false;
     let isSelfSkippedControl = false;
@@ -22339,9 +23135,10 @@ if (!isRemoteWindow) {
       isComposerSurface = eligible && isEditableSurface(node);
     } else if (VOICE_BUTTON_ARIA_ALLOWED.has(trimmed)) {
       eligible = upperTag === 'BUTTON';
-    } else if (upperTag === 'BUTTON' && testId === 'project-selector-trigger' && trimmed.startsWith('Select project, current: ')) {
+    } else if (scoped !== null ||
+        (upperTag === 'BUTTON' && testId === 'project-selector-trigger' && trimmed.startsWith('Select project, current: '))) {
       eligible = true;
-      isSelfSkippedControl = true;
+      isSelfSkippedControl = testId === 'project-selector-trigger';
     } else if (upperTag === 'SVG' && role === 'img' && trimmed === 'Remote Control link') {
       eligible = true;
       isSelfSkippedControl = true;
@@ -22357,7 +23154,7 @@ if (!isRemoteWindow) {
     } else if (!skipAncestorCheck && isProtectedFromComposerLabel(node)) {
       return;
     }
-    const translated = translateString(label);
+    const translated = scoped !== null ? replaceTrimmed(label, trimmed, scoped) : translateString(label);
     if (translated && translated !== label) {
       node.setAttribute('aria-label', translated);
     }
@@ -22418,10 +23215,38 @@ if (!isRemoteWindow) {
     walk(rootNode);
   }
 
+  const ARIA_EXACT_MEDIA_LABELS = {
+    'Pause video': '暂停视频',
+    'Play video': '播放视频',
+    'Mute video': '将视频静音',
+    'Unmute video': '取消视频静音',
+    'Pause audio': '暂停音频',
+    'Play audio': '播放音频',
+    'Mute audio': '将音频静音',
+    'Unmute audio': '取消音频静音',
+    'Toggle loop': '切换循环播放',
+    'Seek video': '跳转视频',
+    'Seek audio': '跳转音频',
+    'Open video': '打开视频',
+    'Open audio': '打开音频',
+    'Save audio': '保存音频',
+    'Expand video': '展开视频'
+  };
+
   // 仅限 aria-label 属性的插件/主题/市场动作标签（避免正文标题如 "Adding React Router" / "Details for my workflow" 被误译）
   function translateAriaActionLabel(text) {
     if (!text || typeof text !== 'string') return text;
     const trimmed = text.trim();
+    if (Object.prototype.hasOwnProperty.call(dictionary, trimmed)) {
+      return replaceTrimmed(text, trimmed, dictionary[trimmed]);
+    }
+    const lowerHit = lowerDictionary.get(trimmed.toLowerCase());
+    if (lowerHit !== undefined) {
+      return replaceTrimmed(text, trimmed, lowerHit);
+    }
+    if (Object.prototype.hasOwnProperty.call(ARIA_EXACT_MEDIA_LABELS, trimmed)) {
+      return replaceTrimmed(text, trimmed, ARIA_EXACT_MEDIA_LABELS[trimmed]);
+    }
     const mAria = trimmed.match(/^(Adding|Enabling|Apply|Applied)\s+([^\r\n]{1,80})$/);
     if (mAria) {
       const prefixMap = {
@@ -22568,7 +23393,7 @@ if (!isRemoteWindow) {
     }
     const mAriaDelSideQ = trimmed.match(/^Delete side question:\s*([^\r\n]{1,160})$/);
     if (mAriaDelSideQ) {
-      return replaceTrimmed(text, trimmed, '删除侧边提问：' + mAriaDelSideQ[1]);
+      return replaceTrimmed(text, trimmed, '删除分支问题：' + mAriaDelSideQ[1]);
     }
     const mAriaOpenSub = trimmed.match(/^Open ([^\r\n]{1,80}) (skill|panel)$/);
     if (mAriaOpenSub) {
@@ -22705,6 +23530,21 @@ if (!isRemoteWindow) {
         rememberAttrState(el, attrName, original);
         return;
       }
+      // 行内产物评论头按钮的 title 保留原始文档/产物标题，仅翻译外层评论数框架
+      if (testId === 'inline-artifact-comment-header') {
+        const mSingle = /^Comment on ([^\r\n]{1,160})$/.exec(original);
+        const mMulti = !mSingle && /^(\d+) comments on ([^\r\n]{1,160})$/.exec(original);
+        const fixedTitle = mSingle
+          ? '针对“' + mSingle[1] + '”的评论'
+          : (mMulti ? '针对“' + mMulti[2] + '”的 ' + mMulti[1] + ' 条评论' : original);
+        if (fixedTitle !== original) {
+          el.setAttribute(attrName, fixedTitle);
+          rememberAttrState(el, attrName, fixedTitle);
+        } else {
+          rememberAttrState(el, attrName, original);
+        }
+        return;
+      }
       // 侧栏智能体行 title 仅汉化末尾 (Disabled) 后缀，严格保留前置智能体名/身份
       if (testId.startsWith('sidebar-agent-row-')) {
         if (original.endsWith(' (Disabled)')) {
@@ -22719,6 +23559,17 @@ if (!isRemoteWindow) {
     }
     if (attrName === 'aria-label') {
       const testId = el.getAttribute('data-testid');
+      if (el.tagName === 'VIDEO' && hasAncestorTestIdWithin(el, t => t === 'inline-video-player', 3) &&
+          original !== 'Generated media' && original !== '生成的媒体') {
+        rememberAttrState(el, attrName, original);
+        return;
+      }
+      if (el.tagName === 'BUTTON' && testId === 'mcp-app-context-group-item-remove') {
+        const label = original.replace(/^Remove (?=[\s\S])/, '移除 ');
+        if (label !== original) el.setAttribute(attrName, label);
+        rememberAttrState(el, attrName, label);
+        return;
+      }
       if (el.tagName === 'INPUT' && testId === 'agent-remote-session-search-input' &&
           el.getAttribute('role') === 'searchbox') {
         // 只翻译控件的默认名称，调用方传入的搜索名称保留原文。
@@ -22780,7 +23631,8 @@ if (!isRemoteWindow) {
         return;
       }
     }
-    const scoped = attrName === 'title' && isFinalAppButton(el) ? translateScopedText(el, original) : null;
+    const scoped = attrName === 'aria-label' ? scopedButtonLabel(el, original)
+      : attrName === 'title' && isFinalAppButton(el) ? translateScopedText(el, original) : null;
     let translated = scoped ?? translateString(original);
     if (translated === original && attrName === 'aria-label') {
       translated = translateAriaActionLabel(original);
@@ -22806,7 +23658,7 @@ if (!isRemoteWindow) {
       if (!el || el.nodeType !== Node.ELEMENT_NODE || depth > 12) return;
       const tid = el.getAttribute ? el.getAttribute('data-testid') : null;
       if (tid === 'user-message-content') return;
-      if (tid === 'queued-decorators' || tid === 'user-message-actions') {
+      if (tid && USER_STEP_CARVED_OUT_TESTIDS.has(tid)) {
         translateNode(el);
         return;
       }

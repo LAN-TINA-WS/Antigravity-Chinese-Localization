@@ -951,6 +951,7 @@ electron_1.app.on('before-quit', async (event) => {
         mendelFlagSync?.dispose();
         void (0, browserViewerHandler_1.resetBrowserViewerSessions)();
         (0, captureWindow_1.disposeCaptureWindow)();
+        (0, scriptJail_1.shutdownScriptJail)();
         // Exit any active Stage Mode tiling before flushing tracked window bounds
         // so quit never persists the transient 38% width stage geometry.
         (0, computer_1.exitComputerFgStage)();
@@ -1042,6 +1043,7 @@ electron_1.app.on('will-quit', () => {
     browserViewerStorageSub?.dispose();
     browserViewerStorageSub = undefined;
     mendelFlagSync?.dispose();
+    (0, scriptJail_1.shutdownScriptJail)();
 });
 /**
  * Fired when the app is re-activated (e.g. clicking the dock icon on macOS).

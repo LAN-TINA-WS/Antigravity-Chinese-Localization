@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.ATTENTION_MAX_ACTORS = exports.PERMISSIONS_CHANNELS = void 0;
+exports.APPROVE_FOCUS_SETTLE_MS = exports.ATTENTION_MAX_ACTORS = exports.PERMISSIONS_CHANNELS = void 0;
 exports.parkedConfirmationResponse = parkedConfirmationResponse;
 exports.parseAttentionSnapshot = parseAttentionSnapshot;
 exports.unregisterComputerPermissionsIpc = unregisterComputerPermissionsIpc;
@@ -74,9 +74,6 @@ function parkedConfirmationResponse(v) {
         agentSays: null,
         expiresAtMs: v.expiresAtMs,
         canApprove: v.canApprove,
-        cropDataUrl: v.crop
-            ? `data:image/png;base64,${Buffer.from(v.crop.png).toString('base64')}`
-            : null,
     };
 }
 /** At most this many actors per attention snapshot. */
@@ -123,9 +120,51 @@ function makeHubUiCheck(isHubUi) {
 function defaultIsFocused(wc) {
     return !!(0, utils_1.resolveHubWindowFromWebContents)(wc)?.isFocused();
 }
+/** Max wait for macOS click-to-focus activation when approving from a tiled FG window. */
+exports.APPROVE_FOCUS_SETTLE_MS = 100;
+async function waitForApproveFocus(wc, isFocused) {
+    if (isFocused(wc)) {
+        return true;
+    }
+    const win = (0, utils_1.resolveHubWindowFromWebContents)(wc);
+    if (win) {
+        if ((typeof win.isDestroyed === 'function' && win.isDestroyed()) ||
+            (typeof win.isMinimized === 'function' && win.isMinimized()) ||
+            (typeof win.isVisible === 'function' && !win.isVisible())) {
+            return false;
+        }
+    }
+    return new Promise((resolve) => {
+        let settled = false;
+        const finish = (ok) => {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            clearTimeout(timer);
+            if (win && typeof win.removeListener === 'function') {
+                win.removeListener('focus', onFocus);
+            }
+            resolve(ok);
+        };
+        const onFocus = () => {
+            if (!wc.isDestroyed() && isFocused(wc)) {
+                finish(true);
+            }
+        };
+        if (win && typeof win.once === 'function') {
+            win.once('focus', onFocus);
+        }
+        const timer = setTimeout(() => {
+            finish(!wc.isDestroyed() && isFocused(wc));
+        }, exports.APPROVE_FOCUS_SETTLE_MS);
+    });
+}
+let confirmationIpcGen = 0;
 function registerConfirmationHandlers(check, isFocused, deps) {
+    const gen = ++confirmationIpcGen;
     // P0-1B: the confirmation card. Only the Hub UI's own top frame reads a
-    // parked op (receipt and crop; never its nonce) and records the user's
+    // parked op (text-only receipt; never its nonce) and records the user's
     // choice; the op runs only once the LS also sends EXECUTE with its nonce.
     const getParked = deps.getParked ?? index_1.getParkedConfirmation;
     const confirmParked = deps.confirmParked ?? index_1.confirmParkedOp;
@@ -137,7 +176,7 @@ function registerConfirmationHandlers(check, isFocused, deps) {
         const v = getParked(displayId, e.sender.id);
         return v ? parkedConfirmationResponse(v) : null;
     });
-    handleChannel(exports.PERMISSIONS_CHANNELS.confirmParkedOp, (e, displayId, choice) => {
+    handleChannel(exports.PERMISSIONS_CHANNELS.confirmParkedOp, async (e, displayId, choice) => {
         check(e);
         if (typeof displayId !== 'string' ||
             !parkedOps_1.DISPLAY_ID_RE.test(displayId) ||
@@ -145,8 +184,18 @@ function registerConfirmationHandlers(check, isFocused, deps) {
             !CONFIRM_CHOICES.has(choice)) {
             return { ok: false, reason: 'unavailable' };
         }
-        if (!isFocused(e.sender)) {
-            return { ok: false, reason: 'not_focused' };
+        // Fail-closed `deny` and `take_over` immediately drop the parked op with
+        // zero desktop actuation and never bounce on focus; `approve` requires a
+        // focused (or visible tiled click-through settled) Hub window.
+        if (choice === 'approve') {
+            const focused = await waitForApproveFocus(e.sender, isFocused);
+            if (gen !== confirmationIpcGen) {
+                return { ok: false, reason: 'unavailable' };
+            }
+            check(e);
+            if (!focused) {
+                return { ok: false, reason: 'not_focused' };
+            }
         }
         return confirmParked(displayId, choice, e.sender.id);
     });
@@ -215,6 +264,7 @@ function registerSyncAttentionHandler(check, syncAttention) {
 }
 /** Removes active computer-permissions IPC handlers and tears down active state. */
 function unregisterComputerPermissionsIpc() {
+    confirmationIpcGen++;
     const cleanup = cleanupPermissionsIpc;
     cleanupPermissionsIpc = undefined;
     try {

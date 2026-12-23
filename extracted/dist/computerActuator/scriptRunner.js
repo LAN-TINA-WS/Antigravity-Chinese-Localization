@@ -117,16 +117,21 @@ exports.ScriptRunnerCode = {
  */
 exports.DEFAULT_SCRIPT_ERROR_CODES = new Set([
     'SCRIPT_ERROR',
+    'ACTION_FAILED',
     'STALE_REF',
     'ELEMENT_NOT_FOUND',
     'ELEMENT_DISABLED',
     'AX_ACTION_FAILED',
     'ACTION_NOT_SUPPORTED',
     'NOT_IMPLEMENTED',
+    'VALUE_NOT_APPLIED',
+    'NO_AX_ACTION',
     'SELECTION_UNCHANGED',
     'NO_WINDOW',
+    'WINDOW_MINIMIZED_OR_CLOSED',
     'WINDOW_OFF_DISPLAY',
     'WINDOW_PROTECTED',
+    'HOVER_OCCLUDED',
 ]);
 /** Default RSS probe: `ps -o rss= -p <pid>` (KiB), undefined on any error. */
 function defaultRssBytes(pid) {
@@ -265,6 +270,7 @@ class ScriptRun {
         this.stderrHead = [];
         this.stderrHeadBytes = 0;
         this.pendingRpcId = null;
+        this.lastFailedRpcCode = null;
         this.lastRpcId = 0;
         this.rpcCount = 0;
         this.timeoutTimer = null;
@@ -450,6 +456,7 @@ class ScriptRun {
         }
         this.lastRpcId = id;
         this.pendingRpcId = id;
+        this.lastFailedRpcCode = null;
         this.rpcCount++;
         let pending;
         try {
@@ -475,17 +482,20 @@ class ScriptRun {
         }
         if (isPlainObject(r) && isPlainObject(r['error'])) {
             const { code, message } = r['error'];
+            const errCode = typeof code === 'string' ? code : exports.ScriptRunnerCode.SCRIPT_ERROR;
+            this.lastFailedRpcCode = errCode || null;
             this.writeLine({
                 type: 'reply',
                 id,
                 error: {
-                    code: typeof code === 'string' ? code : exports.ScriptRunnerCode.SCRIPT_ERROR,
+                    code: errCode,
                     message: typeof message === 'string' ? message : '',
                 },
             });
             return;
         }
         if (isPlainObject(r) && isPlainObject(r['result'])) {
+            this.lastFailedRpcCode = null;
             this.writeLine({ type: 'reply', id, result: r['result'] });
             return;
         }
@@ -537,16 +547,36 @@ class ScriptRun {
         // An uncaught DesktopError comes as SCRIPT_ERROR with its own code in
         // desktop_code: report that UI miss if it is an allowed one.
         const desktopCode = err['desktop_code'];
+        const verifiedDesktopCode = typeof desktopCode === 'string' &&
+            desktopCode &&
+            this.lastFailedRpcCode !== null &&
+            desktopCode === this.lastFailedRpcCode
+            ? desktopCode
+            : undefined;
         const reported = typeof desktopCode === 'string' && desktopCode
             ? desktopCode
             : err['code'];
-        const code = typeof reported === 'string' && this.allowedErrorCodes.has(reported)
+        const code = typeof reported === 'string' &&
+            (this.allowedErrorCodes.has(reported) ||
+                (verifiedDesktopCode === 'TARGET_CHANGED' &&
+                    reported === 'TARGET_CHANGED'))
             ? reported
             : exports.ScriptRunnerCode.SCRIPT_ERROR;
         const message = typeof err['message'] === 'string'
             ? truncateUtf8(err['message'], exports.MAX_SCRIPT_ERROR_TEXT_BYTES)
             : '';
-        const outcome = { ok: false, code, message, killed: false };
+        const outcome = {
+            ok: false,
+            code,
+            message,
+            killed: false,
+            ...(typeof desktopCode === 'string' &&
+                desktopCode &&
+                this.lastFailedRpcCode !== null &&
+                desktopCode === this.lastFailedRpcCode
+                ? { desktopCode }
+                : {}),
+        };
         if (typeof err['stack'] === 'string') {
             outcome.stack = truncateUtf8(err['stack'], exports.MAX_SCRIPT_ERROR_TEXT_BYTES);
         }

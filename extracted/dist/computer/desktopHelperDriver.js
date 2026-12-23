@@ -28,6 +28,7 @@ exports.policyPart = policyPart;
 const driver_1 = require("../computerActuator/driver");
 const appIconFormat_1 = require("./appIconFormat");
 const appIdCodec_1 = require("./appIdCodec");
+const errors_1 = require("../computerActuator/driver/errors");
 /**
  * The AGY Hub's unified computer surface (Layer 3 of the computer actuator):
  * implements ComputerSurfaceDriver and ComputerBackgroundDriver on top of the
@@ -168,6 +169,8 @@ function mouseOutcomeOf(r, background) {
     const occludedSourceFrozen = background && !bgLanded && r['occluded_source_frozen'] === true;
     const bgAmbiguous = r['bg_ambiguous'] === true || occludedSourceFrozen;
     const repeatSuppressed = r['repeat_suppressed'] === true;
+    const bgUnlanded = r['bg_landed'] === false && !bgAmbiguous;
+    const bgBatchDeferred = r['bg_batch_deferred'] === true;
     const cursorStreamed = r['cursor_streamed'] === true;
     if (!point &&
         !fromPoint &&
@@ -178,6 +181,8 @@ function mouseOutcomeOf(r, background) {
         !bgAmbiguous &&
         !occludedSourceFrozen &&
         !repeatSuppressed &&
+        !bgUnlanded &&
+        !bgBatchDeferred &&
         !cursorStreamed) {
         return undefined;
     }
@@ -191,6 +196,8 @@ function mouseOutcomeOf(r, background) {
         ...(bgAmbiguous ? { bgAmbiguous: true } : {}),
         ...(occludedSourceFrozen ? { occludedSourceFrozen: true } : {}),
         ...(repeatSuppressed ? { repeatSuppressed: true } : {}),
+        ...(bgUnlanded ? { bgLanded: false } : {}),
+        ...(bgBatchDeferred ? { bgBatchDeferred: true } : {}),
         ...(cursorStreamed ? { cursorStreamed: true } : {}),
     };
 }
@@ -221,16 +228,37 @@ function policyArgs(policy) {
     return args;
 }
 /** The P0-1B gate arguments of a call (SensitiveGate.swift). */
-function gateArgs(o) {
+function gateArgs(o, forwardReplayMetadata = true) {
     const g = o?.gate;
     if (!g) {
         return {};
     }
     if ('expectFingerprint' in g) {
-        return { expect_fingerprint: g.expectFingerprint };
+        const args = {
+            expect_fingerprint: g.expectFingerprint,
+        };
+        if (forwardReplayMetadata) {
+            if (typeof g.approvedRuleId === 'string') {
+                args['approved_rule_id'] = g.approvedRuleId;
+            }
+            if (typeof g.approvedCategory === 'string' &&
+                g.approvedCategory.length > 0) {
+                args['approved_category'] = g.approvedCategory;
+            }
+            if (g.approvedSource === 'layer1' || g.approvedSource === 'layer2') {
+                args['approved_source'] = g.approvedSource;
+            }
+            if (g.approvedTier === 'hard' || g.approvedTier === 'standard') {
+                args['approved_tier'] = g.approvedTier;
+            }
+            if (g.replayHardOnly === true) {
+                args['gate_mode'] = 'hard_only';
+            }
+        }
+        return args;
     }
     const args = { gate: true };
-    if (g.hardOnly === true && !g.force) {
+    if (g.hardOnly === true) {
         args['gate_mode'] = 'hard_only';
     }
     if (g.force) {
@@ -239,9 +267,8 @@ function gateArgs(o) {
     }
     return args;
 }
-/** Extra time a gated call may take (the receipt's window capture). */
+/** Extra time a gated call may take (AX sheet/dialog inspection). */
 exports.GATE_EXTRA_TIMEOUT_MS = 6000;
-const MAX_CROP_BYTES = 256 * 1024;
 function capStr(v, max) {
     if (typeof v !== 'string') {
         return '';
@@ -283,10 +310,20 @@ function gatedOf(raw) {
         r['owner_window_id'] > 0
         ? r['owner_window_id']
         : undefined;
+    const rawWindowSubrole = capStr(r['window_subrole'], 40).trim();
+    const windowSubrole = rawWindowSubrole.length > 0 ? rawWindowSubrole : undefined;
     const rawOrigin = typeof r['web_origin'] === 'string' ? r['web_origin'].trim() : '';
     const originTooLong = rawOrigin.length > 2048;
     const webOrigin = rawOrigin.length > 0 && !originTooLong
-        ? rawOrigin.toLowerCase()
+        ? rawOrigin.slice(0, 7).toLowerCase() === 'file://'
+            ? `file://${rawOrigin.slice(7)}`
+            : rawOrigin.toLowerCase()
+        : undefined;
+    const rawDialogHash = typeof r['dialog_context_hash'] === 'string'
+        ? r['dialog_context_hash'].trim().toLowerCase()
+        : '';
+    const dialogContextHash = /^[0-9a-f]{64}$/.test(rawDialogHash)
+        ? rawDialogHash
         : undefined;
     const hostUnreadable = r['host_unreadable'] === true || originTooLong;
     const op = {
@@ -302,9 +339,11 @@ function gatedOf(raw) {
             ? r['window_id']
             : 0,
         ...(ownerWindowId ? { ownerWindowId } : {}),
+        ...(windowSubrole ? { windowSubrole } : {}),
         ...(r['always_confirm_bundle'] === true ? { alwaysConfirmBundle: true } : {}),
         ...(hostUnreadable ? { hostUnreadable: true } : {}),
         ...(webOrigin ? { webOrigin } : {}),
+        ...(dialogContextHash ? { dialogContextHash } : {}),
         windowTitle: capStr(r['window_title'], 120),
         role: capStr(r['role'], 40),
         subrole: capStr(r['subrole'], 40),
@@ -317,55 +356,8 @@ function gatedOf(raw) {
         secureField,
         fingerprint: fp,
     };
-    const b64 = g['crop_png_b64'];
-    const w = g['crop_width_px'];
-    const h = g['crop_height_px'];
-    if (!op.secureField &&
-        typeof b64 === 'string' &&
-        b64.length <= Math.ceil(MAX_CROP_BYTES / 3) * 4 &&
-        typeof w === 'number' &&
-        typeof h === 'number' &&
-        w > 0 &&
-        h > 0 &&
-        w <= 800 &&
-        h <= 800) {
-        const png = new Uint8Array(Buffer.from(b64, 'base64'));
-        // A PNG signature, within the cap.
-        if (png.length > 8 &&
-            png.length <= MAX_CROP_BYTES &&
-            png[0] === 0x89 &&
-            png[1] === 0x50 &&
-            png[2] === 0x4e &&
-            png[3] === 0x47) {
-            op.crop = { png, widthPx: w, heightPx: h };
-        }
-    }
-    if (!op.crop) {
-        const reason = g['crop_reason'];
-        op.cropReason =
-            typeof b64 === 'string'
-                ? 'invalid_crop'
-                : typeof reason === 'string' && CROP_REASONS.has(reason)
-                    ? reason
-                    : typeof reason === 'string'
-                        ? 'other'
-                        : 'unreported';
-    }
     return op;
 }
-/** The helper's crop_reason codes (anything else logs as "other"). */
-const CROP_REASONS = new Set([
-    'secure',
-    'no_screen_recording',
-    'no_element_frame',
-    'no_window',
-    'no_window_frame',
-    'no_window_id',
-    'capture_failed',
-    'outside_window',
-    'draw_failed',
-    'too_big',
-]);
 /** The helper op and args of a pointer action. */
 function mouseOp(a) {
     const r = mouseOpOf(a);
@@ -488,6 +480,7 @@ const UNSUPPORTED_REASONS = new Set([
     'USER_IDLE',
     'NOT_FOCUSED',
     'SECURE_FIELD',
+    'ELEMENT_OFF_VIEWPORT',
 ]);
 const UNSUPPORTED_FALLBACKS = new Set([
     'NONE',
@@ -522,27 +515,140 @@ const BG_POINTER_FALLBACK_REASONS = new Set([
     'TARGET_COVERED',
     'SHOW_MENU_ONLY',
 ]);
+function isGateUnsupportedError(de) {
+    const code = (0, errors_1.unsupportedCodeBase)(de.unsupported?.code);
+    return de.reason === 'GATE_UNSUPPORTED' || code === 'gate_unsupported';
+}
+function isPureAppFrontmostAskUser(u) {
+    if (!u || u.reason !== 'APP_FRONTMOST' || u.fallback !== 'ASK_USER') {
+        return false;
+    }
+    const base = (0, errors_1.unsupportedCodeBase)(u.code);
+    return ((base === '' || base === 'app_frontmost') &&
+        !(0, errors_1.hasNonFgPolicyToken)(u.code, { allowAppFrontmost: true }));
+}
 function isHoverOccludedError(de) {
-    const code = (de.unsupported?.code ?? '').split(':')[0].toLowerCase();
+    if (de instanceof driver_1.ComputerGatedError ||
+        de.code !== 'ACTION_FAILED' ||
+        isGateUnsupportedError(de) ||
+        (0, errors_1.isFgPostRaiseCoverCode)(de.unsupported?.code) ||
+        (0, errors_1.hasNonFgPolicyToken)(de.reason) ||
+        (0, errors_1.hasNonFgPolicyToken)(de.unsupported?.reason) ||
+        (0, errors_1.hasNonFgPolicyToken)(de.unsupported?.code)) {
+        return false;
+    }
+    const code = (0, errors_1.unsupportedCodeBase)(de.unsupported?.code);
     return code === 'hover_occluded' || de.reason === 'HOVER_OCCLUDED';
 }
-function isRetryOnlyEscalationCode(code) {
-    const base = (code ?? '').split(':')[0].toLowerCase();
-    return base === 'not_focused' || base.startsWith('covered_');
+function isGateBgUnresolvableError(de) {
+    if (de instanceof driver_1.ComputerGatedError ||
+        de.code !== 'ACTION_FAILED' ||
+        isGateUnsupportedError(de) ||
+        (0, errors_1.isFgPostRaiseCoverCode)(de.unsupported?.code) ||
+        (0, errors_1.hasNonFgPolicyToken)(de.reason) ||
+        (0, errors_1.hasNonFgPolicyToken)(de.unsupported?.reason) ||
+        (0, errors_1.hasNonFgPolicyToken)(de.unsupported?.code)) {
+        return false;
+    }
+    const code = (0, errors_1.unsupportedCodeBase)(de.unsupported?.code);
+    return (de.reason === 'GATE_BG_UNRESOLVABLE' || code === 'gate_bg_unresolvable');
 }
+function isRetryOnlyEscalationCode(code) {
+    if ((0, driver_1.hasSkyLightFallbackCodeHead)(code)) {
+        return !(0, driver_1.isCleanSkyLightFallbackCode)(code);
+    }
+    if ((0, errors_1.isFgPostRaiseCoverCode)(code) || (0, errors_1.hasNonFgPolicyToken)(code)) {
+        return false;
+    }
+    const base = (0, errors_1.unsupportedCodeBase)(code);
+    return (base === 'not_focused' ||
+        base === 'check_budget' ||
+        base.startsWith('covered_'));
+}
+function isBgSkyLightFallbackFailedError(de) {
+    const u = de.unsupported;
+    if (!u || !(0, driver_1.isCleanSkyLightFallbackCode)(u.code)) {
+        return false;
+    }
+    if (u.reason === 'SECURE_FIELD' ||
+        u.reason === 'USER_IDLE' ||
+        u.reason === 'APP_FRONTMOST' ||
+        u.reason === 'CONFIRM_UNSUPPORTED' ||
+        (0, driver_1.isSkyLightFallbackBlockedToken)(u.reason) ||
+        (0, driver_1.isSkyLightFallbackBlockedToken)(de.reason) ||
+        (0, driver_1.isSkyLightFallbackBlockedToken)(de.code)) {
+        return false;
+    }
+    return de.code === 'ACTION_FAILED' || de.code === 'TARGET_CHANGED';
+}
+const PRESERVED_NON_FG_FALLBACKS = new Set([
+    'ASK_USER',
+    'WAIT_FOR_USER',
+    'ALTERNATIVE',
+    'NONE',
+]);
 function rethrowBgFallbackError(err) {
+    if (err instanceof driver_1.ComputerGatedError) {
+        throw err;
+    }
+    if (err instanceof driver_1.ComputerDriverError &&
+        isBgSkyLightFallbackFailedError(err)) {
+        const u = err.unsupported;
+        const fallback = PRESERVED_NON_FG_FALLBACKS.has(u.fallback)
+            ? u.fallback
+            : 'FOREGROUND_STEP';
+        throw new driver_1.ComputerDriverError(err.code, err.message, {
+            appId: err.appId,
+            reason: err.reason ?? 'ACTION_NOT_SUPPORTED',
+            unsupported: {
+                reason: u.reason,
+                fallback,
+                code: u.code,
+                ref: u.ref,
+                ...(u.attemptedRoutes ? { attemptedRoutes: [...u.attemptedRoutes] } : {}),
+            },
+        });
+    }
+    if (err instanceof driver_1.ComputerDriverError && isGateBgUnresolvableError(err)) {
+        const u = err.unsupported;
+        const reason = u?.reason && UNSUPPORTED_REASONS.has(u.reason)
+            ? u.reason
+            : 'NON_STANDARD_WINDOW';
+        throw new driver_1.ComputerDriverError('ACTION_FAILED', err.message, {
+            appId: err.appId,
+            reason: 'GATE_BG_UNRESOLVABLE',
+            unsupported: {
+                reason,
+                fallback: u?.fallback === 'ASK_USER' ||
+                    u?.fallback === 'WAIT_FOR_USER' ||
+                    u?.fallback === 'ALTERNATIVE'
+                    ? u.fallback
+                    : 'FOREGROUND_STEP',
+                code: u?.code && (0, errors_1.unsupportedCodeBase)(u.code) === 'gate_bg_unresolvable'
+                    ? u.code.trim()
+                    : 'gate_bg_unresolvable',
+                ref: u?.ref ?? '',
+            },
+        });
+    }
     if (err instanceof driver_1.ComputerDriverError && isHoverOccludedError(err)) {
         const u = err.unsupported;
+        const reason = u?.reason && UNSUPPORTED_REASONS.has(u.reason)
+            ? u.reason
+            : 'TARGET_COVERED';
         throw new driver_1.ComputerDriverError('ACTION_FAILED', err.message, {
             appId: err.appId,
             reason: 'HOVER_OCCLUDED',
             unsupported: {
-                reason: u?.reason ?? 'TARGET_COVERED',
+                reason,
                 fallback: u?.fallback === 'ASK_USER' || u?.fallback === 'WAIT_FOR_USER'
                     ? u.fallback
                     : 'FOREGROUND_STEP',
-                code: u?.code || 'hover_occluded',
+                code: u?.code?.trim() || 'hover_occluded',
                 ref: u?.ref ?? '',
+                ...(u?.attemptedRoutes
+                    ? { attemptedRoutes: [...u.attemptedRoutes] }
+                    : {}),
             },
         });
     }
@@ -557,10 +663,15 @@ function rethrowBgFallbackError(err) {
             appId: de.appId,
             reason: de.reason ?? 'ACTION_NOT_SUPPORTED',
             unsupported: {
-                reason: u?.reason ?? 'NO_AX_ACTION',
+                reason: u?.reason && UNSUPPORTED_REASONS.has(u.reason)
+                    ? u.reason
+                    : 'NO_AX_ACTION',
                 fallback,
-                code: u?.code ?? 'bg_pointer_unavailable',
+                code: u?.code?.trim() ?? 'bg_pointer_unavailable',
                 ref: u?.ref ?? '',
+                ...(u?.attemptedRoutes
+                    ? { attemptedRoutes: [...u.attemptedRoutes] }
+                    : {}),
             },
         });
     }
@@ -575,6 +686,30 @@ function windowBgPointerFallsBack(err) {
     }
     if (err.code !== 'ACTION_FAILED') {
         return false;
+    }
+    // Never fall back on genuine security/policy/foreground gate refusals,
+    // policy-tainted subtags (e.g. `gate_bg_unresolvable:secure_field`),
+    // post-raise/overlay cover (`covered_after_raise*`, `covered_by_overlay*`),
+    // or explicit `WAIT_FOR_USER` / non-frontmost `ASK_USER` stops. Pure
+    // `APP_FRONTMOST` remains eligible on authorized FG calls via `BG_POINTER_FALLBACK_REASONS`.
+    if (isGateUnsupportedError(err) ||
+        (0, errors_1.isFgPostRaiseCoverCode)(err.unsupported?.code) ||
+        (0, errors_1.hasNonFgPolicyToken)(err.reason, { allowAppFrontmost: true }) ||
+        (0, errors_1.hasNonFgPolicyToken)(err.unsupported?.reason, { allowAppFrontmost: true }) ||
+        (0, errors_1.hasNonFgPolicyToken)(err.unsupported?.code, { allowAppFrontmost: true }) ||
+        err.unsupported?.fallback === 'WAIT_FOR_USER' ||
+        (err.unsupported?.fallback === 'ASK_USER' &&
+            !isPureAppFrontmostAskUser(err.unsupported))) {
+        return false;
+    }
+    // Background-only gate resolution failure: on an already-authorized
+    // `foreground: true` call (`backgroundOnly !== true`), advance to the
+    // foreground route where live `gateForeground` inspects the active window
+    // (confirming sensitive targets and failing closed with `GATE_UNSUPPORTED`
+    // + `ASK_USER` if still unresolvable). When `backgroundOnly === true`,
+    // `rethrowBgFallbackError` intercepts first and never touches foreground.
+    if (isGateBgUnresolvableError(err)) {
+        return true;
     }
     // Older helper without window_bg_pointer falls through cleanly.
     if (err.message.includes("unknown op 'window_bg_pointer'")) {
@@ -633,6 +768,7 @@ function foregroundStepOf(v) {
             : {}),
     };
 }
+const WIRE_UNSUPPORTED_CODE_RE = /^[a-z0-9_:A-Z]{1,64}$/;
 /** The helper's structured refusal, only with known reason and fallback. */
 function unsupportedOf(v) {
     if (!v || typeof v !== 'object') {
@@ -640,16 +776,120 @@ function unsupportedOf(v) {
     }
     const o = v;
     const reason = o['reason'];
-    const fallback = o['fallback'];
+    const rawFallback = o['fallback'];
     if (typeof reason !== 'string' ||
-        !UNSUPPORTED_REASONS.has(reason) ||
-        typeof fallback !== 'string' ||
-        !UNSUPPORTED_FALLBACKS.has(fallback)) {
+        typeof rawFallback !== 'string' ||
+        !UNSUPPORTED_FALLBACKS.has(rawFallback)) {
         return undefined;
     }
-    const code = typeof o['code'] === 'string' && /^[a-z0-9_:A-Z]{1,64}$/.test(o['code'])
-        ? o['code']
+    const rawCode = o['code'];
+    const validCode = typeof rawCode === 'string' && WIRE_UNSUPPORTED_CODE_RE.test(rawCode);
+    const isBgAmbiguousUnspecified = reason === 'REASON_UNSPECIFIED' &&
+        validCode &&
+        (0, errors_1.unsupportedCodeBase)(rawCode) === 'bg_ambiguous' &&
+        !(0, errors_1.hasNonFgPolicyToken)(rawCode);
+    if (!UNSUPPORTED_REASONS.has(reason) && !isBgAmbiguousUnspecified) {
+        return undefined;
+    }
+    let fallback = rawFallback;
+    let code = '';
+    if (validCode) {
+        code = rawCode;
+        if (fallback === 'FOREGROUND_STEP' && (0, errors_1.isFgPostRaiseCoverCode)(rawCode)) {
+            fallback = 'ASK_USER';
+        }
+    }
+    else if (typeof rawCode === 'string' && (0, errors_1.hasNonFgPolicyToken)(rawCode)) {
+        // Fail closed before wire sanitization: never strip a policy-tainted or
+        // overlong subtag (e.g. `gate_bg_unresolvable/app_denied`,
+        // `covered_by_overlay/hud`, or >64-byte `:secure_field`) down to `''`.
+        code = (0, errors_1.canonicalNonFgPolicyCode)(rawCode);
+        if (fallback === 'FOREGROUND_STEP') {
+            fallback = (0, errors_1.isWaitForUserPolicyToken)(rawCode)
+                ? 'WAIT_FOR_USER'
+                : 'ASK_USER';
+        }
+    }
+    else if (typeof rawCode === 'string' && (0, errors_1.isFgPostRaiseCoverCode)(rawCode)) {
+        code = 'covered_after_raise';
+        if (fallback === 'FOREGROUND_STEP') {
+            fallback = 'ASK_USER';
+        }
+    }
+    else if (rawCode !== undefined &&
+        rawCode !== '' &&
+        !(0, errors_1.hasNonFgPolicyToken)(reason, { allowAppFrontmost: true })) {
+        code = 'gate_unsupported';
+        if (fallback === 'FOREGROUND_STEP') {
+            fallback = 'ASK_USER';
+        }
+    }
+    const ref = typeof o['ref'] === 'string' && /^[\w:.-]{1,64}$/.test(o['ref'])
+        ? o['ref']
         : '';
+    const rawRoutes = o['attempted_routes'];
+    const attemptedRoutes = Array.isArray(rawRoutes) &&
+        rawRoutes.length >= 1 &&
+        rawRoutes.length <= 4 &&
+        rawRoutes.every((x) => typeof x === 'string' && /^[a-z_]{1,24}$/.test(x))
+        ? [...rawRoutes]
+        : undefined;
+    return attemptedRoutes
+        ? { reason, fallback, code, ref, attemptedRoutes }
+        : { reason, fallback, code, ref };
+}
+function hasMalformedRawUnsupportedCode(v) {
+    if (!v || typeof v !== 'object') {
+        return false;
+    }
+    const rawCode = v['code'];
+    return (rawCode !== undefined &&
+        rawCode !== '' &&
+        !(typeof rawCode === 'string' && WIRE_UNSUPPORTED_CODE_RE.test(rawCode)));
+}
+/**
+ * Synthesizes a fail-closed non-foreground `UnsupportedInfo` when a reply with
+ * an escalating `reason` (`GATE_BG_UNRESOLVABLE` / `HOVER_OCCLUDED`) carried a
+ * non-null `unsupported` object that `unsupportedOf` rejected (e.g.
+ * `reason: 'REASON_UNSPECIFIED'` with `code: 'gate_bg_unresolvable/app_denied'`
+ * or `code: 'bg_ambiguous:secure_field'`, or an unknown `reason`/`fallback`),
+ * preserving any canonical policy / `WAIT_FOR_USER` / `covered_after_raise` stop.
+ */
+function failClosedRejectedUnsupported(raw) {
+    const o = Array.isArray(raw) ? {} : raw;
+    const rawReason = typeof o['reason'] === 'string' ? o['reason'] : '';
+    const rawFallback = typeof o['fallback'] === 'string' ? o['fallback'] : '';
+    const rawCode = typeof o['code'] === 'string' ? o['code'] : '';
+    const clampFront = (c) => c === 'app_frontmost' ? 'gate_unsupported' : c;
+    const combinedPolicy = [rawCode, rawReason].filter(Boolean).join(':');
+    let code = 'gate_unsupported';
+    if (combinedPolicy && (0, errors_1.hasNonFgPolicyToken)(combinedPolicy)) {
+        code = clampFront((0, errors_1.canonicalNonFgPolicyCode)(combinedPolicy));
+    }
+    else if (rawCode && (0, errors_1.isFgPostRaiseCoverCode)(rawCode)) {
+        code = 'covered_after_raise';
+    }
+    else if (rawFallback && (0, errors_1.isWaitForUserPolicyToken)(rawFallback)) {
+        code = 'user_idle';
+    }
+    const waitStop = code !== 'secure_field' &&
+        (rawFallback === 'WAIT_FOR_USER' ||
+            (0, errors_1.isWaitForUserPolicyToken)(code) ||
+            (code === 'gate_unsupported' && (0, errors_1.isWaitForUserPolicyToken)(rawReason)));
+    const fallback = waitStop ? 'WAIT_FOR_USER' : 'ASK_USER';
+    let reason = 'NO_AX_ACTION';
+    if (UNSUPPORTED_REASONS.has(rawReason) && rawReason !== 'APP_FRONTMOST') {
+        reason = rawReason;
+    }
+    else if (code === 'secure_field') {
+        reason = 'SECURE_FIELD';
+    }
+    else if (waitStop) {
+        reason = 'USER_IDLE';
+    }
+    else if (code === 'covered_after_raise' || code === 'covered_by_overlay') {
+        reason = 'TARGET_COVERED';
+    }
     const ref = typeof o['ref'] === 'string' && /^[\w:.-]{1,64}$/.test(o['ref'])
         ? o['ref']
         : '';
@@ -668,7 +908,29 @@ function failure(r) {
     const reason = typeof r['reason'] === 'string' && /^[A-Z][A-Z_]{1,63}$/.test(r['reason'])
         ? r['reason']
         : undefined;
-    const unsupported = unsupportedOf(r['unsupported']);
+    const rawUnsupported = r['unsupported'];
+    let unsupported = unsupportedOf(rawUnsupported);
+    if (reason === 'GATE_BG_UNRESOLVABLE' || reason === 'HOVER_OCCLUDED') {
+        if (!unsupported &&
+            rawUnsupported !== null &&
+            typeof rawUnsupported === 'object') {
+            unsupported = failClosedRejectedUnsupported(rawUnsupported);
+        }
+        else if (unsupported &&
+            !unsupported.code &&
+            hasMalformedRawUnsupportedCode(rawUnsupported)) {
+            const waitStop = unsupported.fallback === 'WAIT_FOR_USER' ||
+                (0, errors_1.isWaitForUserPolicyToken)(unsupported.reason);
+            const canon = (0, errors_1.hasNonFgPolicyToken)(unsupported.reason)
+                ? (0, errors_1.canonicalNonFgPolicyCode)(unsupported.reason)
+                : 'gate_unsupported';
+            unsupported = {
+                ...unsupported,
+                fallback: waitStop ? 'WAIT_FOR_USER' : 'ASK_USER',
+                code: canon === 'app_frontmost' ? 'gate_unsupported' : canon,
+            };
+        }
+    }
     const foregroundStep = foregroundStepOf(r['foreground_step']);
     const options = {};
     if (foregroundStep) {
@@ -686,7 +948,31 @@ function failure(r) {
     if (reason) {
         options.reason = reason;
     }
-    return new driver_1.ComputerDriverError((r.error_code ?? 'ACTION_FAILED'), r.error ?? 'ACTION_FAILED: unknown helper error', blocked || app || reason || unsupported || foregroundStep
+    const rawBounce = r['self_hub_bounce'];
+    const validBounce = rawBounce === 'frontmost' ||
+        rawBounce === 'point' ||
+        rawBounce === 'after_action'
+        ? rawBounce
+        : undefined;
+    if (r['is_self_hub'] === true &&
+        validBounce !== undefined &&
+        typeof r['pid'] === 'number' &&
+        Number.isSafeInteger(r['pid']) &&
+        r['pid'] > 1) {
+        options.pid = r['pid'];
+        options.isSelfHub = true;
+        options.selfHubBounce = validBounce;
+    }
+    if (typeof r['fg_session_opened'] === 'boolean') {
+        options.fgSessionOpened = r['fg_session_opened'];
+    }
+    return new driver_1.ComputerDriverError((r.error_code ?? 'ACTION_FAILED'), r.error ?? 'ACTION_FAILED: unknown helper error', blocked ||
+        app ||
+        reason ||
+        unsupported ||
+        foregroundStep ||
+        options.isSelfHub !== undefined ||
+        options.fgSessionOpened !== undefined
         ? options
         : undefined);
 }
@@ -1129,6 +1415,7 @@ exports.MACOS_DRIVER_PROFILE = Object.freeze({
     normalizePreviewAppId: (id) => id,
     isCanonicalAppId: (s) => s.length > 0,
     requireLiveProbeCaps: false,
+    forwardReplayMetadata: true,
     fgWindowPointerMode: 'bg_first',
 });
 /** Frozen driver profile for the Windows `agy-desktop-helper.exe`. */
@@ -1154,7 +1441,9 @@ exports.WINDOWS_DRIVER_PROFILE = Object.freeze({
     normalizePreviewAppId: appIdCodec_1.appIdKey,
     isCanonicalAppId: appIdCodec_1.isExecutableAppId,
     requireLiveProbeCaps: true,
+    forwardReplayMetadata: false,
     fgWindowPointerMode: 'direct',
+    staticAppAliases: new Map([['file explorer', 'explorer.exe']]),
 });
 /** See the file overview. */
 class DesktopHelperDriver {
@@ -1173,6 +1462,7 @@ class DesktopHelperDriver {
         this.windowCoordinatesSupported = false;
         this.foregroundStepSupported = false;
         this.fgRestoreSupported = false;
+        this.fgRestoreKeepStageSupported = false;
         this.dragWaypointsSupported = false;
         this.extendedWindowPointerSupported = false;
         this.bgKeysSupported = false;
@@ -1227,6 +1517,7 @@ class DesktopHelperDriver {
             this.windowCoordinatesSupported = false;
             this.foregroundStepSupported = false;
             this.fgRestoreSupported = false;
+            this.fgRestoreKeepStageSupported = false;
             this.dragWaypointsSupported = false;
             this.extendedWindowPointerSupported = false;
             this.bgKeysSupported = false;
@@ -1273,7 +1564,9 @@ class DesktopHelperDriver {
         this.gateSupported = windowIdOf(p.sensitive_gate) >= 1;
         this.windowCoordinatesSupported = windowCoordinates;
         this.foregroundStepSupported = windowIdOf(p.foreground_step) >= 1;
-        this.fgRestoreSupported = windowIdOf(p.fg_restore) >= 1;
+        const fgRestoreVersion = windowIdOf(p.fg_restore);
+        this.fgRestoreSupported = fgRestoreVersion >= 1;
+        this.fgRestoreKeepStageSupported = fgRestoreVersion >= 2;
         this.dragWaypointsSupported = windowIdOf(p.drag_waypoints) >= 1;
         this.extendedWindowPointerSupported =
             windowIdOf(p.extended_window_pointer) >= 1 && windowCoordinates;
@@ -1299,7 +1592,9 @@ class DesktopHelperDriver {
         const sensitiveGate = windowIdOf(p.sensitive_gate) >= 1;
         const windowCoordinates = windowIdOf(p.window_coordinates) >= 1;
         const foregroundStep = windowIdOf(p.foreground_step) >= 1;
-        const fgRestore = windowIdOf(p.fg_restore) >= 1;
+        const fgRestoreVersion = windowIdOf(p.fg_restore);
+        const fgRestore = fgRestoreVersion >= 1;
+        const fgRestoreKeepStage = fgRestoreVersion >= 2;
         const dragWaypoints = windowIdOf(p.drag_waypoints) >= 1;
         const extendedWindowPointer = windowIdOf(p.extended_window_pointer) >= 1 && windowCoordinates;
         const unsupportedReasons = windowIdOf(p.unsupported_reasons) >= 1;
@@ -1356,6 +1651,7 @@ class DesktopHelperDriver {
             ...(windowCoordinates ? { windowCoordinates: true } : {}),
             ...(foregroundStep ? { foregroundStep: true } : {}),
             ...(fgRestore ? { fgRestore: true } : {}),
+            ...(fgRestoreKeepStage ? { fgRestoreKeepStage: true } : {}),
             ...(dragWaypoints ? { dragWaypoints: true } : {}),
             ...(extendedWindowPointer ? { extendedWindowPointer: true } : {}),
             ...(backgroundOpenFile ? { backgroundOpenFile: true } : {}),
@@ -1526,15 +1822,19 @@ class DesktopHelperDriver {
                 throw new driver_1.ComputerDriverError('ACTION_FAILED', `ACTION_FAILED: ${what} is not supported by this desktop helper, so this action was not performed.`, { reason: 'ACTION_NOT_SUPPORTED' });
             }
         }
-        // Direct foreground hover: when the caller explicitly requested foreground
-        // `move` (or already holds an active same-app `fgSession` under
-        // `req.foreground === true`), route directly to foreground `move` with
-        // `hold_ms` dwell instead of dropping into occluded `window_bg_pointer`.
+        // Direct foreground pointer: route directly to foreground CGEvent when
+        // requested for `move` (explicit foreground / active `fgSession`), or when
+        // replaying an approved `expectFingerprint` confirmation that was parked on
+        // the foreground `this.input` path (e.g., Layer-2 `gate_force` or post-raise
+        // dialog click where `window_bg_pointer` would fail `SCREEN_CHANGED`).
         // Never bypasses `backgroundOnly === true` (zero silent BG -> FG).
-        const directFgMove = op === 'move' && o.forceForeground === true && o.backgroundOnly !== true;
+        const directFgPointer = o.forceForeground === true &&
+            o.backgroundOnly !== true &&
+            (op === 'move' ||
+                Boolean(o.gate && 'expectFingerprint' in o.gate && o.gate.expectFingerprint));
         const tryBgPointer = o.backgroundOnly === true ||
             (this.profile.fgWindowPointerMode === 'bg_first' &&
-                !directFgMove &&
+                !directFgPointer &&
                 bgPointerReady);
         if (tryBgPointer) {
             if (action.type === 'drag' && (action.fromRef || action.toRef)) {
@@ -1554,7 +1854,7 @@ class DesktopHelperDriver {
                         : {}),
                     ...policyArgs(o.policy),
                     ...actorArgs(o),
-                    ...gateArgs(o),
+                    ...gateArgs(o, this.profile.forwardReplayMetadata !== false),
                 }, AX_ACTION_TIMEOUT_MS +
                     extraHoldMs +
                     (o.gate ? exports.GATE_EXTRA_TIMEOUT_MS : 0));
@@ -1578,6 +1878,22 @@ class DesktopHelperDriver {
                 if (!windowBgPointerFallsBack(err) &&
                     !(windowClickInBackground(action) &&
                         isVerifiedSelectionIgnoredFallback(err))) {
+                    if (o.fgSession &&
+                        err instanceof driver_1.ComputerDriverError &&
+                        !(err instanceof driver_1.ComputerGatedError) &&
+                        err.fgSessionOpened === undefined) {
+                        throw new driver_1.ComputerDriverError(err.code, err.message, {
+                            blockedHost: err.blockedHost,
+                            appId: err.appId,
+                            reason: err.reason,
+                            unsupported: err.unsupported,
+                            foregroundStep: err.foregroundStep,
+                            pid: err.pid,
+                            isSelfHub: err.isSelfHub,
+                            selfHubBounce: err.selfHubBounce,
+                            fgSessionOpened: false,
+                        });
+                    }
                     throw err;
                 }
                 fellBackFromBg = true;
@@ -1590,13 +1906,27 @@ class DesktopHelperDriver {
             }
         }
         const tFg0 = Date.now();
-        const r = await this.input(op, {
-            ...args,
-            ...policyArgs(o.policy),
-            ...actorArgs(o),
-            ...gateArgs(o),
-            ...this.fgSessionArgs(o),
-        }, INPUT_TIMEOUT_MS + extraHoldMs + (o.gate ? exports.GATE_EXTRA_TIMEOUT_MS : 0));
+        let r;
+        try {
+            r = await this.input(op, {
+                ...args,
+                ...policyArgs(o.policy),
+                ...actorArgs(o),
+                ...gateArgs(o, this.profile.forwardReplayMetadata !== false),
+                ...this.fgSessionArgs(o),
+            }, INPUT_TIMEOUT_MS + extraHoldMs + (o.gate ? exports.GATE_EXTRA_TIMEOUT_MS : 0));
+        }
+        catch (err) {
+            if (err instanceof driver_1.ComputerGatedError && !err.gated.foregroundDirect) {
+                throw new driver_1.ComputerGatedError({
+                    ...err.gated,
+                    foregroundDirect: true,
+                }, err.fgSessionOpened !== undefined
+                    ? { fgSessionOpened: err.fgSessionOpened }
+                    : undefined);
+            }
+            throw err;
+        }
         const fgMs = Date.now() - tFg0;
         this.opts.log?.(`[ComputerUse] bg_first_timing route=${fellBackFromBg ? 'bg_fallback_fg' : 'foreground'} op=${op} bg_attempt_ms=${bgAttemptMs} fg_ms=${fgMs} total_ms=${Date.now() - t0}`);
         return mouseOutcomeOf(r, false);
@@ -1606,7 +1936,7 @@ class DesktopHelperDriver {
             keys,
             ...policyArgs(o.policy),
             ...actorArgs(o),
-            ...gateArgs(o),
+            ...gateArgs(o, this.profile.forwardReplayMetadata !== false),
             ...this.fgSessionArgs(o),
         }, INPUT_TIMEOUT_MS + (o.gate ? exports.GATE_EXTRA_TIMEOUT_MS : 0));
     }
@@ -1615,7 +1945,7 @@ class DesktopHelperDriver {
             text,
             ...policyArgs(o.policy),
             ...actorArgs(o),
-            ...gateArgs(o),
+            ...gateArgs(o, this.profile.forwardReplayMetadata !== false),
             ...this.fgSessionArgs(o),
         }, typeTimeoutMs(text) + (o.gate ? exports.GATE_EXTRA_TIMEOUT_MS : 0));
     }
@@ -1638,7 +1968,10 @@ class DesktopHelperDriver {
             : {};
     }
     async fgRestore(session, o) {
-        if (!this.fgRestoreSupported || !session || this.helper.running === false) {
+        if (!this.fgRestoreSupported ||
+            (o?.keepStage && !this.fgRestoreKeepStageSupported) ||
+            !session ||
+            this.helper.running === false) {
             return undefined;
         }
         const timeoutMs = typeof o?.timeoutMs === 'number' &&
@@ -1661,6 +1994,7 @@ class DesktopHelperDriver {
             fg_session: session,
             ...actorArgs(o),
             ...(o?.teardown ? { teardown: true } : {}),
+            ...(o?.keepStage ? { keep_stage: true } : {}),
         };
         const r = o?.teardown
             ? await this.helper.call('fg_restore', args, FG_RESTORE_TIMEOUT_MS, {
@@ -1756,7 +2090,7 @@ class DesktopHelperDriver {
             menu_path: trimmed,
             ...policyArgs(o.policy),
             ...actorArgs(o),
-            ...gateArgs(o),
+            ...gateArgs(o, this.profile.forwardReplayMetadata !== false),
             ...bgArgs,
             ...this.bgPermissiveArgs(),
         };
@@ -1865,12 +2199,15 @@ class DesktopHelperDriver {
         const viaOf = (k) => r[k]?.via;
         const vias = [
             viaOf('pressed'),
+            viaOf('selected'),
+            viaOf('scrolled'),
             viaOf('typed'),
             viaOf('confirmed'),
             viaOf('keyed'),
         ];
         for (const v of vias) {
             if (v === 'background_click' ||
+                v === 'background_scroll' ||
                 v === 'background_type' ||
                 v === 'background_return' ||
                 v === 'background_key') {
@@ -1928,6 +2265,7 @@ class DesktopHelperDriver {
             bgAmbiguous,
             ...(occludedSourceFrozen ? { occludedSourceFrozen: true } : {}),
             repeatSuppressed: r['repeat_suppressed'] === true,
+            ...(r['bg_landed'] === false ? { bgLanded: false } : {}),
         };
     }
     async axSetValue(ref, text, o) {
@@ -1963,7 +2301,7 @@ class DesktopHelperDriver {
         }, o);
     }
     axSelect(ref, o) {
-        return this.element('ax_select', { ref, ...this.bgInputArgs() }, o);
+        return this.element('ax_select', { ref, ...this.bgInputArgs(), ...this.bgPermissiveArgs() }, o);
     }
     /**
      * Read-only (helper resolve_app): never launches or activates. Undefined
@@ -1973,7 +2311,10 @@ class DesktopHelperDriver {
     async resolveApp(app) {
         if (this.isUnimplemented('resolve_app')) {
             const key = (0, appIdCodec_1.normalizeAppId)(app);
-            return key ? this.resolvedAppAliases.get(key) : undefined;
+            return key
+                ? (this.resolvedAppAliases.get(key) ??
+                    this.profile.staticAppAliases?.get(key))
+                : undefined;
         }
         const r = await this.helper.call('resolve_app', { app }, RESOLVE_APP_TIMEOUT_MS);
         if (!r.ok) {
@@ -2244,6 +2585,7 @@ class DesktopHelperDriver {
             dx: delta.deltaXLines,
             dy: delta.deltaYLines,
             ...this.bgInputArgs(),
+            ...this.bgPermissiveArgs(),
         }, o);
     }
     async windowScreenshot(o) {
@@ -2269,6 +2611,28 @@ class DesktopHelperDriver {
         }
         if (typeof r['bundle_id'] === 'string' && r['bundle_id']) {
             shot.appId = r['bundle_id'];
+        }
+        if (r['occluded_source_frozen'] === true &&
+            r['window_occluded_100pct'] === true) {
+            const rawPct = r['occluded_pct'];
+            const occludedPct = typeof rawPct === 'number' && Number.isFinite(rawPct)
+                ? Math.max(0, Math.min(100, Math.round(rawPct)))
+                : 100;
+            const rawFps = r['content_fps'];
+            const contentFps = typeof rawFps === 'number' && Number.isFinite(rawFps) && rawFps >= 0
+                ? rawFps
+                : undefined;
+            const rawReason = r['occluded_freeze_reason'];
+            const reason = typeof rawReason === 'string' && rawReason.length > 0
+                ? rawReason.slice(0, 64)
+                : undefined;
+            shot.occludedFreeze = {
+                windowOccluded100Pct: occludedPct >= 100,
+                occludedPct,
+                ...(contentFps !== undefined ? { contentFps } : {}),
+                occludedSourceFrozen: true,
+                ...(reason ? { reason } : {}),
+            };
         }
         return shot;
     }
@@ -2359,7 +2723,23 @@ class DesktopHelperDriver {
         if (!exports.GATED_ELEMENT_OPS.has(op)) {
             this.assertNoGate(o);
         }
-        const r = await this.input(op, { ...args, ...policyArgs(o.policy), ...actorArgs(o), ...gateArgs(o) }, timeoutMs + (o.gate ? exports.GATE_EXTRA_TIMEOUT_MS : 0));
+        let r;
+        try {
+            r = await this.input(op, {
+                ...args,
+                ...policyArgs(o.policy),
+                ...actorArgs(o),
+                ...gateArgs(o, this.profile.forwardReplayMetadata !== false),
+            }, timeoutMs + (o.gate ? exports.GATE_EXTRA_TIMEOUT_MS : 0));
+        }
+        catch (err) {
+            if ('bg_input' in args &&
+                err instanceof driver_1.ComputerDriverError &&
+                isBgSkyLightFallbackFailedError(err)) {
+                rethrowBgFallbackError(err);
+            }
+            throw err;
+        }
         raw?.(r);
         if ('bg_input' in args) {
             this.noteBgInput(op, r);
@@ -2410,7 +2790,9 @@ class DesktopHelperDriver {
             if (g.secureField) {
                 this.recordFinalCaptureSuppression(args, g.bundleId, !g.bundleId.trim());
             }
-            throw new driver_1.ComputerGatedError(g);
+            throw new driver_1.ComputerGatedError(g, typeof r['fg_session_opened'] === 'boolean'
+                ? { fgSessionOpened: r['fg_session_opened'] }
+                : undefined);
         }
         this.recordResolvedAppAlias(args['app'], r['resolved_bundle_id'] ?? r['bundle_id']);
         this.previewTracker.record(op, args, r);

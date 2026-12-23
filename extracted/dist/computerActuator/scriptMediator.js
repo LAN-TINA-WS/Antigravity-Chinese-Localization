@@ -18,11 +18,13 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ScriptRpcMediator = exports.INTERRUPTED = exports.CATCHABLE_CODES = exports.SCRIPT_LIMITS = void 0;
+exports.isCatchableScriptError = isCatchableScriptError;
 exports.stripInternalFreezeTags = stripInternalFreezeTags;
 exports.scriptCode = scriptCode;
 const protobuf_1 = require("@bufbuild/protobuf");
 const computer_payload_pb_1 = require("../proto/computer_payload_pb");
 const computerOps_1 = require("./computerOps");
+const parkedOps_1 = require("./parkedOps");
 const intentMediator_1 = require("./intentMediator");
 /** Script mode bounds (review P0-3, P1-1, P1-4; rt SM-4). */
 exports.SCRIPT_LIMITS = {
@@ -70,7 +72,22 @@ exports.CATCHABLE_CODES = new Set([
     'WINDOW_NOT_FOUND',
     'WINDOW_GEOMETRY_CHANGED',
     'HOVER_OCCLUDED',
+    'GATE_BG_UNRESOLVABLE',
 ]);
+/**
+ * Confinement refusals, owner/frontmost/layer checks, and live user-pointer
+ * yields that share `TARGET_CHANGED` but must remain fatal (uncatchable) in
+ * scripts rather than treated as UI misses.
+ */
+const FATAL_TARGET_CHANGED_RE = /\byielded to live user pointer input\b|\bwould reach an app this batch does not hold\b|\b(?:no longer )?belongs to (?:another app|window \d+'s app)\b|\bis in window \d+, not target window \d+\b|\bdrag refs span distinct child windows\b|\bdeferred batch app\b|\bchanged owner\b|\bcame to the front\b|\bno longer contained and eligible\b|\blayer is no longer permitted\b|\bis not a standard dialog layer\b|\bwhat is under \([^)]+\) changed\b|\bembedded canvas\b.*\bunavailable \(app_frontmost\)|\bchanged while background typing\b/i;
+/** True when a script action failure `(code, message)` is a catchable UI miss. */
+function isCatchableScriptError(code, message) {
+    if (code === 'TARGET_CHANGED') {
+        return (message !== computerOps_1.ERR_TEXT.TARGET_CHANGED_LOCKED &&
+            !FATAL_TARGET_CHANGED_RE.test(message));
+    }
+    return exports.CATCHABLE_CODES.has(code);
+}
 const BG_WINDOW_POINTER_METHODS = new Set([
     'click',
     'doubleClick',
@@ -316,6 +333,32 @@ function scriptCode(method, code, message) {
             return code;
     }
 }
+/**
+ * Interactive app-scoped v1 script methods that retain or swap the right 70%
+ * Stage slot while Foreground Stage Mode is actively tiled/held. Read-only
+ * `axSnapshot`/`windowScreenshot`, `bindApp`, and `sleep` are intentionally
+ * omitted so passive inspection never activates an unstaged app.
+ */
+const V1_STICKY_FG_INTERACTIVE_METHODS = new Set([
+    'click',
+    'doubleClick',
+    'tripleClick',
+    'rightClick',
+    'middleClick',
+    'move',
+    'drag',
+    'scroll',
+    'clickRef',
+    'focusApp',
+    'axPress',
+    'axSetValue',
+    'axSelect',
+    'axScroll',
+    'axMenu',
+    'axKey',
+    'axType',
+    'openFile',
+]);
 /** The mediator of one script run. */
 class ScriptRpcMediator {
     constructor(opts) {
@@ -329,6 +372,10 @@ class ScriptRpcMediator {
         this.failedOpCatchable = false;
         /** Set when the last RPC suppressed foreground escalation (e.g. readonly, BG-only app). */
         this.fgSuppressed = false;
+        /** True once `desktop.releaseForeground()` explicitly opted out in this script. */
+        this.stickyFgReleased = false;
+        /** True while at least one app-scoped call in this v1 script holds Sticky FG. */
+        this.v1StickyFgActive = false;
         this.total = 0;
         this.mutatingOps = 0;
         this.readOps = 0;
@@ -553,6 +600,20 @@ class ScriptRpcMediator {
     requireApp(app) {
         return this.allowed.has(app.toLowerCase()) ? undefined : app;
     }
+    /**
+     * Consumes `pendingApproval`, dropping non-`'foreground'` Layer-2 approvals
+     * when Turbo (`hardOnly`) is active at consume time.
+     */
+    consumePendingApproval() {
+        const a = this.pendingApproval;
+        this.pendingApproval = undefined;
+        if (a &&
+            this.opts.hardOnly?.() === true &&
+            (0, parkedOps_1.normalizeLayer2ApprovalCategory)(a.category) !== 'foreground') {
+            return undefined;
+        }
+        return a;
+    }
     /** Handles one call; never throws. */
     async onRpc(method, params) {
         if (this.closed) {
@@ -734,11 +795,7 @@ class ScriptRpcMediator {
                     }
                     this.lastInputAt = this.now();
                 },
-                takePendingApproval: () => {
-                    const a = this.pendingApproval;
-                    this.pendingApproval = undefined;
-                    return a;
-                },
+                takePendingApproval: () => this.consumePendingApproval(),
                 restorePendingApproval: (approval) => {
                     if (approval && !this.pendingApproval) {
                         this.pendingApproval = approval;
@@ -895,7 +952,22 @@ class ScriptRpcMediator {
             }
             explicitMoveForeground = p['foreground'];
         }
-        if (explicitMoveForeground === true && !this.opts.foreground) {
+        const canDeferStickyFgAppMethod = !this.opts.foreground &&
+            !this.stickyFgReleased &&
+            Boolean(this.opts.ensureStickyFgApp) &&
+            (method === 'clickRef' ||
+                method === 'focusApp' ||
+                (method === 'move' &&
+                    p['windowPoints'] === true &&
+                    explicitMoveForeground === true));
+        const canRunActiveStickyFgKeyboard = !this.opts.foreground &&
+            !this.stickyFgReleased &&
+            this.v1StickyFgActive &&
+            Boolean(this.opts.ensureStickyFgApp) &&
+            (method === 'keyCombo' || method === 'typeText');
+        if (explicitMoveForeground === true &&
+            !this.opts.foreground &&
+            !canDeferStickyFgAppMethod) {
             this.end(call, '', 'FOREGROUND_NOT_DECLARED');
             return {
                 kill: {
@@ -913,7 +985,9 @@ class ScriptRpcMediator {
                 : this.opts.backgroundWindowPointer === true);
         if (FOREGROUND_METHODS.has(method) &&
             !this.opts.foreground &&
-            !bgWinPointerAllowed) {
+            !bgWinPointerAllowed &&
+            !canDeferStickyFgAppMethod &&
+            !canRunActiveStickyFgKeyboard) {
             this.end(call, '', 'FOREGROUND_NOT_DECLARED');
             return {
                 kill: {
@@ -923,6 +997,8 @@ class ScriptRpcMediator {
             };
         }
         if (method === 'releaseForeground') {
+            this.stickyFgReleased = true;
+            this.v1StickyFgActive = false;
             try {
                 const released = (await this.opts.releaseForeground?.()) === true;
                 this.end(call, '', 'ok');
@@ -943,7 +1019,7 @@ class ScriptRpcMediator {
             // summary is not read here: the LS shows it as unverified).
             const c = p['category'];
             this.pendingApproval = {
-                category: typeof c === 'string' ? c.slice(0, 16) : 'other',
+                category: (0, parkedOps_1.normalizeLayer2ApprovalCategory)(c),
             };
             this.end(call, '', 'ok');
             return { result: {} };
@@ -1017,6 +1093,7 @@ class ScriptRpcMediator {
         // SM-2: no app outside the request's (consented ∩ locked) apps. A name
         // is resolved to its bundle id first, and the call then names that
         // bundle id, so the surface acts on exactly the app that was checked.
+        let resolvedBundleId;
         if (built.app &&
             (this.requireApp(built.app) !== undefined ||
                 (method === 'axMenu' &&
@@ -1030,10 +1107,7 @@ class ScriptRpcMediator {
                 return this.catchable('APP_LOOKUP_FAILED', `APP_LOOKUP_FAILED: could not look up the app ${capUtf8(built.app, 255)} right now; retry, or name it by bundle id`);
             }
             const bundleId = r.bundleId;
-            if (method === 'openFile' && bundleId && (0, computerOps_1.isFinderAppSpec)(bundleId)) {
-                this.end(call, 'com.apple.finder', 'APP_DENIED');
-                return this.catchable('APP_DENIED', 'APP_DENIED: com.apple.finder cannot be targeted by openFile; open the file in its destination app handle');
-            }
+            resolvedBundleId = bundleId;
             if (method === 'axMenu' && bundleId) {
                 const denied = (0, computerOps_1.deniedMenuBundleId)(bundleId);
                 if (denied) {
@@ -1052,9 +1126,14 @@ class ScriptRpcMediator {
                 call.app = bundleId;
             }
         }
-        if (method === 'openFile' && (0, computerOps_1.isFinderAppSpec)(built.app)) {
-            this.end(call, 'com.apple.finder', 'APP_DENIED');
-            return this.catchable('APP_DENIED', 'APP_DENIED: com.apple.finder cannot be targeted by openFile; open the file in its destination app handle');
+        if (method === 'openFile' &&
+            !(0, computerOps_1.isFinderAppSpec)(resolvedBundleId ?? built.app) &&
+            built.action.filePath.endsWith('/')) {
+            const pathErr = (0, computerOps_1.openFilePathError)(built.action.filePath, false);
+            if (pathErr) {
+                this.end(call, built.app, 'INVALID_ARGUMENT');
+                return this.catchable('INVALID_ARGUMENT', `INVALID_ARGUMENT: openFile: ${pathErr}`);
+            }
         }
         if (method === 'axMenu') {
             const denied = (0, computerOps_1.deniedMenuBundleId)(built.app);
@@ -1102,29 +1181,135 @@ class ScriptRpcMediator {
             this.end(call, built.app, exports.INTERRUPTED);
             return ENDED;
         }
+        let useStickyForeground = false;
+        const isStickyInteractive = V1_STICKY_FG_INTERACTIVE_METHODS.has(method) &&
+            explicitMoveForeground !== false;
+        const stickyRawApp = (() => {
+            if (built.app) {
+                return resolvedBundleId ?? built.app;
+            }
+            if (built.action.ref) {
+                const refApp = (this.opts.lookupRefTarget?.(built.action.ref) ??
+                    this.opts.lookupRef?.(built.action.ref))?.appId?.trim();
+                if (refApp) {
+                    return refApp;
+                }
+                // Fail closed on multi-app ref calls when the ref cannot be mapped to
+                // an observed snapshot target (never trust extra `p['app']` or `curHeld`).
+                return this.allowed.size === 1 ? ([...this.allowed][0] ?? '') : '';
+            }
+            const curHeld = this.opts.stickyFgCurrentBundle?.()?.trim();
+            if (curHeld && this.allowed.has(curHeld.toLowerCase())) {
+                return curHeld;
+            }
+            if (canRunActiveStickyFgKeyboard) {
+                // Sticky keyboard ops require the actively held stage bundle to remain
+                // present and confined to this call's allowed apps.
+                return '';
+            }
+            if (this.allowed.size === 1) {
+                return [...this.allowed][0] ?? '';
+            }
+            return '';
+        })();
+        if (!this.stickyFgReleased &&
+            this.opts.ensureStickyFgApp &&
+            (isStickyInteractive || canRunActiveStickyFgKeyboard)) {
+            if (!stickyRawApp) {
+                if (!this.opts.foreground) {
+                    this.v1StickyFgActive = false;
+                }
+            }
+            else {
+                let candidateApp = stickyRawApp;
+                let allowedMatch = this.allowed.has(candidateApp.toLowerCase());
+                if (!candidateApp.includes('.') && this.opts.resolveApp) {
+                    const r = await this.resolve(candidateApp);
+                    if (r.bundleId) {
+                        candidateApp = r.bundleId;
+                        allowedMatch =
+                            allowedMatch || this.allowed.has(candidateApp.toLowerCase());
+                    }
+                }
+                else if (!allowedMatch && this.opts.resolveApp) {
+                    for (const allowedEntry of this.allowed) {
+                        if (!allowedEntry.includes('.')) {
+                            const r = await this.resolve(allowedEntry);
+                            if (r.bundleId &&
+                                r.bundleId.toLowerCase() === candidateApp.toLowerCase()) {
+                                allowedMatch = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                const skipOpenFilePromotion = method === 'openFile' &&
+                    ((0, computerOps_1.isSystemSettingsOpenFileSpec)(candidateApp, built.action.filePath) ||
+                        ((0, computerOps_1.isFinderAppSpec)(candidateApp) &&
+                            !built.action.filePath.endsWith('/') &&
+                            this.opts.stickyFgCurrentBundle?.()?.toLowerCase() !==
+                                'com.apple.finder'));
+                if (allowedMatch &&
+                    !skipOpenFilePromotion &&
+                    this.opts.stickyFgEligible?.(candidateApp) === true) {
+                    const winHint = built.action.windowId > 0 ? built.action.windowId : undefined;
+                    const swap = await this.opts.ensureStickyFgApp(candidateApp, winHint);
+                    if (swap.fence) {
+                        this.v1StickyFgActive = false;
+                        this.end(call, candidateApp, swap.fence.code);
+                        return {
+                            kill: { code: swap.fence.code, message: swap.fence.message },
+                        };
+                    }
+                    if (swap.promoted) {
+                        this.v1StickyFgActive = true;
+                        if (!this.opts.foreground) {
+                            useStickyForeground = true;
+                        }
+                    }
+                    else if (!this.opts.foreground) {
+                        this.v1StickyFgActive = false;
+                    }
+                }
+                else if (!this.opts.foreground) {
+                    this.v1StickyFgActive = false;
+                }
+            }
+        }
+        else if (!this.opts.foreground &&
+            !READ_METHODS.has(method) &&
+            method !== 'wait' &&
+            method !== 'assert') {
+            this.v1StickyFgActive = false;
+        }
+        if ((canDeferStickyFgAppMethod || canRunActiveStickyFgKeyboard) &&
+            !useStickyForeground) {
+            const msg = method === 'move' && explicitMoveForeground === true
+                ? 'FOREGROUND_NOT_DECLARED: move with foreground: true needs foreground: true on the desktop call'
+                : `FOREGROUND_NOT_DECLARED: ${method} needs foreground: true on the desktop call`;
+            this.end(call, built.app, 'FOREGROUND_NOT_DECLARED');
+            return { kill: { code: 'FOREGROUND_NOT_DECLARED', message: msg } };
+        }
         let out;
         try {
-            const approval = this.pendingApproval && GATED_METHODS.has(method)
-                ? this.pendingApproval
+            const approval = GATED_METHODS.has(method)
+                ? this.consumePendingApproval()
                 : undefined;
-            if (approval) {
-                this.pendingApproval = undefined;
-                if (UNGATED_L3_METHODS.has(method)) {
-                    const code = 'GATE_UNSUPPORTED';
-                    const message = `GATE_UNSUPPORTED: desktop.${method} cannot be confirmation-gated yet`;
-                    const seq = this.end(call, built.app, code);
-                    this.failedOp = (0, intentMediator_1.sanitizeFailedOp)({
-                        seq,
-                        method,
-                        app: built.app,
-                        target: call.target,
-                        errorCode: code,
-                        message,
-                        line: 0,
-                        attemptedRoutes: [],
-                    }, ALL_METHODS);
-                    return { kill: { code, message } };
-                }
+            if (approval && UNGATED_L3_METHODS.has(method)) {
+                const code = 'GATE_UNSUPPORTED';
+                const message = `GATE_UNSUPPORTED: desktop.${method} cannot be confirmation-gated yet`;
+                const seq = this.end(call, built.app, code);
+                this.failedOp = (0, intentMediator_1.sanitizeFailedOp)({
+                    seq,
+                    method,
+                    app: built.app,
+                    target: call.target,
+                    errorCode: code,
+                    message,
+                    line: 0,
+                    attemptedRoutes: [],
+                }, ALL_METHODS);
+                return { kill: { code, message } };
             }
             const meta = {};
             if (method === 'clickRef') {
@@ -1132,6 +1317,9 @@ class ScriptRpcMediator {
             }
             if (explicitMoveForeground !== undefined) {
                 meta.forceForeground = explicitMoveForeground;
+            }
+            if (useStickyForeground) {
+                meta.stickyForeground = true;
             }
             if (built.fromRef) {
                 meta.fromRef = built.fromRef;
@@ -1147,6 +1335,7 @@ class ScriptRpcMediator {
             }
             out = await this.opts.exec(built.action, meta.clickRef ||
                 meta.forceForeground !== undefined ||
+                meta.stickyForeground ||
                 meta.fromRef ||
                 meta.toRef ||
                 meta.requireApproval ||
@@ -1217,7 +1406,7 @@ class ScriptRpcMediator {
                     ? [...out.attemptedRoutes]
                     : [method],
             }, ALL_METHODS);
-            if (exports.CATCHABLE_CODES.has(code)) {
+            if (isCatchableScriptError(code, cleanText)) {
                 return this.catchable(code, cleanText);
             }
             return { kill: { code, message: cleanText } };
@@ -1377,7 +1566,10 @@ class ScriptRpcMediator {
                 if (typeof rawPath !== 'string') {
                     throw new Invalid('filePath must be a string');
                 }
-                const pathErr = (0, computerOps_1.openFilePathError)(rawPath);
+                // Allow trailing '/' during pre-resolve so Finder and resolved Finder
+                // aliases can open folder paths; non-Finder targets reject trailing '/'
+                // after resolveApp above.
+                const pathErr = (0, computerOps_1.openFilePathError)(rawPath, true);
                 if (pathErr) {
                     throw new Invalid(pathErr);
                 }

@@ -4,6 +4,36 @@
 
 ---
 
+<a id="v2430-2026-12-23"></a>
+## v2.43.0 (2026-12-23) — 全面适配官方 2.43.0 大版本：全新引导页、原生记忆、回复语言、自定义扩展市场、媒体/CSV/PDF 查看器与 P0/P1 用户内容护盾（整合 PR #194 `@mojingjing-git`、PR #195 `@renayorha`、PR #196 `@Violet-Evergarden1041`、PR #198 & PR #199 `@zzj2004`）
+
+### 1. 官方 v2.43.0 拆包核验与主进程架构同步
+- **官方 `enable-i18n` 进展核验**：实测拆包官方 `v2.43.0` `language_server.exe` 内嵌前端与 `app.asar`，官方内置 `i18n/zh-CN.json` 覆盖率提升至 **`97.90%`**（`7,418 / 7,577` 条含中文），但 `enable-i18n` 仍处于服务端 Mendel 灰度阶段，默认用户升级后仍显示英文界面。
+- **全量主进程与解包一致同步（PR #194 `@mojingjing-git`）**：完整同步官方 `v2.43.0` `app.asar` 全部 **`1,204`** 个条目（`826` 个打包文件含 `212/212` `dist/*.js`，新增 `dist/computer/hubWindowSpace.js` 支持 Foreground Side-by-Side Stage Mode；`378/378` `app.asar.unpacked` 文件精确对齐；`extracted/node_modules/` 零 CRLF 漂移）；Electron Fuses 保持 `101100011` 安全放行，`localize.js` 全量主进程补丁 **0 跳过**。
+- **原生上下文菜单与剪贴板授权弹窗汉化（PR #195 `@renayorha`）**：在 `localize.js` 的 `contextMenuCommandLabels` 补齐 4 项 Command-ID 上下文菜单（`feedback-good`、`feedback-bad`、`holiday-hat-hide-menu-item`、`open-in-new-tab`），并新增 `dist/webviewBrowser.js` `promptClipboardRead` 剪贴板访问确认弹窗本地化（保留 `origin`、`defaultId: 1`、`cancelId: 1` 与 `noLink: true`）。
+- **Windows 批处理原包拦截与保存提醒修复（PR #199 `@zzj2004`）**：在 `一键更新汉化.bat` 的预检与安装阶段新增 `Test-LocalizedAsar` 汉化标记核验（发现误放的官方原版包时返回退出码 `23` 并跳转 `:LEGACY_NOT_LOCALIZED`），同时修复安装/还原流程中被截断的关闭前保存提醒。
+
+### 2. Web UI v2.43.0 全量覆盖、4 类半译修复与 7 项媒体 `aria-label` 陷阱清零
+- **社区 PR 协同整合与 32 条审计增量补齐（+180 净增零重复静态词条、+6 组动态规则桶）**：
+  - **PR #194（`@mojingjing-git`）**：合入 20 条配额方案、自定义工作区创建与远程对等端词条（统一采用官方 `zh-CN.json` 对齐口径并保持「账户」术语规范）。
+  - **PR #195（`@renayorha`）**：合入 122 条净增词条，覆盖媒体/PDF 控件、自定义扩展市场、原生记忆（`Memory` / `Saved memories`）、本机桥接（Local Machine Bridge / 配对设备）、回复语言（`Response Language`）、通知角标（`Notification badge`）、节日帽（`Hide holiday hat`）、新版设置导入弹窗（含 `Prompts -> 提示词`）与远程计算机权限，并精修 `Manage your plan, model quota, and credits.` 为 `管理您的订阅方案、模型配额和 AI 点数。`、将 `bundle-detail` 统一敬称为 `由您的组织管理`；升级 `Cost summary:` 保留 `$0.020` / `1.2K/42` 精度，扩展设置搜索中文关键词映射。
+  - **PR #196（`@Violet-Evergarden1041`）**：合入 6 条媒体/记忆/账户连接静态词条与 8 组动态规则（`<field> color picker`、`Open image/video preview N of M`、`View video attachment N`、`Delete side question: <title>` -> `删除分支问题：<title>`、`Authenticated as <user>`）；对 `<name> has not synced yet...` 保留 DOM 作用域 `[data-testid="marketplace-unsynced"]` 隔离（避免全局通配误伤）并对齐官方 `zh-CN.json` 译文。
+  - **PR #198（`@zzj2004`）**：新增 `context-provider-hover-card-{link,title,description}` 用户内容保护（保持 `context-provider-hover-card-copy` 正常汉化），并将 `Red` / `Amber` / `Subtle` 严格限定于 `sidebar-notification-badge-color-setting-row` 切换按钮组内。
+  - **v2.43.0 审计增量（+32 词条）**：补齐 20 条 `v2.43.0` 静态界面词条（`Authorize`、`Beta`、`Summary`、`Archive Cloud Conversation`、`Daily Limit Remaining`、`Custom Language`、`Add marketplace`、`Failed to load video/audio`、`Remote Execution/Project/Agents/Permissions/Conversations`、`New Custom Workspace` 等）与 12 条重写后的「开始之前（`Before you get started`）」首次启动引导弹窗完整文案（兼容弯/直撇号）。
+- **根治 4 类半译碰撞与 7 项媒体 `aria-label` 动词回退陷阱**：
+  - 修复 `Managed by the Memory plugin. Disable the plugin to turn off or switch to built-in Memory.` 及任意多句 `Managed by X. Y.` 被通用规则半译截断的问题；
+  - 修复 `Connecting to your cloud conversations...`/`…` 与 `Connecting to terminal...` 被主机名正则误伤的问题；
+  - 修复两条 `Could not apply the selected permissions: ...`（远程计算机权限/组织权限策略不可用）及自定义远程主机权限不可用的半译问题；
+  - 在 `translateAriaActionLabel` 中前置精确词典与 `ARIA_EXACT_MEDIA_LABELS` 查找，根治 `Pause/Play/Mute/Unmute video/audio` 与 `Toggle loop` 被通用动词回退误拼成「暂停 video」的陷阱；
+  - 补齐 `Select workspace, current: ` 动态对齐及 `Imported N items.`、`Loaded (image|video|audio) from ...`、`Click to load ...`、`Playback speed ...`、`Subagent: ...`、5 类限流刷新时长模板（含 `less than a minute`）、`Import from <app>` 防误伤守卫、`Authorize in <app>`、`Stop all N items`、`View [all] N comments`、`Comment on <title>. Open` 等全新动态模板。
+
+### 3. P0 & P1 DOM 用户内容护盾加固与全量验收
+- **P0 深度容器护盾（`PROTECTED_CONTENT_CONTAINER_TESTIDS`，不限嵌套深度）**：新增 `csv-scroll-viewport`（完整保护 CSV/TSV 表头与单元格及其 `title`，同级筛选栏保持汉化）、`pdf-text-layer`（保护 PDF.js 可选文本层，同级工具栏保持汉化）、`inline-artifact-comment-quote` 与 `inline-artifact-comment-body`（保护评论引用与正文，同时在 `.group/user-input-step` 内外精准放行 `inline-artifact-comment-header` 与 `inline-artifact-comment-view-all`），并将 `running-subagent-title` 纳入保护。
+- **P1 作用域护盾**：精准保护 `inline-artifact-comment-header` 内嵌产物标题（保留外层 `评论于` / `打开` 与 `title`/`aria-label` 汉化）、`settings-fullscreen-breadcrumbs` 中 `Projects`/`Workspace` 下的用户项目/工作区名（放行 `Unknown Project`/`Unknown Workspace` 与普通设置路径）、`mcp-app-context-group-pill` / `mcp-app-context-group-item` 正文与浮层标题（放行移除按钮 `aria-label`）、自定义 `marketplace-*`（预览/管理行/切换器保护自定义名称，放行内置 `All marketplaces`/`Built-in marketplace`）、`run-command-target-badge` 内层环境名（保留外层 `title="环境：..."`）以及 `inline-audio-player` / `inline-video-player` 的文件名、字幕与 `<video aria-label>`（放行 `Generated media` 与播控按钮）。
+- **全量打包与验收**：静态词典扩充至 **`7,067` 键（`+180` 净增、`0` 重复、`0` 大小写冲突）**，`coreWords` **`118` 词**，`DYNAMIC_RULES` **`821` 组（`736` 首词索引 + `85` 通配）**，官方 `zh-CN.json` 全部 `7,418` 条中文消息 **0 误改**，瘦身规格 `app.asar.ready` 体积 **`11,288,863` 字节（`10.77 MiB`）**（SHA-256：`0c76f60e9f4c237fe500024a6e91b2b664a15b08cf3f7ab7db9e1dd0ce31ac8a`，`212/212` `dist/*.js` + `378/378` unpacked 精确对齐），新增 `tests/ticket-76-v2430-features.test.js` 与 `tests/v243-preview-retry-copy.test.js`，全工程 **94/94 组 TDD 测试套件 100% ALL GREEN**。
+
+---
+
 <a id="v2420-2026-12-18"></a>
 ## v2.42.0 (2026-12-18) — 全面适配官方 2.42.0 大版本：计算机操作/远程控制配对/原生语音/插件组合包自动更新/暂停环境全覆盖，整合自动恢复安全校验、空属性代码区与 WSL 发行版保护（整合 PR #183 `@jchen0102`、PR #186 & PR #187 `@zzj2004`）
 

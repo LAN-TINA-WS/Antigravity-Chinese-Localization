@@ -21,7 +21,7 @@ This document is dedicated to developers and contributors interested in the inne
         ┌───────────┴───────────┐
         ▼                       ▼
   [ Compute: Buckets & Caches ]  [ Scheduling: Microtasks & Pruning ]
-  • Map O(1) + 815-rule buckets  • Unified word-boundary regex (CORE_WORDS_UNION_REGEX)
+  • Map O(1) + 821-rule buckets  • Unified word-boundary regex (CORE_WORDS_UNION_REGEX)
   • ASCII bypass + LRU/longMiss  • Per-pass O(1) ancestor-bitmask pruning & zero querySelector
   • WeakMap text & attr caching  • queueMicrotask batching + idle route debounce
         │                       │
@@ -42,7 +42,7 @@ This document is dedicated to developers and contributors interested in the inne
 In dynamic AI workstation workflows, a single UI render may involve thousands of text nodes. Excessive overhead in the localization engine would block the browser main thread and cause visible frame drops.
 
 ### 1. Precompiled Map Hash Lookups
-- **Legacy Issue**: Previous community versions iterated over the entire dictionary (originally 1,300+ keys, now `6,887` keys) via `for...in` loops on misses, degrading lookup complexity to $O(N)$.
+- **Legacy Issue**: Previous community versions iterated over the entire dictionary (originally 1,300+ keys, now `7,067` keys) via `for...in` loops on misses, degrading lookup complexity to $O(N)$.
 - **Solution**: At startup, all zero-duplicate keys are compiled into `lowerDictionary = new Map()`. Lookups execute via `dictionary[core] || lowerDictionary.get(core.toLowerCase())`, reducing lookup time strictly to $O(1)$.
 
 ### 2. ASCII Short-Circuit (Fast Path)
@@ -63,9 +63,9 @@ In dynamic AI workstation workflows, a single UI render may involve thousands of
   - `longMissCache`: hashes `513–4,096` char unmatched paragraphs with FNV-1a-32 into a bounded `256`-entry `Set`, keeping long conversation text from re-running the full dynamic rule pipeline.
 
 ### 4. First-Token Dynamic Rule Bucketing & Order-Preserving Merge (`DYNAMIC_PREFIX_BUCKETS`, PR #139)
-- **Linear Scan Bottleneck**: As upstream coverage grew to **`815` dynamic rules**, testing every unmatched English sentence linearly caused hundreds of wasted regex evaluations and double `.test()` + `.replace()` overhead on hits.
-- **First-Token Buckets + Two-Pointer Priority Merge**: At startup, `DYNAMIC_RULES` (`815` entries) are indexed into:
-  - `DYNAMIC_PREFIX_BUCKETS`: **`730` rules** keyed by leading token / prefix feature;
+- **Linear Scan Bottleneck**: As upstream coverage grew to **`821` dynamic rules**, testing every unmatched English sentence linearly caused hundreds of wasted regex evaluations and double `.test()` + `.replace()` overhead on hits.
+- **First-Token Buckets + Two-Pointer Priority Merge**: At startup, `DYNAMIC_RULES` (`821` entries) are indexed into:
+  - `DYNAMIC_PREFIX_BUCKETS`: **`736` rules** keyed by leading token / prefix feature;
   - `DYNAMIC_WILDCARD_RULES`: **`85` fallback rules** without a fixed prefix;
   - At runtime, a two-pointer merge walks the matched prefix bucket and wildcard list strictly by declaration `order` while computing replacements in a single match pass — preserving exact sequential semantics (`0` diffs across 12,102 verification samples) while sharply shrinking candidate rules.
 
@@ -152,7 +152,7 @@ The engine implements slice-level leading interceptors that match and format bot
 - **Shadow DOM Penetration**: Recursively verifies ancestors up to the root level;
 - **Absolute Whitelist Exclusion**: Excludes `INPUT`, `TEXTAREA`, `contenteditable`, Monaco Editor containers/lines, `.group/user-input-step` / `[data-testid="user-message-content"]` user message bubbles, and inline literal/code tags (`CODE`, `PRE`, `KBD`, `SAMP`, `VAR`);
 - **AI Chat Body `[data-markdown-root]` Physical Isolation & Embedded Chrome Carve-Outs (v2.41.1)**: Skips AI chat replies, Side Question replies, artifact previews, `markdown-code-block-preview`, `automation-instructions-markdown`, and hover docs, whitelisting only `toast-notification` and `nux-card` system UI chrome; for `v2.41.1` Markdown-embedded official UI controls, uses bounded `translateMarkdownCarvedOutSubtrees` + blocker ancestor validation to selectively translate 8 controls (`html-selection-add-to-chat`, `html-selection-comment`, `agent-embed-open-button`, `code-block-preview-toggle`, `markdown-table-menu`, `plugin-card-fallback`, and `chat-credential-card-action`/`scope`) while inline widget iframes (`agent-embed-iframe`, etc.) stay sandboxed without `allow-same-origin` and adjacent AI prose, `<pre>`/`<code>`, `markdown-code-block-preview`, and `chat-credential-card-hosts` stay strictly skipped;
-- **10-Surface File/Directory & `v2.39.0` / `v2.40.0` / `v2.41.1` User-Content Shields (PR #144 + v2.39.0 + v2.40.0 + v2.41.1)**: Shields file trees, directory views, path breadcrumbs, file titles/tabs (including bare `file-title-name` without `data-file-uri`), FastPick items, terminal CWD, HTML artifact comments (`comment-card-text` / `pill-comment-anchor-text`), dynamic terminal rows/tabs (`bottom-terminal-panel-row-*` / `.agy-aux-tab-title`), custom conversation groups, branch/worktree labels, `Forked from` parent titles, Diff `For Turn` prompts, remote search snippets, `v2.40.0`'s `mobile-deployment-name`/model base & custom names/`update-confirm-modal` active lists/`project-invites-list`/`rewind-request-step`/`queued-message-drag-overlay`/coordinator & sidebar agent names, plus `v2.41.1`'s `isProtectedV241UserContentSelf` (sidebar agent hover cards & threads, coordinator cards & `selected-agent-chip`, side-question/subagent/running-group titles, bare filenames in binary/Office no-preview fallbacks, MCP store titles with inner `by Google`/`by Organization` badges carved out, custom MCP server names/commands/outer `title`, `permission-trigger-command` `span.font-mono` + parent `title`, plugin author & view titles, automation/doc titles, Webview download/prompt content, external link URIs, browser URL/IME preedit, live user turns, LSP hovers, frontmatter, mention chips, and feed replies); hardened with 8 official `zh-CN` sentinels (`文件路径面包屑导航`, `修改项目/工作区名称`, `按轮次`, `回溯到以下消息之前：`, `此计算机`/`这台电脑`, `新工作树`, `原始对话`, optional trailing `。` on empty settings search) for zero-mangle coexistence with upstream `chrome.i18n` (`enable-i18n`);
+- **10-Surface File/Directory & `v2.39.0`–`v2.43.0` P0/P1 User-Content Shields (PR #144 + v2.39.0–v2.43.0)**: Shields file trees, directory views, path breadcrumbs, file titles/tabs (including bare `file-title-name` without `data-file-uri`), FastPick items, terminal CWD, HTML artifact comments, dynamic terminal rows/tabs, custom conversation groups, branch/worktree labels, `Forked from` parent titles, Diff `For Turn` prompts, remote search snippets, `v2.40.0`–`v2.42.0` deployment/model/invite/queue/coordinator/upload/pairing/MCP shields, plus `v2.43.0`'s unlimited-depth P0 user-content containers (`PROTECTED_CONTENT_CONTAINER_TESTIDS`: `csv-scroll-viewport`, `pdf-text-layer`, `inline-artifact-comment-quote`, `inline-artifact-comment-body`, while carving out `inline-artifact-comment-header` & `inline-artifact-comment-view-all` both standalone and inside `.group/user-input-step`) and `running-subagent-title`, alongside P1 scoped shields (`context-provider-hover-card-{link,title,description}`, `settings-fullscreen-breadcrumbs` project/workspace crumb, `mcp-app-context-group-pill`/`-item` & popover header, custom `marketplace-*` names/descriptions, `run-command-target-badge`, `inline-audio-player`/`inline-video-player` filenames & captions, plus exact media `aria-label` pre-checks in `translateAriaActionLabel`); hardened with 8 official `zh-CN` sentinels for zero-mangle coexistence with upstream `chrome.i18n` (`enable-i18n`, `7,418` CJK entries in `v2.43.0`);
 - **Value Attribute Lockdown**: Strict refusal to translate input `value` attributes.
 
 ### 2. Dashboard Shield Against Password Managers
@@ -182,12 +182,12 @@ npm test
 
 This rebuild script reapplies translations to `extracted/`, packs with the pinned `@electron/asar` version and `--unpack-dir` exclusion rules, validates the resulting archive version, and atomically replaces `app.asar.ready`. Commit the updated `extracted/` files together with `app.asar.ready`. This workflow touches only the repository workspace.
 
-### 1. Official Slim Size Guarantee (4.53 MB on v2.12.0 / ~6.23 MB on v2.33.0 / ~7.40 MiB on v2.34.0 / ~7.56 MiB on v2.35.0 / ~7.60 MiB on v2.35.1 / ~7.61 MiB on v2.35.2 / ~7.75 MiB on v2.36.0 / ~7.89 MiB on v2.37.0 / ~8.51 MiB on v2.38.0 / ~8.56 MiB on v2.38.0.1 / 8.84 MiB on v2.39.0 / ~9.28 MiB on v2.40.0 / ~9.59 MiB on v2.41.1 & v2.41.2 / ~10.25 MiB on v2.42.0)
+### 1. Official Slim Size Guarantee (4.53 MB on v2.12.0 / ~6.23 MB on v2.33.0 / ~7.40 MiB on v2.34.0 / ~7.56 MiB on v2.35.0 / ~7.60 MiB on v2.35.1 / ~7.61 MiB on v2.35.2 / ~7.75 MiB on v2.36.0 / ~7.89 MiB on v2.37.0 / ~8.51 MiB on v2.38.0 / ~8.56 MiB on v2.38.0.1 / 8.84 MiB on v2.39.0 / ~9.28 MiB on v2.40.0 / ~9.59 MiB on v2.41.1 & v2.41.2 / ~10.25 MiB on v2.42.0 / ~10.77 MiB on v2.43.0)
 Native modules like `chrome-devtools-mcp` and Windows multi-DPI `icon.ico` reside in `resources/app.asar.unpacked/`. Packing rules must explicitly decouple them (PR #170 preserves root `LICENSE` and `package.json` for exact `378/378` unpacked parity):
 ```bash
 npx --yes @electron/asar@3.2.18 pack "<extract_dir>" "<output_asar>" --unpack-dir "**/chrome-devtools-mcp{,/**}" --unpack "icon.ico"
 ```
-This prevents 21MB+ bundle bloat and keeps `app.asar` strictly aligned with each upstream version's official distribution size (4.53 MB on v2.12.0, ~6.23 MB on v2.33.0, ~7.40 MiB on v2.34.0, ~7.56 MiB on v2.35.0, ~7.60 MiB on v2.35.1, ~7.61 MiB on v2.35.2, ~7.75 MiB on v2.36.0, ~7.89 MiB on v2.37.0, ~8.51 MiB on v2.38.0, ~8.56 MiB on v2.38.0.1, `8.84 MiB` on `v2.39.0`, `~9.28 MiB` on `v2.40.0`, `~9.59 MiB` on `v2.41.1` / `v2.41.2`, and `~10.25 MiB` on `v2.42.0`). In addition, the dictionary and DOM runtime engine are modularized under `src/dictionary.js`, `src/dom-translator.js`, and `src/build-injection.js` to eliminate backtick template-escaping bugs.
+This prevents 21MB+ bundle bloat and keeps `app.asar` strictly aligned with each upstream version's official distribution size (4.53 MB on v2.12.0, ~6.23 MB on v2.33.0, ~7.40 MiB on v2.34.0, ~7.56 MiB on v2.35.0, ~7.60 MiB on v2.35.1, ~7.61 MiB on v2.35.2, ~7.75 MiB on v2.36.0, ~7.89 MiB on v2.37.0, ~8.51 MiB on v2.38.0, ~8.56 MiB on v2.38.0.1, `8.84 MiB` on `v2.39.0`, `~9.28 MiB` on `v2.40.0`, `~9.59 MiB` on `v2.41.1` / `v2.41.2`, `~10.25 MiB` on `v2.42.0`, and `~10.77 MiB` / `11,288,863` bytes on `v2.43.0` with `212/212` `dist/*.js` and `378/378` unpacked parity). In addition, the dictionary and DOM runtime engine are modularized under `src/dictionary.js`, `src/dom-translator.js`, and `src/build-injection.js` to eliminate backtick template-escaping bugs.
 
 ### 2. `injectOrUpdate` Seamless Upgrades & Batched Injection I/O (PR #139)
 - **Clean Payload Replacement**: Truncates legacy injection blocks cleanly and writes the updated engine payload, ensuring smooth upgrades without manual cleanups.
@@ -200,11 +200,11 @@ This prevents 21MB+ bundle bloat and keeps `app.asar` strictly aligned with each
 ### 1. Architectural Trade-off (UX vs Repository Size)
 To give end users a seamless out-of-the-box experience without build toolchain prerequisites, PR #42 tracked the pre-compiled patch `app.asar.ready` directly in Git.
 - **Core Benefit**: Users downloading the source archive (via GitHub "Download ZIP" or clone) get the pre-built patch ready for instant execution. Running the one-click batch script requires zero local Node.js/asar dependencies.
-- **Physical Cost**: As a content-addressable storage engine, Git cannot perform efficient line-by-line delta compression on monolithic binary archives (`.asar`). Each version bump writes a ~10.25 MiB (~10.75 MB) standalone Blob object into `.git/objects`, causing linear history growth over time.
+- **Physical Cost**: As a content-addressable storage engine, Git cannot perform efficient line-by-line delta compression on monolithic binary archives (`.asar`). Each version bump writes a ~10.77 MiB (~11.29 MB) standalone Blob object into `.git/objects`, causing linear history growth over time.
 
 ### 2. Scope of Impact
 - **End Users (Completely Unaffected)**:
-  1. Users downloading release assets (`app.asar` / `default.zip`) receive clean snapshots with zero Git history (`~10.25 MiB` on `v2.42.0`);
+  1. Users downloading release assets (`app.asar` / `default.zip`) receive clean snapshots with zero Git history (`~10.77 MiB` on `v2.43.0`);
   2. Users clicking "Download ZIP" on GitHub download branch snapshots with no `.git` metadata;
   3. Local installation directories maintain only the single active file.
 - **Developers & Full Clones (Historical Accumulation)**:

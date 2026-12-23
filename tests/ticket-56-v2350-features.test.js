@@ -507,6 +507,40 @@ if (process.platform === 'win32') {
     });
   }
 
+  const tmpInstall = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-t56-offline-install-'));
+  try {
+    const target = path.join(tmpInstall, 'app.asar');
+    const backup = path.join(tmpInstall, 'app.asar.bak');
+    const wrongReady = path.join(tmpInstall, 'app.asar.ready');
+    const official = buildTestAsar(readAsarPackageVersion(readyAsarPath), false);
+    fs.writeFileSync(target, official);
+    fs.writeFileSync(wrongReady, official);
+
+    const rejected = runOfflineBat(tmpInstall, { ANTIGRAVITY_READY_FILE: wrongReady });
+    check(
+      'Windows 离线预检拒绝误作补丁的同版官方原包，不关闭客户端或生成备份',
+      rejected.status === 1 && rejected.stdout.includes('未检测到汉化指纹') &&
+        !rejected.stdout.includes('[1/3]') && !fs.existsSync(backup) && fs.readFileSync(target).equals(official),
+      true
+    );
+
+    const installed = runOfflineBat(tmpInstall, { ANTIGRAVITY_READY_FILE: readyAsarPath });
+    check('Windows 离线安装显示保存提示且无命令行错误',
+      installed.stdout.includes('请先保存') && installed.stderr.length === 0, true);
+    check(
+      'Windows 离线安装同版汉化包并保留原版备份',
+      installed.status === 0 && isLocalizedAsar(target) && fs.readFileSync(backup).equals(official),
+      true
+    );
+    const restored = runOfflineBat(tmpInstall, { ANTIGRAVITY_OFFLINE_ACTION: 'restore' });
+    check('Windows 离线还原显示保存提示且无命令行错误',
+      restored.stdout.includes('请先保存') && restored.stderr.length === 0, true);
+    check('Windows 离线安装后还原原版，文件字节与安装前一致',
+      restored.status === 0 && fs.readFileSync(target).equals(official), true);
+  } finally {
+    fs.rmSync(tmpInstall, { recursive: true, force: true });
+  }
+
   // 场景 A: 已汉化 v2.35.0 + 同版纯净原版备份 => 离线安全还原成功
   const tmpA = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-t56-i73-ok-'));
   try {

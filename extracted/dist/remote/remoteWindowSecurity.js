@@ -274,6 +274,11 @@ function refuseRemoteClientCertificates() {
     }
     clientCertificatePolicyInstalled = true;
     electron_1.app.on('select-client-certificate', (event, contents, _url, _list, callback) => {
+        // Another listener (e.g. scriptJail) may already have answered a
+        // destroyed WebContents; never invoke Electron's callback twice.
+        if (event.defaultPrevented) {
+            return;
+        }
         // Without a WebContents (service workers) the session is unknown: keep
         // the default, which local ones may need.
         if (isRemoteContents(contents)) {

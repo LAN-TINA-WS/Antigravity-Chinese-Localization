@@ -8,6 +8,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.FakeBackgroundComputerDriver = exports.FAKE_BOUND = exports.FAKE_WINDOW = exports.FakeComputerDriver = exports.FAKE_FOCUSED = exports.FAKE_PNG = exports.FAKE_DISPLAY = void 0;
 const appIdCodec_1 = require("../computer/appIdCodec");
+const computerOps_1 = require("./computerOps");
 const driver_1 = require("./driver");
 /** The main display the fake reports unless a test changes it. */
 exports.FAKE_DISPLAY = {
@@ -82,6 +83,8 @@ class FakeComputerDriver {
         this.backgroundPointerBatch = false;
         /** Foreground batch restores (describe's fgRestore, fgRestore()). */
         this.fgRestoreOn = false;
+        /** Whether fgRestore honors `keepStage: true` when `fgRestoreOn` is true. */
+        this.fgRestoreKeepStage = true;
         /** DRAG intermediate waypoints (describe's dragWaypoints). */
         this.dragWaypoints = false;
         /** Extended window pointer ops (describe's extendedWindowPointer). */
@@ -143,6 +146,9 @@ class FakeComputerDriver {
             ...(this.backgroundWindowPointer ? { backgroundWindowPointer: true } : {}),
             ...(this.backgroundPointerBatch ? { backgroundPointerBatch: true } : {}),
             ...(this.fgRestoreOn ? { fgRestore: true } : {}),
+            ...(this.fgRestoreOn && this.fgRestoreKeepStage
+                ? { fgRestoreKeepStage: true }
+                : {}),
             ...(this.dragWaypoints ? { dragWaypoints: true } : {}),
             ...(this.extendedWindowPointer ? { extendedWindowPointer: true } : {}),
             ...(this.backgroundOpenFile ? { backgroundOpenFile: true } : {}),
@@ -235,13 +241,14 @@ class FakeComputerDriver {
         return { appId: app.includes('.') ? app : exports.FAKE_FOCUSED.appId };
     }
     async fgRestore(session, o) {
-        if (!this.fgRestoreOn) {
+        if (!this.fgRestoreOn || (o?.keepStage && !this.fgRestoreKeepStage)) {
             return undefined;
         }
         this.noteActor('fg_restore', o ?? {});
         this.record('fg_restore', {
             session,
             ...(o?.teardown ? { teardown: true } : {}),
+            ...(o?.keepStage ? { keepStage: true } : {}),
         });
         return { ...this.fgRestoreResult };
     }
@@ -349,16 +356,49 @@ class FakeComputerDriver {
             return;
         }
         const l1 = this.gated[op];
-        const l1Fires = l1 !== undefined &&
-            (!g.hardOnly ||
-                Boolean(g.force) ||
-                l1.secureField ||
-                l1.tier !== 'standard');
-        const hit = l1Fires ? l1 : g.force ? this.forceGated : undefined;
+        const l2 = g.force ? this.forceGated : undefined;
+        const knownL2Cats = new Set([
+            'delete',
+            'send',
+            'purchase',
+            'share',
+            'auth',
+            'other',
+        ]);
+        const rawCat = (g.force?.category ?? '').trim().toLowerCase();
+        const l2ExplicitOther = rawCat === '' || rawCat === 'other';
+        const isFgStep = rawCat === 'foreground';
+        const l2Cat = isFgStep
+            ? 'foreground'
+            : knownL2Cats.has(rawCat)
+                ? rawCat
+                : 'other';
+        const resolvedL2 = l2 === undefined
+            ? undefined
+            : {
+                ...l2,
+                category: l2Cat,
+                tier: 'hard',
+                ruleId: isFgStep ? 'fg.step' : l2.ruleId,
+            };
+        let hit;
+        if (l1 !== undefined) {
+            if (g.hardOnly && !l1.secureField && l1.tier === 'standard') {
+                hit =
+                    resolvedL2 !== undefined && l2Cat !== l1.category && !l2ExplicitOther
+                        ? { ...resolvedL2, fingerprint: l1.fingerprint }
+                        : undefined;
+            }
+            else {
+                hit = l1;
+            }
+        }
+        else if (resolvedL2 !== undefined && !(g.hardOnly && l2ExplicitOther)) {
+            hit = resolvedL2;
+        }
         if (hit) {
             throw new driver_1.ComputerGatedError({
                 ...hit,
-                crop: hit.crop ? { ...hit.crop, png: hit.crop.png.slice() } : undefined,
             });
         }
     }
@@ -461,12 +501,11 @@ class FakeBackgroundComputerDriver extends FakeComputerDriver {
     }
     async openFile(app, filePath, o) {
         this.noteActor('open_file', o);
-        const resolved = app.includes('.')
-            ? app
-            : (this.appNames[app.toLowerCase()] ?? exports.FAKE_BOUND.appId);
-        if (resolved.toLowerCase() === 'com.apple.finder') {
-            throw new driver_1.ComputerDriverError('APP_DENIED', 'APP_DENIED: com.apple.finder cannot be targeted by open_file', { appId: 'com.apple.finder' });
-        }
+        const resolved = (0, computerOps_1.isFinderAppSpec)(app)
+            ? computerOps_1.FINDER_BUNDLE_ID
+            : app.includes('.')
+                ? app
+                : (this.appNames[app.toLowerCase()] ?? exports.FAKE_BOUND.appId);
         if (o.blockedAppIds?.some((id) => id.toLowerCase() === resolved.toLowerCase())) {
             throw new driver_1.ComputerDriverError('APP_BLOCKED_BY_USER', `APP_BLOCKED_BY_USER: ${resolved} is blocked by user policy`, { appId: resolved });
         }
@@ -481,7 +520,9 @@ class FakeBackgroundComputerDriver extends FakeComputerDriver {
         });
         const appName = resolved === exports.FAKE_BOUND.appId
             ? exports.FAKE_BOUND.appName
-            : (0, appIdCodec_1.formatAppIdLabel)(app) || app;
+            : resolved.toLowerCase() === 'com.apple.finder'
+                ? 'Finder'
+                : (0, appIdCodec_1.formatAppIdLabel)(app) || app;
         return {
             appId: resolved,
             appName,
@@ -492,9 +533,11 @@ class FakeBackgroundComputerDriver extends FakeComputerDriver {
     }
     async axMenu(app, menuPath, o) {
         this.noteActor('ax_menu', o);
-        const resolved = app.includes('.')
-            ? app
-            : (this.appNames[app.toLowerCase()] ?? exports.FAKE_BOUND.appId);
+        const resolved = (0, computerOps_1.isFinderAppSpec)(app)
+            ? computerOps_1.FINDER_BUNDLE_ID
+            : app.includes('.')
+                ? app
+                : (this.appNames[app.toLowerCase()] ?? exports.FAKE_BOUND.appId);
         if (o.blockedAppIds?.some((id) => id.toLowerCase() === resolved.toLowerCase())) {
             throw new driver_1.ComputerDriverError('APP_BLOCKED_BY_USER', `APP_BLOCKED_BY_USER: ${resolved} is blocked by user policy`, { appId: resolved });
         }
@@ -558,6 +601,9 @@ class FakeBackgroundComputerDriver extends FakeComputerDriver {
     }
     async resolveApp(app) {
         this.record('resolve_app', { app });
+        if ((0, computerOps_1.isFinderAppSpec)(app)) {
+            return computerOps_1.FINDER_BUNDLE_ID;
+        }
         return app.includes('.') ? app : this.appNames[app.toLowerCase()];
     }
     async resolveApps(apps, o) {

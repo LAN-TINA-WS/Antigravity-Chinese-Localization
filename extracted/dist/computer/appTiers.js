@@ -7,10 +7,9 @@
  *   the authoritative copy, mirrored here; appTiers.test.ts checks parity
  *   by reading the Swift source), and every listed browser (computer use
  *   leaves web pages to browser use). Never upgradable, never stored.
- * - `never_always`: Mail, Messages and Finder may be allowed for a task or a
- *   conversation, never "Always" in P0: their content can be read (reads
- *   aren't confirmed) and sent out through another tool, and Finder opens
- *   files that run code.
+ * - `never_always`: apps that may be allowed for a task or a conversation,
+ *   never "Always" (intentionally empty under the minimal core guard; tier
+ *   scaffolding stays in place).
  * - `normal`: everything else.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -18,9 +17,9 @@ exports.BUNDLE_ID_RE = exports.NEVER_ALWAYS_BUNDLE_IDS = exports.HARD_DENIED_SYS
 exports.appTierOf = appTierOf;
 /**
  * Mirrors desktop-helper/Confinement.swift `denyBundleIds` (lowercased):
- * passwords and secrets, terminals, scriptable automation apps, code editors /
- * IDEs, Antigravity / Jetski installs, and system settings / consent prompts.
- * The helper also denies the running Hub itself by pid and bundle path.
+ * passwords and secrets, Apple Terminal, Antigravity / Jetski installs, and
+ * OS auth / lock / consent prompts. The helper also denies the running Hub
+ * itself (including an unpackaged dev Electron host) by pid and bundle path.
  */
 exports.HARD_DENIED_BUNDLE_IDS = new Set([
     // Passwords and secrets.
@@ -34,41 +33,19 @@ exports.HARD_DENIED_BUNDLE_IDS = new Set([
     'com.lastpass.LastPass',
     'com.lastpass.lastpassmacdesktop',
     'com.keepersecurity.passwordmanager',
-    // Terminals.
+    // Terminal (only Apple Terminal stays denied).
     'com.apple.Terminal',
-    'com.googlecode.iterm2',
-    'dev.warp.Warp-Stable',
-    'com.mitchellh.ghostty',
-    'net.kovidgoyal.kitty',
-    'org.alacritty',
-    'com.github.wez.wezterm',
-    'co.zeit.hyper',
-    // Scriptable automation apps.
-    'com.apple.ScriptEditor2',
-    'com.apple.Automator',
-    'com.apple.shortcuts',
-    // Code editors / IDEs.
-    'com.apple.dt.Xcode',
-    'com.microsoft.VSCode',
-    'com.microsoft.VSCodeInsiders',
-    'com.google.android.studio',
-    'dev.zed.Zed',
-    'com.todesktop.230313mzl4w4u92',
-    'com.exafunction.windsurf',
-    // Antigravity / Jetski installs and Electron dev host.
+    // Antigravity / Jetski installs.
     'com.google.antigravity',
     'com.google.antigravity.insiders',
     'com.google.antigravity.dev',
     'com.google.antigravity.companion',
     'com.google.jetski',
-    'com.github.Electron',
-    // System settings and consent prompts.
-    'com.apple.systempreferences',
+    // OS auth, lock, and consent prompts.
     'com.apple.SecurityAgent',
     'com.apple.loginwindow',
     'com.apple.UserNotificationCenter',
     'com.apple.coreservices.uiagent',
-    'com.apple.installer',
 ].map((b) => b.toLowerCase()));
 /** Mirrors desktop-helper/Confinement.swift `denyBundlePrefixes`. */
 exports.HARD_DENIED_BUNDLE_PREFIXES = [
@@ -126,13 +103,14 @@ exports.BROWSER_WEB_APP_PREFIXES = [
     'org.chromium.Chromium.app.',
 ].map((b) => b.toLowerCase());
 /**
- * System archive-expansion and disk-image mounter utilities that stay denied
- * across Hub and helper confinement (mirrors desktop-helper/Confinement.swift
- * `denySystemUtilityBundleIds` alongside the vendored golden `denyBundleIds`).
+ * Extra Hub/helper-only system utility bundle IDs denied across Hub and helper
+ * confinement (intentionally empty under the minimal core guard; mirrors
+ * desktop-helper/Confinement.swift `denySystemUtilityBundleIds` alongside the
+ * vendored golden `denyBundleIds`).
  */
-exports.HARD_DENIED_SYSTEM_UTILITY_BUNDLE_IDS = new Set(['com.apple.archiveutility', 'com.apple.DiskImageMounter'].map((b) => b.toLowerCase()));
-/** Apps that are never "Always" besides browsers. */
-exports.NEVER_ALWAYS_BUNDLE_IDS = new Set(['com.apple.mail', 'com.apple.MobileSMS', 'com.apple.finder'].map((b) => b.toLowerCase()));
+exports.HARD_DENIED_SYSTEM_UTILITY_BUNDLE_IDS = new Set();
+/** Apps that are never "Always" besides browsers (intentionally empty). */
+exports.NEVER_ALWAYS_BUNDLE_IDS = new Set();
 /** A bundle id as macOS allows it (reverse DNS; no spaces or controls). */
 var appIdCodec_1 = require("./appIdCodec");
 Object.defineProperty(exports, "BUNDLE_ID_RE", { enumerable: true, get: function () { return appIdCodec_1.BUNDLE_ID_RE; } });

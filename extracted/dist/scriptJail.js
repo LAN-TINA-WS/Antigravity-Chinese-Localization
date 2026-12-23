@@ -33,11 +33,13 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.SCRIPT_JAIL_PRELOAD_PATH = exports.SCRIPT_JAIL_KILL_GRACE_MS = exports.MAX_SCRIPT_JAIL_STACK_BYTES = exports.MAX_SCRIPT_JAIL_ERROR_DETAIL_CODE_LENGTH = exports.MAX_SCRIPT_JAIL_ERROR_MESSAGE_LENGTH = exports.MAX_SCRIPT_JAIL_RPC_PARAMS_NODES = exports.MAX_SCRIPT_JAIL_RPC_PARAMS_BYTES = exports.MAX_SCRIPT_JAIL_RESULT_BYTES = exports.SCRIPT_JAIL_RSS_POLL_INTERVAL_MS = exports.MAX_SCRIPT_JAIL_RSS_KB = exports.MAX_CONSECUTIVE_IDLE_DEATHS = exports.SCRIPT_JAIL_POOL_TARGET_IDLE = exports.MAX_QUEUED_JAILS_GLOBAL = exports.MAX_QUEUED_JAILS_PER_SENDER = exports.MAX_CONCURRENT_JAILS_GLOBAL = exports.MAX_CONCURRENT_JAILS_PER_SENDER = exports.SCRIPT_JAIL_ACQUIRE_TIMEOUT_MS = exports.MIN_SCRIPT_JAIL_TIMEOUT_MS = exports.MAX_SCRIPT_JAIL_TIMEOUT_MS = exports.DEFAULT_SCRIPT_JAIL_TIMEOUT_MS = exports.SCRIPT_JAIL_BLACKHOLE_PROXY_BYPASS_RULES = exports.SCRIPT_JAIL_BLACKHOLE_PROXY_RULES = exports.SCRIPT_JAIL_PARTITION = exports.SCRIPT_JAIL_PORT_MESSAGE_TYPE = exports.SCRIPT_JAIL_PORT_CHANNEL = exports.SCRIPT_JAIL_PROTOCOL_VERSION = exports.SCRIPT_JAIL_LOCKDOWN_CSP = void 0;
+exports.SCRIPT_JAIL_PRELOAD_PATH = exports.SCRIPT_JAIL_KILL_GRACE_MS = exports.MAX_SCRIPT_JAIL_STACK_BYTES = exports.MAX_SCRIPT_JAIL_ERROR_DETAIL_CODE_LENGTH = exports.MAX_SCRIPT_JAIL_ERROR_MESSAGE_LENGTH = exports.MAX_SCRIPT_JAIL_RPC_PARAMS_NODES = exports.MAX_SCRIPT_JAIL_RPC_PARAMS_BYTES = exports.MAX_SCRIPT_JAIL_RESULT_BYTES = exports.SCRIPT_JAIL_RSS_POLL_INTERVAL_MS = exports.MAX_SCRIPT_JAIL_RSS_KB = exports.MAX_CONSECUTIVE_IDLE_DEATHS = exports.SCRIPT_JAIL_POOL_IDLE_TTL_MS = exports.SCRIPT_JAIL_POOL_TARGET_IDLE = exports.MAX_QUEUED_JAILS_GLOBAL = exports.MAX_QUEUED_JAILS_PER_SENDER = exports.MAX_CONCURRENT_JAILS_GLOBAL = exports.MAX_CONCURRENT_JAILS_PER_SENDER = exports.SCRIPT_JAIL_SANDBOX_VERIFY_POLL_MS = exports.SCRIPT_JAIL_SANDBOX_VERIFY_TIMEOUT_MS = exports.SCRIPT_JAIL_SET_PROXY_TIMEOUT_MS = exports.SCRIPT_JAIL_ACQUIRE_TIMEOUT_MS = exports.MIN_SCRIPT_JAIL_TIMEOUT_MS = exports.MAX_SCRIPT_JAIL_TIMEOUT_MS = exports.DEFAULT_SCRIPT_JAIL_TIMEOUT_MS = exports.SCRIPT_JAIL_BLACKHOLE_PROXY_BYPASS_RULES = exports.SCRIPT_JAIL_BLACKHOLE_PROXY_RULES = exports.SCRIPT_JAIL_PARTITION = exports.SCRIPT_JAIL_PORT_MESSAGE_TYPE = exports.SCRIPT_JAIL_PORT_CHANNEL = exports.SCRIPT_JAIL_PROTOCOL_VERSION = exports.SCRIPT_JAIL_LOCKDOWN_CSP = void 0;
 exports.isScriptJailAvailable = isScriptJailAvailable;
 exports.isScriptJailSession = isScriptJailSession;
 exports.getScriptJailPoolSnapshot = getScriptJailPoolSnapshot;
 exports.waitForScriptJailPoolIdle = waitForScriptJailPoolIdle;
+exports.setScriptJailPoolIdleTtlMsForTests = setScriptJailPoolIdleTtlMsForTests;
+exports.shutdownScriptJail = shutdownScriptJail;
 exports.resetScriptJailStateForTests = resetScriptJailStateForTests;
 exports.resolveScriptJailTimeoutMs = resolveScriptJailTimeoutMs;
 exports.assertAuthorizedJailSender = assertAuthorizedJailSender;
@@ -100,11 +102,19 @@ exports.DEFAULT_SCRIPT_JAIL_TIMEOUT_MS = 30000;
 exports.MAX_SCRIPT_JAIL_TIMEOUT_MS = 30000;
 exports.MIN_SCRIPT_JAIL_TIMEOUT_MS = 50;
 exports.SCRIPT_JAIL_ACQUIRE_TIMEOUT_MS = 10000;
+/** Timeout for `session.setProxy` inside `hardenScriptJailSession` (strictly below acquire timeout). */
+exports.SCRIPT_JAIL_SET_PROXY_TIMEOUT_MS = 5000;
+/** Budget to wait for a newly launched Windows renderer's `ProcessMetric` to reach untrusted integrity. */
+exports.SCRIPT_JAIL_SANDBOX_VERIFY_TIMEOUT_MS = 1000;
+/** Poll interval while waiting for transient Windows renderer `ProcessMetric` startup states. */
+exports.SCRIPT_JAIL_SANDBOX_VERIFY_POLL_MS = 25;
 exports.MAX_CONCURRENT_JAILS_PER_SENDER = 4;
 exports.MAX_CONCURRENT_JAILS_GLOBAL = 8;
 exports.MAX_QUEUED_JAILS_PER_SENDER = 8;
 exports.MAX_QUEUED_JAILS_GLOBAL = 32;
 exports.SCRIPT_JAIL_POOL_TARGET_IDLE = 2;
+/** Idle duration with no active/queued runs before closing pre-warmed jails. */
+exports.SCRIPT_JAIL_POOL_IDLE_TTL_MS = 5 * 60000;
 exports.MAX_CONSECUTIVE_IDLE_DEATHS = 3;
 exports.MAX_SCRIPT_JAIL_RSS_KB = 512 * 1024;
 exports.SCRIPT_JAIL_RSS_POLL_INTERVAL_MS = 200;
@@ -126,6 +136,7 @@ const WORKER_ERROR_CODES = new Set([
     'SERIALIZATION_ERROR',
 ]);
 const MAIN_OWNER_KEY = 'main';
+const SHUTDOWN_ERROR_MESSAGE = 'Script jail is shutting down';
 const rendererOwnerKey = (senderId) => `renderer:${senderId}`;
 const RESERVED_FACADE_PARAMS = new Set([
     'await',
@@ -185,7 +196,7 @@ class JailSpawnError extends Error {
 const queuedJails = new Map();
 const activeJails = new Map();
 const senderWatchers = new Map();
-const pendingKillTimers = new Set();
+const pendingKillTimers = new Map();
 const idleWarmJails = [];
 const inFlightWarmups = new Set();
 /**
@@ -195,10 +206,18 @@ const inFlightWarmups = new Set();
  * GC to finalize the C++ view and destroy its `webContents` mid-run.
  */
 const liveJailViews = new Set();
+const hardenedJailWebContents = new WeakSet();
 let poolActivated = false;
+let shuttingDown = false;
+let poolLifecycleEpoch = 0;
 let consecutiveIdleDeaths = 0;
 let preloadEpoch = 0;
+let idleTtlMs = exports.SCRIPT_JAIL_POOL_IDLE_TTL_MS;
+let idleEvictionTimer;
+let idleEvictionDeadlineMs;
 let jailSessionInstance = null;
+let creatingScriptJailSession = false;
+let clientCertificatePolicyInstalled = false;
 function sandboxUnavailableReason() {
     if (electron_1.app.commandLine.hasSwitch('no-sandbox')) {
         return 'Script jail requires Chromium OS sandboxing (--no-sandbox is active)';
@@ -206,18 +225,45 @@ function sandboxUnavailableReason() {
     if (electron_1.app.commandLine.hasSwitch('single-process')) {
         return 'Script jail requires Chromium OS sandboxing (--single-process is active)';
     }
+    // Electron checks base::Environment::HasVar("ELECTRON_DISABLE_SANDBOX"),
+    // which treats any present value (including '0', 'false', and POSIX '') as
+    // set and retries lowercase ASCII.
+    if (process.env.ELECTRON_DISABLE_SANDBOX !== undefined ||
+        process.env.electron_disable_sandbox !== undefined) {
+        return 'Script jail requires Chromium OS sandboxing (ELECTRON_DISABLE_SANDBOX is set)';
+    }
     return null;
 }
 /**
- * Returns `true` if Chromium OS sandboxing is active (not disabled via
- * `--no-sandbox` or `--single-process`).
+ * Returns `true` if the script jail has not been shut down and Chromium OS
+ * sandboxing is active (not disabled via `--no-sandbox`, `--single-process`,
+ * or `ELECTRON_DISABLE_SANDBOX`).
  */
 function isScriptJailAvailable() {
-    return sandboxUnavailableReason() === null;
+    return !shuttingDown && sandboxUnavailableReason() === null;
 }
 /** Returns `true` if `targetSession` is the dedicated script-jail session. */
 function isScriptJailSession(targetSession) {
-    return Boolean(targetSession && targetSession === jailSessionInstance);
+    if (!targetSession || typeof targetSession !== 'object') {
+        return false;
+    }
+    // `app.on('session-created')` fires synchronously inside `session.fromPartition()`.
+    return creatingScriptJailSession || targetSession === jailSessionInstance;
+}
+function getOrCreateScriptJailSession() {
+    if (jailSessionInstance) {
+        return jailSessionInstance;
+    }
+    creatingScriptJailSession = true;
+    try {
+        jailSessionInstance = electron_1.session.fromPartition(exports.SCRIPT_JAIL_PARTITION, {
+            cache: false,
+        });
+    }
+    finally {
+        creatingScriptJailSession = false;
+    }
+    return jailSessionInstance;
 }
 /** Returns a read-only snapshot of the script-jail pool and admission queue. */
 function getScriptJailPoolSnapshot() {
@@ -250,14 +296,102 @@ function closeJailView(jailView, jailContents) {
         liveJailViews.delete(jailView);
     }
     if (jailContents && !jailContents.isDestroyed()) {
-        jailContents.close();
+        jailContents.close({ waitForBeforeUnload: false });
+    }
+}
+function closeJailViewSafely(jailView, jailContents) {
+    try {
+        closeJailView(jailView, jailContents);
+    }
+    catch {
+        // Best-effort cleanup on shutdown, reset, eviction, and error paths.
+    }
+}
+function closeAllLiveJailViewsSafely() {
+    for (const view of [...liveJailViews]) {
+        liveJailViews.delete(view);
+        let wc;
+        try {
+            wc = view.webContents;
+        }
+        catch {
+            wc = undefined;
+        }
+        closeJailViewSafely(view, wc);
     }
 }
 function closeAllIdleWarmJails() {
     while (idleWarmJails.length > 0) {
         const entry = idleWarmJails.shift();
-        entry.detachIdleListeners();
-        closeJailView(entry.jailView, entry.jailContents);
+        try {
+            entry.detachIdleListeners();
+        }
+        catch {
+            // Ignore listener-removal errors during cleanup.
+        }
+        closeJailViewSafely(entry.jailView, entry.jailContents);
+    }
+}
+function clearIdleEvictionTimer() {
+    if (idleEvictionTimer !== undefined) {
+        clearTimeout(idleEvictionTimer);
+        idleEvictionTimer = undefined;
+    }
+    idleEvictionDeadlineMs = undefined;
+}
+function recordPoolIdle(reset) {
+    if (idleEvictionTimer !== undefined) {
+        clearTimeout(idleEvictionTimer);
+        idleEvictionTimer = undefined;
+    }
+    if (shuttingDown ||
+        !poolActivated ||
+        activeJails.size > 0 ||
+        queuedJails.size > 0) {
+        idleEvictionDeadlineMs = undefined;
+        return;
+    }
+    const now = Date.now();
+    if (reset || idleEvictionDeadlineMs === undefined) {
+        idleEvictionDeadlineMs = now + idleTtlMs;
+    }
+    if (inFlightWarmups.size > 0) {
+        return;
+    }
+    const delayMs = Math.min(idleTtlMs, Math.max(0, idleEvictionDeadlineMs - now));
+    idleEvictionTimer = setTimeout(() => {
+        idleEvictionTimer = undefined;
+        if (shuttingDown ||
+            !poolActivated ||
+            activeJails.size > 0 ||
+            queuedJails.size > 0 ||
+            inFlightWarmups.size > 0) {
+            return;
+        }
+        idleEvictionDeadlineMs = undefined;
+        // Deactivate before closing so eviction neither refills nor bumps idle deaths.
+        poolActivated = false;
+        consecutiveIdleDeaths = 0;
+        closeAllIdleWarmJails();
+    }, delayMs);
+    idleEvictionTimer.unref?.();
+}
+/**
+ * Overrides the warm-pool idle eviction TTL for tests (pass `undefined` to
+ * restore {@link SCRIPT_JAIL_POOL_IDLE_TTL_MS}). Never expose over IPC.
+ */
+function setScriptJailPoolIdleTtlMsForTests(ms) {
+    if (ms === undefined) {
+        idleTtlMs = exports.SCRIPT_JAIL_POOL_IDLE_TTL_MS;
+    }
+    else {
+        if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) {
+            throw new RangeError('Script jail pool idle TTL must be a finite non-negative number');
+        }
+        idleTtlMs = ms;
+    }
+    if (idleEvictionTimer !== undefined || idleEvictionDeadlineMs !== undefined) {
+        recordPoolIdle(true);
     }
 }
 function readOsPid(wc) {
@@ -277,30 +411,157 @@ function readOsPid(wc) {
         return 0;
     }
 }
-function readTabCreationTime(pid) {
+function readProcessMetric(pid) {
     if (!Number.isInteger(pid) || pid <= 0) {
         return undefined;
     }
     try {
-        const metric = electron_1.app.getAppMetrics().find((m) => m.pid === pid);
-        if (metric?.type === 'Tab' &&
-            typeof metric.creationTime === 'number' &&
-            Number.isFinite(metric.creationTime) &&
-            metric.creationTime > 0) {
-            return metric.creationTime;
-        }
+        const matches = electron_1.app.getAppMetrics().filter((m) => m?.pid === pid);
+        return matches.length === 1 ? matches[0] : undefined;
     }
     catch {
-        // Fail safe: unknown creationTime skips SIGKILL fallback.
+        // Fail safe: callers treat missing metrics as unknown creationTime / unverified.
+        return undefined;
+    }
+}
+function tabCreationTime(metric) {
+    if (metric?.type === 'Tab' &&
+        typeof metric.creationTime === 'number' &&
+        Number.isFinite(metric.creationTime) &&
+        metric.creationTime > 0) {
+        return metric.creationTime;
     }
     return undefined;
+}
+function readPositiveKb(value) {
+    // Rejects NaN, undefined, <= 0, and -Infinity while keeping +Infinity fail-closed.
+    return typeof value === 'number' && value > 0 ? value : 0;
+}
+function readJailMemoryKb(metric) {
+    const workingSetKb = readPositiveKb(metric.memory?.workingSetSize);
+    if (process.platform !== 'win32') {
+        return workingSetKb;
+    }
+    return Math.max(workingSetKb, readPositiveKb(metric.memory?.peakWorkingSetSize), readPositiveKb(metric.memory?.privateBytes));
+}
+function checkJailContentsAlive(jailContents) {
+    try {
+        if (jailContents.isDestroyed()) {
+            return false;
+        }
+        if (typeof jailContents.isCrashed === 'function' &&
+            jailContents.isCrashed()) {
+            return false;
+        }
+        return true;
+    }
+    catch {
+        // Treat a throwing liveness probe as a crashed renderer (non-latching).
+        return false;
+    }
+}
+/**
+ * Verifies on Windows that a `lockdownGlobals` jail renderer is a live
+ * sandboxed `'Tab'` process at `'untrusted'` integrity before any script or
+ * `MessagePort` is delivered. Retries briefly only for transient startup states
+ * (missing PID/metric, `'unknown'`, or `sandboxed: true` + `'low'` prior to
+ * `LowerToken()`).
+ */
+async function verifyJailRendererSandbox(jailContents, earlyExitPromise, getEarlyResult) {
+    const deadline = performance.now() + exports.SCRIPT_JAIL_SANDBOX_VERIFY_TIMEOUT_MS;
+    for (;;) {
+        const existingEarly = getEarlyResult();
+        if (existingEarly) {
+            return { kind: 'early', result: existingEarly };
+        }
+        if (!checkJailContentsAlive(jailContents)) {
+            return {
+                kind: 'crashed',
+                message: 'Script jail renderer exited before sandbox verification',
+            };
+        }
+        const pid = readOsPid(jailContents);
+        const metric = pid > 0 && pid !== process.pid ? readProcessMetric(pid) : undefined;
+        if (pid > 0 &&
+            pid !== process.pid &&
+            metric?.type === 'Tab' &&
+            metric.sandboxed === true &&
+            metric.integrityLevel === 'untrusted') {
+            return { kind: 'ok', pid, creationTime: tabCreationTime(metric) };
+        }
+        const canRetry = pid === 0 ||
+            (pid !== process.pid &&
+                (!metric ||
+                    (metric.type === 'Tab' &&
+                        (metric.integrityLevel === 'unknown' ||
+                            (metric.integrityLevel === 'low' &&
+                                metric.sandboxed === true)))));
+        const remainingMs = deadline - performance.now();
+        if (!canRetry || remainingMs <= 0) {
+            const lateEarly = getEarlyResult();
+            if (lateEarly) {
+                return { kind: 'early', result: lateEarly };
+            }
+            if (!checkJailContentsAlive(jailContents)) {
+                return {
+                    kind: 'crashed',
+                    message: 'Script jail renderer exited before sandbox verification',
+                };
+            }
+            const timedOut = canRetry && remainingMs <= 0;
+            const status = pid === process.pid
+                ? 'self-pid'
+                : pid === 0
+                    ? 'no-pid'
+                    : !metric
+                        ? 'missing'
+                        : 'mismatch';
+            const typeLabel = metric?.type ?? 'none';
+            const sandboxedLabel = typeof metric?.sandboxed === 'boolean'
+                ? String(metric.sandboxed)
+                : 'none';
+            const integrityLabel = metric?.integrityLevel ?? 'none';
+            const logFields = `status=${status} timedOut=${timedOut} type=${typeLabel} sandboxed=${sandboxedLabel} integrityLevel=${integrityLabel}`;
+            return {
+                kind: 'unavailable',
+                reason: `Script jail renderer failed OS sandbox verification (${logFields})`,
+                logFields,
+            };
+        }
+        const waitMs = Math.max(1, Math.ceil(Math.min(exports.SCRIPT_JAIL_SANDBOX_VERIFY_POLL_MS, remainingMs)));
+        let pollTimer;
+        try {
+            const raced = await Promise.race([
+                earlyExitPromise.then((result) => ({ kind: 'early', result })),
+                new Promise((resolve) => {
+                    pollTimer = setTimeout(() => resolve({ kind: 'tick' }), waitMs);
+                    pollTimer.unref?.();
+                }),
+            ]);
+            if (raced.kind === 'early') {
+                return raced;
+            }
+        }
+        finally {
+            if (pollTimer !== undefined) {
+                clearTimeout(pollTimer);
+            }
+        }
+    }
 }
 function isPidSharedWithOtherWebContents(pid, targetView, targetContents) {
     for (const view of liveJailViews) {
         if (view === targetView) {
             continue;
         }
-        const wc = view.webContents;
+        let wc;
+        try {
+            wc = view.webContents;
+        }
+        catch {
+            // Fail closed: cannot inspect sibling jail view, so avoid killing PID.
+            return true;
+        }
         if (wc && wc !== targetContents && readOsPid(wc) === pid) {
             return true;
         }
@@ -337,8 +598,37 @@ function isPidSharedWithOtherWebContents(pid, targetView, targetContents) {
     }
     return false;
 }
+function forceKillExclusiveTab(pid, expectedCreationTime, jailView, jailContents, isProcessGone, currentMetric) {
+    if (isProcessGone() ||
+        !Number.isInteger(pid) ||
+        pid <= 0 ||
+        pid === process.pid ||
+        typeof expectedCreationTime !== 'number' ||
+        !Number.isFinite(expectedCreationTime) ||
+        expectedCreationTime <= 0) {
+        return false;
+    }
+    if (isPidSharedWithOtherWebContents(pid, jailView, jailContents)) {
+        return false;
+    }
+    // Only kill a live Electron-owned renderer ('Tab') matching the original
+    // positive finite creationTime (guards against PID reuse and non-Tab PIDs).
+    const currentCreationTime = tabCreationTime(currentMetric ?? readProcessMetric(pid));
+    if (currentCreationTime !== expectedCreationTime) {
+        return false;
+    }
+    try {
+        process.kill(pid, 'SIGKILL');
+        return true;
+    }
+    catch {
+        // Ignore if the process already exited or cannot be signaled.
+        return false;
+    }
+}
 function scheduleForceKillIfLingering(pid, initialCreationTime, jailView, jailContents, isProcessGone) {
-    if (!Number.isInteger(pid) ||
+    if (isProcessGone() ||
+        !Number.isInteger(pid) ||
         pid <= 0 ||
         pid === process.pid ||
         typeof initialCreationTime !== 'number' ||
@@ -346,45 +636,111 @@ function scheduleForceKillIfLingering(pid, initialCreationTime, jailView, jailCo
         initialCreationTime <= 0) {
         return;
     }
+    const runKill = () => {
+        forceKillExclusiveTab(pid, initialCreationTime, jailView, jailContents, isProcessGone);
+    };
     const timer = setTimeout(() => {
         pendingKillTimers.delete(timer);
-        if (isProcessGone()) {
-            return;
-        }
-        if (isPidSharedWithOtherWebContents(pid, jailView, jailContents)) {
-            return;
-        }
-        // Only kill a live Electron-owned renderer ('Tab') matching the original
-        // positive finite creationTime (guards against PID reuse and non-Tab PIDs).
-        const currentCreationTime = readTabCreationTime(pid);
-        if (currentCreationTime !== initialCreationTime) {
-            return;
-        }
-        try {
-            process.kill(pid, 'SIGKILL');
-        }
-        catch {
-            // Ignore if the process already exited.
-        }
+        runKill();
     }, exports.SCRIPT_JAIL_KILL_GRACE_MS);
     timer.unref?.();
-    pendingKillTimers.add(timer);
+    pendingKillTimers.set(timer, runKill);
 }
-/** Resets pool and queue state (closing any idle warm jails). Intended for shutdown and unit tests. */
-function resetScriptJailStateForTests() {
+/**
+ * Permanently shuts down the script jail during app quit. Synchronous,
+ * idempotent, and never throws.
+ *
+ * The first call (committed `before-quit`) sets the one-way shutdown latch,
+ * flushes any already-pending lingering-kill timers, aborts queued and active
+ * runs with `SCRIPT_ABORTED`, closes all idle and live jail views, and arms
+ * the unref'd {@link SCRIPT_JAIL_KILL_GRACE_MS} SIGKILL fallback for active
+ * runs. A follow-up call (`will-quit`) flushes those kill checks immediately.
+ * Keeps `jailSessionInstance` intact so {@link isScriptJailSession} still
+ * identifies the partition during teardown. Never expose over IPC.
+ */
+function shutdownScriptJail() {
+    shuttingDown = true;
     poolActivated = false;
-    consecutiveIdleDeaths = 0;
-    preloadEpoch = 0;
-    for (const timer of pendingKillTimers) {
+    clearIdleEvictionTimer();
+    const flushedKills = [...pendingKillTimers.values()];
+    for (const timer of pendingKillTimers.keys()) {
         clearTimeout(timer);
     }
     pendingKillTimers.clear();
+    for (const entry of [...queuedJails.values()]) {
+        try {
+            entry.settleQueued(failResult('SCRIPT_ABORTED', SHUTDOWN_ERROR_MESSAGE));
+        }
+        catch {
+            // Never let a queued-entry callback interrupt quit teardown.
+        }
+    }
+    queuedJails.clear();
+    const activeSnapshot = [...activeJails.values()];
+    activeJails.clear();
+    const killTargets = [];
+    for (const record of activeSnapshot) {
+        const kt = record.killTarget;
+        if (kt &&
+            !kt.isProcessGone() &&
+            kt.pid > 0 &&
+            readOsPid(kt.jailContents) === kt.pid) {
+            killTargets.push(kt);
+        }
+        record.abortedByTeardown = true;
+        try {
+            // Abort before closing so synchronous 'destroyed' cannot overwrite earlyResult.
+            record.abort(failResult('SCRIPT_ABORTED', SHUTDOWN_ERROR_MESSAGE));
+        }
+        catch {
+            // Never let an abort callback interrupt quit teardown.
+        }
+    }
     closeAllIdleWarmJails();
-    liveJailViews.clear();
+    closeAllLiveJailViewsSafely();
+    for (const runKill of flushedKills) {
+        try {
+            runKill();
+        }
+        catch {
+            // Ignore errors while flushing pending kill checks.
+        }
+    }
+    for (const kt of killTargets) {
+        try {
+            scheduleForceKillIfLingering(kt.pid, kt.creationTime, kt.jailView, kt.jailContents, kt.isProcessGone);
+        }
+        catch {
+            // Ignore timer-scheduling errors during quit.
+        }
+    }
+}
+/** Resets pool, queue, and shutdown state (closing live jails). Intended for unit tests. */
+function resetScriptJailStateForTests() {
+    poolLifecycleEpoch++;
+    shuttingDown = false;
+    creatingScriptJailSession = false;
+    poolActivated = false;
+    consecutiveIdleDeaths = 0;
+    preloadEpoch = 0;
+    idleTtlMs = exports.SCRIPT_JAIL_POOL_IDLE_TTL_MS;
+    clearIdleEvictionTimer();
+    for (const timer of pendingKillTimers.keys()) {
+        clearTimeout(timer);
+    }
+    pendingKillTimers.clear();
     for (const entry of [...queuedJails.values()]) {
         entry.settleQueued(failResult('SCRIPT_ABORTED', 'Script jail state reset'));
     }
     queuedJails.clear();
+    const activeSnapshot = [...activeJails.values()];
+    activeJails.clear();
+    for (const record of activeSnapshot) {
+        record.abortedByTeardown = true;
+        record.abort(failResult('SCRIPT_ABORTED', 'Script jail state reset'));
+    }
+    closeAllIdleWarmJails();
+    closeAllLiveJailViewsSafely();
 }
 function truncateUtf8Bytes(s, maxBytes) {
     if (Buffer.byteLength(s, 'utf8') <= maxBytes) {
@@ -541,6 +897,33 @@ function scrubAndAssertZeroSessionPreloads(jailSession) {
     }
     return removedCount;
 }
+function isScriptJailContents(contents) {
+    if (!contents) {
+        return false;
+    }
+    if (hardenedJailWebContents.has(contents)) {
+        return true;
+    }
+    try {
+        return !contents.isDestroyed?.() && isScriptJailSession(contents.session);
+    }
+    catch {
+        return false;
+    }
+}
+function refuseScriptJailClientCertificates() {
+    if (clientCertificatePolicyInstalled) {
+        return;
+    }
+    clientCertificatePolicyInstalled = true;
+    electron_1.app.on('select-client-certificate', (event, contents, _url, _list, callback) => {
+        if (event.defaultPrevented || !isScriptJailContents(contents)) {
+            return;
+        }
+        event.preventDefault();
+        callback();
+    });
+}
 /**
  * Re-asserts full fail-closed hardening on the script-jail `Session` before each run.
  *
@@ -551,7 +934,9 @@ function scrubAndAssertZeroSessionPreloads(jailSession) {
  * remain (failing closed if removal did not stick). Returns the number of preloads removed.
  */
 async function hardenScriptJailSession(jailSession) {
+    const startEpoch = poolLifecycleEpoch;
     const removedCount = scrubAndAssertZeroSessionPreloads(jailSession);
+    refuseScriptJailClientCertificates();
     jailSession.webRequest.onBeforeRequest((_details, callback) => {
         callback({ cancel: true });
     });
@@ -559,21 +944,103 @@ async function hardenScriptJailSession(jailSession) {
         callback(false);
     });
     jailSession.setPermissionCheckHandler(() => false);
-    await jailSession.setProxy({
+    jailSession.setDevicePermissionHandler(() => false);
+    jailSession.setDisplayMediaRequestHandler((_request, callback) => {
+        callback(null);
+    }, { useSystemPicker: false });
+    // net::ERR_FAILED (-2) rejects every server certificate unconditionally.
+    jailSession.setCertificateVerifyProc((_request, callback) => {
+        callback(-2);
+    });
+    // Do not call setSpellCheckerEnabled(false), setSpellCheckerLanguages([]), or
+    // setSpellCheckerDictionaryDownloadURL(...): non-`persist:` in-memory
+    // ElectronBrowserContext still backs browser_context_->prefs() with a
+    // JsonPrefStore on shared <userData>/Preferences (disabling or clobbering
+    // defaultSession spellcheck across launches), and the download URL setter is
+    // a process-global static. Renderer spellcheck stays off via
+    // webPreferences.spellcheck: false, and dictionary egress fails closed via
+    // setProxy('http://127.0.0.1:9') and setCertificateVerifyProc(-2).
+    if (process.platform === 'win32' || process.platform === 'linux') {
+        jailSession.setBluetoothPairingHandler((_details, callback) => {
+            callback({ confirmed: false });
+        });
+    }
+    // Strip per-event (never argumentless) before re-attaching so repeated
+    // per-run hardening stays idempotent without leaking or double-calling.
+    jailSession.removeAllListeners('select-hid-device');
+    jailSession.on('select-hid-device', (event, _details, callback) => {
+        event.preventDefault();
+        callback();
+    });
+    jailSession.removeAllListeners('select-serial-port');
+    jailSession.on('select-serial-port', (event, _portList, _webContents, callback) => {
+        event.preventDefault();
+        callback('');
+    });
+    jailSession.removeAllListeners('select-usb-device');
+    jailSession.on('select-usb-device', (event, _details, callback) => {
+        event.preventDefault();
+        callback();
+    });
+    jailSession.removeAllListeners('select-webauthn-account');
+    jailSession.on('select-webauthn-account', (_event, _details, callback) => {
+        callback();
+    });
+    jailSession.removeAllListeners('will-download');
+    jailSession.on('will-download', (event) => {
+        event.preventDefault();
+    });
+    const proxyPromise = Promise.resolve(jailSession.setProxy({
         mode: 'fixed_servers',
         proxyRules: exports.SCRIPT_JAIL_BLACKHOLE_PROXY_RULES,
         proxyBypassRules: exports.SCRIPT_JAIL_BLACKHOLE_PROXY_BYPASS_RULES,
-    });
-    if (removedCount > 0 && poolActivated) {
+    }));
+    // Prevent unhandledRejection if setProxy rejects after the timeout settles.
+    void proxyPromise.catch(() => { });
+    let proxyTimer;
+    try {
+        await Promise.race([
+            proxyPromise,
+            new Promise((_resolve, reject) => {
+                proxyTimer = setTimeout(() => {
+                    reject(new Error(`Script jail session setProxy timed out after ${exports.SCRIPT_JAIL_SET_PROXY_TIMEOUT_MS}ms`));
+                }, exports.SCRIPT_JAIL_SET_PROXY_TIMEOUT_MS);
+                proxyTimer.unref?.();
+            }),
+        ]);
+    }
+    finally {
+        if (proxyTimer !== undefined) {
+            clearTimeout(proxyTimer);
+        }
+    }
+    if (removedCount > 0 && poolActivated && poolLifecycleEpoch === startEpoch) {
         schedulePoolRefill();
     }
     return removedCount;
 }
 function hardenScriptJailWebContents(jailContents) {
+    refuseScriptJailClientCertificates();
     jailContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
     jailContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    if (hardenedJailWebContents.has(jailContents)) {
+        return;
+    }
+    hardenedJailWebContents.add(jailContents);
     jailContents.on('will-navigate', (event) => event.preventDefault());
     jailContents.on('will-frame-navigate', (event) => event.preventDefault());
+    jailContents.on('will-redirect', (event) => event.preventDefault());
+    jailContents.on('will-attach-webview', (event) => event.preventDefault());
+    // Calling preventDefault() on will-prevent-unload ignores beforeunload and allows closing.
+    jailContents.on('will-prevent-unload', (event) => event.preventDefault());
+    jailContents.on('select-bluetooth-device', (event, _devices, callback) => {
+        event.preventDefault();
+        callback('');
+    });
+    jailContents.on('certificate-error', (event, _url, _error, _certificate, callback) => {
+        event.preventDefault();
+        callback(false);
+    });
 }
 /**
  * Builds the dedicated Worker script that executes Stage 1 and Stage 2 in
@@ -1256,16 +1723,22 @@ function buildScriptJailBootstrapCode(params) {
  * warm pool or an on-demand cold start. Closes the view on any initialization failure or timeout.
  */
 async function spawnJail() {
-    jailSessionInstance ?? (jailSessionInstance = electron_1.session.fromPartition(exports.SCRIPT_JAIL_PARTITION, {
-        cache: false,
-    }));
-    scrubAndAssertZeroSessionPreloads(jailSessionInstance);
+    if (shuttingDown) {
+        throw new JailSpawnError(SHUTDOWN_ERROR_MESSAGE);
+    }
+    const jailSession = getOrCreateScriptJailSession();
+    scrubAndAssertZeroSessionPreloads(jailSession);
     const spawnEpoch = preloadEpoch;
     const jailView = new electron_1.WebContentsView({
         webPreferences: {
             sandbox: true,
             contextIsolation: true,
             navigateOnDragDrop: false,
+            backgroundThrottling: false,
+            webgl: false,
+            spellcheck: false,
+            devTools: false,
+            safeDialogs: true,
             partition: exports.SCRIPT_JAIL_PARTITION,
             preload: exports.SCRIPT_JAIL_PRELOAD_PATH,
         },
@@ -1286,15 +1759,19 @@ async function spawnJail() {
                 jailContents.once('render-process-gone', onDead);
                 jailContents.once('destroyed', onDead);
                 timer = setTimeout(() => reject(new JailSpawnError(`Script jail initialization timed out after ${exports.SCRIPT_JAIL_ACQUIRE_TIMEOUT_MS}ms`)), exports.SCRIPT_JAIL_ACQUIRE_TIMEOUT_MS);
+                timer.unref?.();
             }),
         ]);
+        if (shuttingDown) {
+            throw new JailSpawnError(SHUTDOWN_ERROR_MESSAGE);
+        }
         if (jailContents.isDestroyed()) {
             throw new JailSpawnError('Script jail WebContents was destroyed during initialization');
         }
         return { jailView, jailContents, spawnEpoch };
     }
     catch (err) {
-        closeJailView(jailView, jailContents);
+        closeJailViewSafely(jailView, jailContents);
         throw err instanceof JailSpawnError
             ? err
             : new JailSpawnError(err instanceof Error ? err.message : String(err));
@@ -1310,13 +1787,23 @@ async function spawnJail() {
     }
 }
 async function createWarmJailEntry(attempt = 0) {
+    if (shuttingDown || !poolActivated) {
+        return null;
+    }
+    const startEpoch = poolLifecycleEpoch;
     try {
         const { jailView, jailContents, spawnEpoch } = await spawnJail();
-        if (!poolActivated ||
+        if (shuttingDown ||
+            !poolActivated ||
+            poolLifecycleEpoch !== startEpoch ||
             preloadEpoch !== spawnEpoch ||
             jailContents.isDestroyed()) {
-            closeJailView(jailView, jailContents);
-            return poolActivated && preloadEpoch !== spawnEpoch && attempt < 2
+            closeJailViewSafely(jailView, jailContents);
+            return !shuttingDown &&
+                poolActivated &&
+                poolLifecycleEpoch === startEpoch &&
+                preloadEpoch !== spawnEpoch &&
+                attempt < 2
                 ? createWarmJailEntry(attempt + 1)
                 : null;
         }
@@ -1325,8 +1812,16 @@ async function createWarmJailEntry(attempt = 0) {
             if (idx !== -1) {
                 idleWarmJails.splice(idx, 1);
             }
-            entryRef.detachIdleListeners();
-            closeJailView(jailView, jailContents);
+            try {
+                entryRef.detachIdleListeners();
+            }
+            catch {
+                // Ignore listener-removal errors during cleanup.
+            }
+            closeJailViewSafely(jailView, jailContents);
+            if (shuttingDown || !poolActivated) {
+                return;
+            }
             consecutiveIdleDeaths++;
             schedulePoolRefill();
         };
@@ -1348,9 +1843,12 @@ async function createWarmJailEntry(attempt = 0) {
     }
 }
 function schedulePoolRefill() {
-    if (!poolActivated || consecutiveIdleDeaths > exports.MAX_CONSECUTIVE_IDLE_DEATHS) {
+    if (shuttingDown ||
+        !poolActivated ||
+        consecutiveIdleDeaths > exports.MAX_CONSECUTIVE_IDLE_DEATHS) {
         return;
     }
+    const startEpoch = poolLifecycleEpoch;
     while (idleWarmJails.length + inFlightWarmups.size <
         exports.SCRIPT_JAIL_POOL_TARGET_IDLE) {
         const taskPromise = createWarmJailEntry()
@@ -1358,37 +1856,63 @@ function schedulePoolRefill() {
             if (!entry) {
                 return;
             }
-            if (poolActivated &&
+            if (!shuttingDown &&
+                poolActivated &&
+                poolLifecycleEpoch === startEpoch &&
                 idleWarmJails.length < exports.SCRIPT_JAIL_POOL_TARGET_IDLE &&
                 !entry.jailContents.isDestroyed()) {
                 idleWarmJails.push(entry);
             }
             else {
-                entry.detachIdleListeners();
-                closeJailView(entry.jailView, entry.jailContents);
+                try {
+                    entry.detachIdleListeners();
+                }
+                catch {
+                    // Ignore listener-removal errors during discard.
+                }
+                closeJailViewSafely(entry.jailView, entry.jailContents);
             }
         })
             .finally(() => {
             inFlightWarmups.delete(taskPromise);
+            recordPoolIdle(false);
         });
         inFlightWarmups.add(taskPromise);
     }
+    recordPoolIdle(false);
 }
-async function ensurePoolReady() {
-    jailSessionInstance ?? (jailSessionInstance = electron_1.session.fromPartition(exports.SCRIPT_JAIL_PARTITION, {
-        cache: false,
-    }));
-    await hardenScriptJailSession(jailSessionInstance);
-    poolActivated = true;
-    consecutiveIdleDeaths = 0;
+async function ensurePoolReady(opts) {
+    if (shuttingDown) {
+        throw new JailSpawnError(SHUTDOWN_ERROR_MESSAGE);
+    }
+    if (opts?.isCanceled?.()) {
+        throw new JailSpawnError('Script jail acquisition was canceled');
+    }
+    const startEpoch = poolLifecycleEpoch;
+    const jailSession = getOrCreateScriptJailSession();
+    await hardenScriptJailSession(jailSession);
+    if (shuttingDown) {
+        throw new JailSpawnError(SHUTDOWN_ERROR_MESSAGE);
+    }
+    if (poolLifecycleEpoch !== startEpoch || opts?.isCanceled?.()) {
+        throw new JailSpawnError('Script jail acquisition was canceled');
+    }
+    if (!opts?.deferRefill) {
+        poolActivated = true;
+        consecutiveIdleDeaths = 0;
+    }
 }
-async function acquireJailForRun() {
-    await ensurePoolReady();
+async function acquireJailForRun(opts) {
+    const deferRefill = opts?.deferRefill === true;
+    const isCanceled = opts?.isCanceled;
+    await ensurePoolReady({ deferRefill, isCanceled });
     while (idleWarmJails.length > 0) {
         const warm = idleWarmJails.shift();
         warm.detachIdleListeners();
         if (!warm.jailContents.isDestroyed()) {
-            schedulePoolRefill();
+            if (!deferRefill) {
+                schedulePoolRefill();
+            }
             return { jailView: warm.jailView, jailContents: warm.jailContents };
         }
         liveJailViews.delete(warm.jailView);
@@ -1398,21 +1922,32 @@ async function acquireJailForRun() {
         return { jailView, jailContents };
     }
     finally {
-        schedulePoolRefill();
+        if (!deferRefill && !isCanceled?.()) {
+            schedulePoolRefill();
+        }
     }
 }
 async function warmScriptJailInternal() {
     if (!isScriptJailAvailable()) {
         return false;
     }
+    const startEpoch = poolLifecycleEpoch;
+    clearIdleEvictionTimer();
     try {
         await ensurePoolReady();
         schedulePoolRefill();
         await waitForScriptJailPoolIdle();
-        return idleWarmJails.length > 0;
+        return (!shuttingDown &&
+            poolLifecycleEpoch === startEpoch &&
+            idleWarmJails.length > 0);
     }
     catch {
         return false;
+    }
+    finally {
+        if (!shuttingDown && poolLifecycleEpoch === startEpoch) {
+            recordPoolIdle(true);
+        }
     }
 }
 /**
@@ -1465,6 +2000,9 @@ function abortScriptInJailMain(jailId) {
     return abortScriptInJailForOwner(MAIN_OWNER_KEY, jailId);
 }
 function pumpJailQueue() {
+    if (shuttingDown) {
+        return;
+    }
     while (activeJails.size < exports.MAX_CONCURRENT_JAILS_GLOBAL) {
         let nextEntry;
         for (const entry of queuedJails.values()) {
@@ -1495,10 +2033,12 @@ function admitAndRunJailEntry(entry) {
     const unregisterRunningSenderAbort = owner.kind === 'renderer'
         ? registerSenderAbortCallback(owner.sender, (res) => resolveEarlyResult(res))
         : () => { };
-    activeJails.set(jailId, {
+    const activeRecord = {
         ownerKey,
         abort: (res) => resolveEarlyResult(res ?? failResult('SCRIPT_ABORTED', 'Script aborted by host')),
-    });
+    };
+    clearIdleEvictionTimer();
+    activeJails.set(jailId, activeRecord);
     void (async () => {
         // Keep jailView anchored in the run closure (in addition to liveJailViews)
         // so V8 GC cannot finalize the detached WebContentsView while webContents is executing.
@@ -1508,15 +2048,25 @@ function admitAndRunJailEntry(entry) {
         let port2;
         let timeoutHandle;
         let rssWatchdogHandle;
+        const shouldVerifySandbox = process.platform === 'win32' && config.lockdownGlobals;
+        let refillAllowed = !shouldVerifySandbox;
         let processGone = false;
+        let forceKillSent = false;
         let acquiredPid = 0;
         let acquiredCreationTime;
         try {
             let acquireTimeoutHandle;
-            const acquirePromise = acquireJailForRun();
+            let acquireCanceled = false;
+            const acquirePromise = acquireJailForRun({
+                deferRefill: shouldVerifySandbox,
+                isCanceled: () => acquireCanceled ||
+                    earlyResult !== undefined ||
+                    activeRecord.abortedByTeardown === true,
+            });
             const closeOrphanAcquire = () => {
+                acquireCanceled = true;
                 void acquirePromise.then((j) => {
-                    closeJailView(j.jailView, j.jailContents);
+                    closeJailViewSafely(j.jailView, j.jailContents);
                 }, () => { });
             };
             try {
@@ -1532,10 +2082,6 @@ function admitAndRunJailEntry(entry) {
                     return acquiredOrEarly.res;
                 }
                 ({ jailView, jailContents } = acquiredOrEarly.jail);
-                // Sample PID and creationTime at acquire (not teardown) so a PID
-                // reused before finally can never match the SIGKILL guard.
-                acquiredPid = readOsPid(jailContents);
-                acquiredCreationTime = readTabCreationTime(acquiredPid);
             }
             catch (acquireErr) {
                 closeOrphanAcquire();
@@ -1546,8 +2092,68 @@ function admitAndRunJailEntry(entry) {
                     clearTimeout(acquireTimeoutHandle);
                 }
             }
-            if (earlyResult) {
-                return earlyResult;
+            if (earlyResult || shuttingDown) {
+                return (earlyResult ?? failResult('SCRIPT_ABORTED', SHUTDOWN_ERROR_MESSAGE));
+            }
+            // Attach death listeners before Windows sandbox verification so a crash
+            // during startup resolves JAIL_CRASHED instead of latching SANDBOX_UNAVAILABLE.
+            jailContents.once('render-process-gone', (_event, details) => {
+                processGone = true;
+                resolveEarlyResult(failResult('JAIL_CRASHED', `Script jail renderer process exited (${details?.reason ?? 'unknown'})`));
+            });
+            jailContents.once('destroyed', () => {
+                resolveEarlyResult(failResult('JAIL_CRASHED', 'Script jail WebContents was destroyed'));
+            });
+            if (shouldVerifySandbox) {
+                const verifyOutcome = await verifyJailRendererSandbox(jailContents, earlyExitPromise, () => earlyResult);
+                if (earlyResult || shuttingDown) {
+                    return (earlyResult ?? failResult('SCRIPT_ABORTED', SHUTDOWN_ERROR_MESSAGE));
+                }
+                if (verifyOutcome.kind === 'early') {
+                    return verifyOutcome.result;
+                }
+                if (verifyOutcome.kind === 'crashed') {
+                    return failResult('JAIL_CRASHED', verifyOutcome.message);
+                }
+                if (verifyOutcome.kind === 'unavailable') {
+                    // Content-free (SM-7) metadata only; ScriptJailRunner drops errorMessage.
+                    console.warn(`[ScriptJail] Renderer sandbox verification failed: ${verifyOutcome.logFields}`);
+                    poolActivated = false;
+                    clearIdleEvictionTimer();
+                    closeAllIdleWarmJails();
+                    for (const queued of [...queuedJails.values()]) {
+                        if (queued.config.lockdownGlobals) {
+                            queued.settleQueued(failResult('SANDBOX_UNAVAILABLE', verifyOutcome.reason));
+                        }
+                    }
+                    return failResult('SANDBOX_UNAVAILABLE', verifyOutcome.reason);
+                }
+                acquiredPid = verifyOutcome.pid;
+                acquiredCreationTime = verifyOutcome.creationTime;
+                activeRecord.killTarget = {
+                    pid: acquiredPid,
+                    creationTime: acquiredCreationTime,
+                    jailView,
+                    jailContents,
+                    isProcessGone: () => processGone,
+                };
+                poolActivated = true;
+                consecutiveIdleDeaths = 0;
+                refillAllowed = true;
+                schedulePoolRefill();
+            }
+            else {
+                // Sample PID and creationTime at acquire (not teardown) so a PID
+                // reused before finally can never match the SIGKILL guard.
+                acquiredPid = readOsPid(jailContents);
+                acquiredCreationTime = tabCreationTime(readProcessMetric(acquiredPid));
+                activeRecord.killTarget = {
+                    pid: acquiredPid,
+                    creationTime: acquiredCreationTime,
+                    jailView,
+                    jailContents,
+                    isProcessGone: () => processGone,
+                };
             }
             // Start execution timeout at jail assignment (not while queued or acquiring a jail).
             timeoutHandle = setTimeout(() => {
@@ -1562,33 +2168,34 @@ function admitAndRunJailEntry(entry) {
                 includeErrorDetails: config.includeErrorDetails,
                 drainPendingRpcs: config.drainPendingRpcs,
             });
-            jailContents.once('render-process-gone', (_event, details) => {
-                processGone = true;
-                resolveEarlyResult(failResult('JAIL_CRASHED', `Script jail renderer process exited (${details?.reason ?? 'unknown'})`));
-            });
-            jailContents.once('destroyed', () => {
-                resolveEarlyResult(failResult('JAIL_CRASHED', 'Script jail WebContents was destroyed'));
-            });
             rssWatchdogHandle = setInterval(() => {
-                if (!jailContents || jailContents.isDestroyed()) {
+                if (processGone || earlyResult) {
                     return;
                 }
-                const pid = jailContents.getOSProcessId();
-                if (typeof pid !== 'number' || pid <= 0) {
+                const pid = readOsPid(jailContents);
+                if (pid <= 0 || pid === process.pid) {
                     return;
                 }
-                const rssKB = electron_1.app.getAppMetrics().find((m) => m.pid === pid)?.memory
-                    ?.workingSetSize ?? 0;
-                if (rssKB > exports.MAX_SCRIPT_JAIL_RSS_KB) {
+                const metric = readProcessMetric(pid);
+                if (!metric || metric.type !== 'Tab') {
+                    return;
+                }
+                const currentCreationTime = tabCreationTime(metric);
+                if (pid === acquiredPid &&
+                    acquiredCreationTime !== undefined &&
+                    currentCreationTime !== undefined &&
+                    currentCreationTime !== acquiredCreationTime) {
+                    return;
+                }
+                if (readJailMemoryKb(metric) > exports.MAX_SCRIPT_JAIL_RSS_KB) {
                     resolveEarlyResult(failResult('RESOURCE_LIMIT', `Script jail exceeded memory limit (${exports.MAX_SCRIPT_JAIL_RSS_KB / 1024} MB)`));
-                    try {
-                        process.kill(pid, 'SIGKILL');
-                    }
-                    catch {
-                        // Ignore if process already exited.
+                    forceKillSent = forceKillExclusiveTab(pid, pid === acquiredPid ? acquiredCreationTime : undefined, jailView, jailContents, () => processGone, metric);
+                    if (forceKillSent) {
+                        activeRecord.killTarget = undefined;
                     }
                 }
             }, exports.SCRIPT_JAIL_RSS_POLL_INTERVAL_MS);
+            rssWatchdogHandle.unref?.();
             const execPromise = (0, isolatedWorldExec_1.executeJavaScriptWhenReady)(jailContents, bootstrapCode, false).then((rawOutcome) => {
                 if (!rawOutcome || typeof rawOutcome !== 'object') {
                     return failResult('JAIL_CRASHED', 'Script jail returned an invalid bootstrap response');
@@ -1635,6 +2242,9 @@ function admitAndRunJailEntry(entry) {
             else {
                 owner.onPort(port2);
             }
+            if (earlyResult || shuttingDown) {
+                return (earlyResult ?? failResult('SCRIPT_ABORTED', SHUTDOWN_ERROR_MESSAGE));
+            }
             jailContents.postMessage(exports.SCRIPT_JAIL_PORT_CHANNEL, null, [port1]);
             return await Promise.race([execPromise, earlyExitPromise]);
         }
@@ -1642,11 +2252,17 @@ function admitAndRunJailEntry(entry) {
             if (earlyResult) {
                 return earlyResult;
             }
+            if (shuttingDown) {
+                return failResult('SCRIPT_ABORTED', SHUTDOWN_ERROR_MESSAGE);
+            }
             const code = err instanceof JailSpawnError ? 'JAIL_CRASHED' : 'INTERNAL_ERROR';
             return failResult(code, err instanceof Error ? err.message : String(err));
         }
         finally {
-            activeJails.delete(jailId);
+            const inTeardown = shuttingDown || activeRecord.abortedByTeardown === true;
+            if (activeJails.get(jailId) === activeRecord) {
+                activeJails.delete(jailId);
+            }
             unregisterRunningSenderAbort();
             if (timeoutHandle !== undefined) {
                 clearTimeout(timeoutHandle);
@@ -1654,32 +2270,60 @@ function admitAndRunJailEntry(entry) {
             if (rssWatchdogHandle !== undefined) {
                 clearInterval(rssWatchdogHandle);
             }
-            const needsForceKillFallback = !processGone &&
+            const needsForceKillFallback = !inTeardown &&
+                !processGone &&
+                !forceKillSent &&
                 earlyResult !== undefined &&
                 !earlyResult.ok &&
                 (earlyResult.errorCode === 'TIMEOUT' ||
-                    earlyResult.errorCode === 'SCRIPT_ABORTED');
+                    earlyResult.errorCode === 'SCRIPT_ABORTED' ||
+                    earlyResult.errorCode === 'RESOURCE_LIMIT');
             const teardownPid = needsForceKillFallback ? readOsPid(jailContents) : 0;
             const teardownCreationTime = teardownPid > 0 && teardownPid === acquiredPid
                 ? acquiredCreationTime
                 : undefined;
             try {
-                port1?.close();
-                port2?.close();
-                closeJailView(jailView, jailContents);
+                if (inTeardown) {
+                    try {
+                        port1?.close();
+                    }
+                    catch {
+                        // Ignore port-close errors during shutdown/reset.
+                    }
+                    try {
+                        port2?.close();
+                    }
+                    catch {
+                        // Ignore port-close errors during shutdown/reset.
+                    }
+                    closeJailViewSafely(jailView, jailContents);
+                }
+                else {
+                    port1?.close();
+                    port2?.close();
+                    closeJailView(jailView, jailContents);
+                }
             }
             finally {
-                if (teardownPid > 0) {
-                    scheduleForceKillIfLingering(teardownPid, teardownCreationTime, jailView, jailContents, () => processGone);
+                if (!inTeardown && !shuttingDown) {
+                    if (teardownPid > 0) {
+                        scheduleForceKillIfLingering(teardownPid, teardownCreationTime, jailView, jailContents, () => processGone);
+                    }
+                    // A throwing teardown step must not stall the queue or the warm pool.
+                    pumpJailQueue();
+                    if (refillAllowed) {
+                        schedulePoolRefill();
+                    }
+                    recordPoolIdle(true);
                 }
-                // A throwing teardown step must not stall the queue or the warm pool.
-                pumpJailQueue();
-                schedulePoolRefill();
             }
         }
     })().then(resolveRun, (err) => resolveRun(failResult('INTERNAL_ERROR', err instanceof Error ? err.message : String(err))));
 }
 async function enqueueScriptJailRun(owner, req, config) {
+    if (shuttingDown) {
+        return failResult('SCRIPT_ABORTED', SHUTDOWN_ERROR_MESSAGE);
+    }
     const unavailable = sandboxUnavailableReason();
     if (unavailable !== null) {
         return failResult('SANDBOX_UNAVAILABLE', unavailable);
@@ -1738,6 +2382,7 @@ async function enqueueScriptJailRun(owner, req, config) {
                 resolveRun(res);
             },
         };
+        clearIdleEvictionTimer();
         queuedJails.set(jailId, entry);
         pumpJailQueue();
     });
@@ -1767,6 +2412,9 @@ async function runScriptInJail(sender, req, senderFrame) {
  * to `req.onPort` on admission. Never expose through `preload.ts` or `ipcHandlers.ts`.
  */
 async function runScriptInJailMain(req) {
+    if (shuttingDown) {
+        return failResult('SCRIPT_ABORTED', SHUTDOWN_ERROR_MESSAGE);
+    }
     const unavailable = sandboxUnavailableReason();
     if (unavailable !== null) {
         return failResult('SANDBOX_UNAVAILABLE', unavailable);

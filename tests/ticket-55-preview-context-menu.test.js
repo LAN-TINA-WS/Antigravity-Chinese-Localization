@@ -90,8 +90,12 @@ const legacyIpc = rawIpc.replaceAll(originalLabel, legacyLabel) + '\n\n' + ctxBl
 const mixedIpc = legacyIpc.replace(legacyLabel, originalLabel);
 
 function patchIpc(input) {
+  return patchDistFile('ipcHandlers.js', input);
+}
+
+function patchDistFile(fileName, input) {
   const dist = path.join(repoRoot, 'fixture', 'dist');
-  const target = path.join(dist, 'ipcHandlers.js');
+  const target = path.join(dist, fileName);
   const files = new Map([
     [target, input],
     [path.join(dist, 'preload.js'), ''],
@@ -125,7 +129,20 @@ const buildMenu = vm.runInNewContext(
   patchedIpc.slice(patchedIpc.indexOf('const contextMenuTranslationMap = {')) + '\n' +
   builder[0] + '\nbuildContextMenuTemplate;'
 );
+// 原生菜单按操作 ID 匹配，其他命令和同名用户内容保持原样。
+const scopedCommands = [
+  ['feedback-good', 'Good Response', '好评回复'],
+  ['feedback-bad', 'Bad Response', '差评回复'],
+  ['holiday-hat-hide-menu-item', 'Hide holiday hat', '隐藏节日帽'],
+  ['open-in-new-tab', 'New Tab', '新标签页'],
+  ['open-in-new-tab', 'New Tab (Default)', '新标签页（默认）'],
+];
 const commands = [
+  ...scopedCommands,
+  ...scopedCommands.map(([, label]) => ['other', label, label]),
+  ...scopedCommands.map(([id, , zh]) => [id, zh, zh]),
+  ['feedback-good', 'Bad Response', 'Bad Response'],
+  ['feedback-bad', 'Good Response', 'Good Response'],
   ['copy-0', 'Conversation Link', '对话链接'],
   ['hide', 'Hide from Sidebar', '从侧边栏隐藏'],
   ['pin', 'Pin Project', '置顶项目'],
@@ -157,6 +174,7 @@ for (const [id, label, expected] of commands) {
   let selected;
   const [row] = buildMenu([{ id, label }], value => { selected = value; });
   assert.equal(row.label, expected, id + ' / ' + label);
+  assert.equal(row.id, id);
   row.click();
   assert.equal(selected, id);
 }
@@ -175,7 +193,10 @@ for (const [prefix, title, translated] of [
   ['group', 'Move to Group', '移动到分组'],
   ['project', 'Move to Project', '移动到项目'],
 ]) {
-  for (const label of ['Copy', '  Settings  ', 'New Group', 'Open in Test (Default)', 'Agents (Not running)']) {
+  for (const label of [
+    'Copy', '  Settings  ', 'New Group', 'Open in Test (Default)', 'Agents (Not running)',
+    ...scopedCommands.map(([, text]) => text),
+  ]) {
     const id = prefix + '-42';
     const [parent] = buildMenu([{ id: 'move-to-' + prefix, label: title, submenu: [
       { id, type: 'checkbox', label, checked: true, disabled: true },
@@ -192,6 +213,75 @@ for (const [prefix, title, translated] of [
     assert.equal(separator.type, 'separator');
     assert.equal(telemetry.label, '遥测');
   }
+}
+
+// 2.42 和 2.43 使用相同的读取剪贴板回调。只在内存中还原英文选项，执行原回调。
+async function checkClipboardPrompt() {
+  const source = fs.readFileSync(path.join(repoRoot, 'extracted', 'dist', 'webviewBrowser.js'), 'utf8')
+    .replace(/\r\n/g, '\n');
+  const handler = source.match(/^        promptClipboardRead: async \(wc, origin\) => \{[\s\S]*?^        },/m);
+  assert.ok(handler, '缺少原生剪贴板权限回调');
+  const english = `            const promptOptions = {
+                type: 'question',
+                buttons: ['Allow', 'Block'],
+                defaultId: 1,
+                cancelId: 1,
+                noLink: true,
+                title: 'Clipboard access',
+                message: \`\${origin} wants to read your clipboard.\`,
+                detail: 'Only allow clipboard access if you expect this site to paste text or data.',
+            };`;
+  const raw = handler[0].replace(/^            const promptOptions = \{[\s\S]*?^            };/m, english);
+  const patch = text => patchDistFile('webviewBrowser.js', text);
+  const localized = patch(raw);
+  assert.notEqual(localized, raw, '英文剪贴板提示应被替换');
+  assert.equal(patch(handler[0]), localized, '原版与已汉化的回调应收敛为同一结果');
+  assert.equal(patch(localized), localized, '重复注入不能改动回调');
+  assert.equal(patch(raw.replaceAll('\n', '\r\n')), localized.replaceAll('\n', '\r\n'));
+  const unrelated = raw.replace('Clipboard access', 'Camera access');
+  assert.equal(patch(unrelated), unrelated, '其他权限框共用的 Allow / Block 不应被替换');
+
+  const parent = { isDestroyed: () => false };
+  const pending = new WeakSet();
+  const env = {};
+  const origin = 'https://copy.example:8443';
+  let choice;
+  let calls = 0;
+  async function showMessageBox(win, options) {
+    calls++;
+    assert.equal(win, parent);
+    assert.equal(options.type, 'question');
+    assert.equal(options.title, '剪贴板访问权限');
+    assert.equal(options.message, `${origin} 请求读取您的剪贴板。`);
+    assert.equal(options.detail, '仅当您确实打算在此网站粘贴文本或数据时，才允许其读取剪贴板。');
+    assert.deepEqual(Array.from(options.buttons), ['允许', '阻止']);
+    assert.equal(options.defaultId, 1);
+    assert.equal(options.cancelId, 1);
+    assert.equal(options.noLink, true);
+    if (choice === 'default') return { response: options.defaultId };
+    if (choice === 'cancel') return { response: options.cancelId };
+    return { response: choice };
+  }
+  const prompt = vm.runInNewContext('({' + localized + '}).promptClipboardRead', {
+    process: { env },
+    utils_1: { resolveHubWindowFromWebContents: wc => wc },
+    pendingClipboardPromptWindows: pending,
+    electron_1: { dialog: { showMessageBox } },
+  });
+  const choices = ['default', 'cancel', 0, 1, -1, 2, undefined, '0'];
+  for (choice of choices) {
+    assert.equal(await prompt(parent, origin), choice === 0, '仅明确选择允许才能读取剪贴板');
+    assert.equal(pending.has(parent), false);
+  }
+  assert.equal(calls, choices.length);
+  assert.equal(await prompt(null, origin), false);
+  assert.equal(await prompt({ isDestroyed: () => true }, origin), false);
+  pending.add(parent);
+  assert.equal(await prompt(parent, origin), false);
+  pending.delete(parent);
+  env.ELECTRON_OZONE_PLATFORM_HINT = 'headless';
+  assert.equal(await prompt(parent, origin), false);
+  assert.equal(calls, choices.length, '无有效窗口、请求重复或无头模式都不应弹框');
 }
 
 // 发送按钮带快捷键后缀的悬浮提示（Enter / Ctrl+Enter / ⏎ / ⌘⏎ / Alt+Enter / ⌥⏎）
@@ -284,4 +374,9 @@ assert.equal(aPrivacy.textContent, 'Google 隐私权政策', '超链接 4 文本
 translateNode(termsPara);
 assert.equal(termsPara.textContent, expectedTermsText, '底部 4 链接免责声明二次扫描必须幂等');
 
-console.log(`PASS: 右侧预览栏、原生右键菜单、发送按钮快捷键提示与云工作区免责声明回归测试全部通过`);
+checkClipboardPrompt().then(() => {
+  console.log('PASS: 右侧预览栏、原生右键菜单、剪贴板权限、发送按钮快捷键提示与云工作区免责声明回归测试全部通过');
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

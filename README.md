@@ -9,15 +9,15 @@ Antigravity 深度汉化与高性能本地化补丁程序
 [![GitHub stars](https://img.shields.io/github/stars/antigravity-cn-community/Antigravity-Chinese-Localization?style=flat&color=gold)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/stargazers)
 [![GitHub Discussions](https://img.shields.io/github/discussions/antigravity-cn-community/Antigravity-Chinese-Localization?style=flat&color=purple)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-blue)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)
-[![Package Size](https://img.shields.io/badge/ASAR%20Size-~10.25%20MiB%20(Official%20Slim)-success)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)
+[![Package Size](https://img.shields.io/badge/ASAR%20Size-~10.77%20MiB%20(Official%20Slim)-success)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)
 [![Node Runtime](https://img.shields.io/badge/Node.js-%3E%3D%2018.18.0-informational)](https://nodejs.org/)
 [![license](https://img.shields.io/github/license/antigravity-cn-community/Antigravity-Chinese-Localization)](LICENSE)
 
-专为 **Google Antigravity v2.42.0+** 打造的高性能、非破坏性深度中文汉化补丁，由 **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)** 社区联合维护：
+专为 **Google Antigravity v2.43.0+** 打造的高性能、非破坏性深度中文汉化补丁，由 **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)** 社区联合维护：
 
-- **全链路深度覆盖**：`6,887` 条零重复词典 + `815` 组首词分桶动态规则（`730` 首词索引 + `85` 通配）+ 原生主进程补丁，完整适配 `v2.42.0` 计算机操作与浏览器策略提示、远程控制 10 位/二维码配对、原生音频听写、插件组合包自动更新、暂停环境恢复、Token 费用摘要、侧栏 `· This computer` 位置后缀、内联交互组件与 `Add to Chat` 划词引用、MCP 商店组织白名单徽章、模式化模型选择器及 `Settings Search` 中文联想；同步兼容官方 `chrome.i18n`（`enable-i18n`）`7,003` 条中文零误改共存。
-- **绝对物理免疫**：仅改写叶子 `TextNode`（`168 万次/秒` 基准吞吐、未命中长文 `4.24x` 加速、设置切页单周期 O(1) 祖先位图剪枝 `24.7x` 提速至 `5.88 ms`），对代码编辑器、10 类文件/目录选择器、用户输入、AI 回复 Markdown 正文（精准放行内嵌组件 `Add to Chat`/表格菜单等官方控件且严格锁定代码块预览与凭据主机）、HTML 产物评论、侧栏智能体悬浮卡/话题、协调器、MCP 自定义服务器、命令/URL/Webview/LSP、模型原名与思考链零侵入。
-- **官方瘦身与强校验**：严格对齐官方瘦身打包规格（`v2.42.0` 正式包 `10.25 MiB` / `10,748,443` 字节，`--unpack icon.ico` 与 `--unpack-dir "**/chrome-devtools-mcp{,/**}"` 实现 `378/378` 解包文件精确对齐），内置 `--auto-restore --fetch-remote` 显式云端拉取与原包防误判守卫、系统/环境变量代理 HTTP `CONNECT` 隧道、流式局部 ASAR 检测、补丁与脚本更新解耦、版本匹配防白屏门禁、双轨备份还原与 `92/92` 组三端 CI 回归守护。
+- **全链路深度覆盖**：`7,067` 条零重复词典 + `821` 组首词分桶动态规则（`736` 首词索引 + `85` 通配）+ 原生主进程补丁，完整适配 `v2.43.0` 重写版首次启动引导页、原生记忆、回复语言、通知角标配色、自定义扩展市场、本机桥接与配对设备、媒体/CSV/PDF 查看器、剪贴板权限弹窗、计算机操作、远程控制配对、原生音频听写、插件组合包自动更新、Token 费用摘要、`Add to Chat` 划词引用、MCP 商店组织白名单徽章及 `Settings Search` 中文联想；同步兼容官方 `chrome.i18n`（`enable-i18n`）`7,418` 条中文零误改共存。
+- **绝对物理免疫**：仅改写叶子 `TextNode`（`168 万次/秒` 基准吞吐、未命中长文 `4.24x` 加速、设置切页单周期 O(1) 祖先位图剪枝 `24.7x` 提速至 `5.88 ms`），对代码编辑器、10 类文件/目录选择器、CSV 表格视口、PDF 可选文本层、行内产物评论引用与正文、全屏设置项目/工作区面包屑、MCP 上下文胶囊、自定义扩展市场、音视频文件名/字幕、用户输入、AI 回复 Markdown 正文（精准放行内嵌官方控件）、侧栏与上下文提供方悬浮卡、协调器、命令/URL/Webview/LSP、模型原名与思考链零侵入。
+- **官方瘦身与强校验**：严格对齐官方瘦身打包规格（`v2.43.0` 正式包 `10.77 MiB` / `11,288,863` 字节，SHA-256 `0c76f60e9f4c237fe500024a6e91b2b664a15b08cf3f7ab7db9e1dd0ce31ac8a`，`212/212` `dist/*.js` 与 `378/378` 解包文件精确对齐），内置 `--auto-restore --fetch-remote` 显式云端拉取与 Windows/JS 双端原包防误判守卫、系统/环境变量代理 HTTP `CONNECT` 隧道、流式局部 ASAR 检测、补丁与脚本更新解耦、版本匹配防白屏门禁、双轨备份还原与 `94/94` 组三端 CI 回归守护。
 
 > [下载最新 Release](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/latest) · [快速安装](#快速安装指南) · [核心特性](#核心特性一览) · [社区讨论 (Discussions)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions) · [问题反馈 (Issues)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues)
 
@@ -111,11 +111,11 @@ node localize.js --now # 或无头命令行直接部署
 
 | 维度 | 指标与能力 | 核心亮点 |
 | :--- | :--- | :--- |
-| **全景交互覆盖** | `6,887` 词条 + `815` 组动态规则 | 覆盖 `v2.42.0` 计算机操作、远程控制配对、原生音频听写、插件组合包自动更新、暂停环境恢复、Token 费用摘要、内联交互组件与 `Add to Chat` 划词引用、MCP 商店组织白名单徽章、模式化模型选择器、工作区/本地 Chrome 实时浏览器、24 小时制自动化日程、新沙盒 Fork、`Settings Search`、PixelBots 与 `Swarm` 多智能体侧栏，且与官方 `enable-i18n` 无损共存。 |
-| **绝对物理免疫** | 叶子 `TextNode` 级 React 安全 | 严格免疫 Monaco 代码编辑器、10 类文件与目录选择器、Diff 视图、`INPUT`/`TEXTAREA`、用户气泡、AI 回复 Markdown 正文（`[data-markdown-root]` 隔离并精准放行内联组件 `Add to Chat`/表格菜单等 8 项官方控件）、侧栏智能体悬浮卡/话题、协调器、MCP 商店与自定义服务器标题/命令、Webview/LSP/Frontmatter 与思考链；并补齐 8 项官方 `zh-CN` 哨兵保护。 |
-| **极致算力调度** | `168 万次/秒` · 切页 `24.7x` 提速 | 解耦 `src/dictionary.js` 与 `src/dom-translator.js`，前置 `O(1)` 哈希查找、`DYNAMIC_PREFIX_BUCKETS` 首词分桶（`730` 首词 + `85` 通配）、单周期 O(1) 祖先位图剪枝（零 `querySelector`、路由 `requestIdleCallback` 防抖）、`WeakMap` 文本/属性双记忆化与 `longMissCache`、ASCII 纯中文短路、`queueMicrotask` 帧聚合与 `118` 词 `coreWords` 防夹生守卫。 |
-| **安全与轻量打包** | 约 `10.25 MiB` 官方瘦身规格 | 控制中心强制绑定 `127.0.0.1` + 一次性 CSRF 鉴权，支持系统代理/环境变量 HTTP `CONNECT` 端到端 TLS 隧道、Markdown 更新说明渲染、Material 3 二态主题、补丁/脚本更新解耦与 `--auto-restore --fetch-remote` 云端拉取（含同版原包防误判守卫）；流式局部 ASAR 检测 + 按文件批处理注入 I/O；`--unpack icon.ico` 与 `--unpack-dir "**/chrome-devtools-mcp{,/**}"` 实现 `378/378` 解包对齐。 |
-| **自动化质量门禁** | `92/92` 组 TDD + 三端 CI | 覆盖长对话零回流、设置页切换调用预算、AI 正文隔离与放行边界、`v2.41.1` 全新用户内容护盾、官方 `zh-CN` 6,299 条零误改幂等、macOS 免改包与原生启动器生命周期、组合句与无障碍标签、代理隧道、云端恢复与主进程沙盒、AST 语法门禁、纯语料导出与 Windows 无 Node 离线桥接验证。 |
+| **全景交互覆盖** | `7,067` 词条 + `821` 组动态规则 | 覆盖 `v2.43.0` 全新引导弹窗、原生记忆、回复语言、通知角标配色、自定义扩展市场、本机桥接、媒体/CSV/PDF 查看器、剪贴板授权弹窗、计算机操作、远程控制配对、原生音频听写、插件组合包自动更新、Token 费用摘要、内联交互组件与 `Add to Chat` 划词引用、MCP 商店组织白名单徽章、模式化模型选择器、`Settings Search` 及 `Swarm` 多智能体侧栏，且与官方 `enable-i18n` 无损共存。 |
+| **绝对物理免疫** | 叶子 `TextNode` 级 React 安全 | 严格免疫 Monaco 代码编辑器、10 类文件与目录选择器、CSV 表格视口、PDF 可选文本层、行内产物评论引用/正文、全屏设置项目/工作区面包屑、MCP 上下文胶囊、自定义扩展市场、音视频文件名与字幕、Diff 视图、`INPUT`/`TEXTAREA`、用户气泡、AI 回复 Markdown 正文（精准放行内嵌官方控件）、侧栏/上下文悬浮卡、协调器、Webview/LSP/Frontmatter 与思考链；并补齐 8 项官方 `zh-CN` 哨兵保护。 |
+| **极致算力调度** | `168 万次/秒` · 切页 `24.7x` 提速 | 解耦 `src/dictionary.js` 与 `src/dom-translator.js`，前置 `O(1)` 哈希查找、`DYNAMIC_PREFIX_BUCKETS` 首词分桶（`736` 首词 + `85` 通配）、单周期 O(1) 祖先位图剪枝（零 `querySelector`、路由 `requestIdleCallback` 防抖）、`WeakMap` 文本/属性双记忆化与 `longMissCache`、ASCII 纯中文短路、`queueMicrotask` 帧聚合与 `118` 词 `coreWords` 防夹生守卫。 |
+| **安全与轻量打包** | 约 `10.77 MiB` 官方瘦身规格 | 控制中心强制绑定 `127.0.0.1` + 一次性 CSRF 鉴权，支持系统代理/环境变量 HTTP `CONNECT` 端到端 TLS 隧道、Markdown 更新说明渲染、Material 3 二态主题、补丁/脚本更新解耦与 `--auto-restore --fetch-remote` 云端拉取（含 Windows `.bat` 与 JS 双端原包防误判守卫）；流式局部 ASAR 检测 + 按文件批处理注入 I/O；`212/212` `dist/*.js` 与 `378/378` 解包精确对齐。 |
+| **自动化质量门禁** | `94/94` 组 TDD + 三端 CI | 覆盖长对话零回流、设置页切换调用预算、AI 正文隔离与放行边界、`v2.43.0` 全量 P0/P1 用户内容护盾、半译碰撞与媒体 `aria-label` 防回退、官方 `zh-CN` 7,418 条零误改幂等、macOS 免改包与原生启动器生命周期、组合句与无障碍标签、代理隧道、云端恢复与主进程沙盒、AST 语法门禁、纯语料导出与 Windows 无 Node 离线桥接验证。 |
 
 ---
 
@@ -150,8 +150,8 @@ node localize.js --apply-only
 
 ```text
 [ 模块化构建层: src/ ]
-  • src/dictionary.js (6,887 零重复词典 + 118 实词库)
-  • src/dom-translator.js (815 组首词分桶动态规则 + O(1) 祖先位图实时引擎)
+  • src/dictionary.js (7,067 零重复词典 + 118 实词库)
+  • src/dom-translator.js (821 组首词分桶动态规则 + O(1) 祖先位图实时引擎)
   • src/build-injection.js & localize.js (按文件批处理注入 I/O 与载荷校验)
   • src/http-security.js & src/backup-utils.js (127.0.0.1 鉴权与流式局部 ASAR 双轨校验)
         │
@@ -188,8 +188,8 @@ node localize.js --apply-only
 
 | 文档 | 语言 | 核心技术要点 |
 | :--- | :--- | :--- |
-| [architecture.md](docs/architecture.md) | 中文 | 基础算力层重构 ($O(1)$ Map 哈希、815 规则首词分桶与 `WeakMap` / `longMissCache` 多级缓存)、DOM 调度层优化 (联合流式正则、单周期 O(1) 祖先位图剪枝、零 `querySelector` 与路由防抖)、菜单兄弟节点防毒化与 React 切片拼合、流式局部 ASAR 检测、批处理注入 I/O、零依赖系统代理 HTTP `CONNECT` 隧道、Markdown 内嵌组件放行、官方 `enable-i18n` 共存哨兵与控制中心增量轮询 |
-| [architecture.en.md](docs/architecture.en.md) | English | Deep engineering breakdown: $O(1)$ precompiled Map lookups, 815-rule first-token bucketing, `WeakMap` & `longMissCache` multi-tier caching, per-pass O(1) ancestor-bitmask pruning & zero-`querySelector` route debounce, sibling-stack anti-poisoning, streaming ASAR detection, batched injection I/O, zero-dependency system proxy HTTP `CONNECT` tunneling, Markdown widget chrome carve-outs, official `enable-i18n` coexistence sentinels, and incremental log polling |
+| [architecture.md](docs/architecture.md) | 中文 | 基础算力层重构 ($O(1)$ Map 哈希、821 规则首词分桶与 `WeakMap` / `longMissCache` 多级缓存)、DOM 调度层优化 (联合流式正则、单周期 O(1) 祖先位图剪枝、零 `querySelector` 与路由防抖)、菜单兄弟节点防毒化与 React 切片拼合、P0/P1 深度用户内容护盾、流式局部 ASAR 检测、批处理注入 I/O、零依赖系统代理 HTTP `CONNECT` 隧道、Markdown 内嵌组件放行、官方 `enable-i18n` 共存哨兵与控制中心增量轮询 |
+| [architecture.en.md](docs/architecture.en.md) | English | Deep engineering breakdown: $O(1)$ precompiled Map lookups, 821-rule first-token bucketing, `WeakMap` & `longMissCache` multi-tier caching, per-pass O(1) ancestor-bitmask pruning & zero-`querySelector` route debounce, sibling-stack anti-poisoning, P0/P1 deep user-content shields, streaming ASAR detection, batched injection I/O, zero-dependency system proxy HTTP `CONNECT` tunneling, Markdown widget chrome carve-outs, official `enable-i18n` coexistence sentinels, and incremental log polling |
 | [native-zh-cn-verification.md](docs/native-zh-cn-verification.md) | 中文 | 复测内置简中词典加载、英文回退与社区翻译兼容性（#182） |
 
 ---
@@ -198,6 +198,7 @@ node localize.js --apply-only
 
 以下仅展示近期主要版本摘要；`v2.34.0` 及更早历史版本的完整更新记录与底层演进细节，请参阅 [CHANGELOG.md](CHANGELOG.md)（英文版见 [CHANGELOG.en.md](CHANGELOG.en.md)）：
 
+- **[v2.43.0](CHANGELOG.md#v2430-2026-12-23)** (2026-12-23)：全面适配官方 `v2.43.0`（核验官方 `zh-CN.json` 达 `97.90%` / `7,418/7,577` 但 `enable-i18n` 仍受服务端灰度门控，同步 `1,204` 条目含 `212/212` `dist/*.js`、`+1` `hubWindowSpace.js` 与 `378/378` unpacked，Fuses `101100011` 保持放行），整合 PR #194（`@mojingjing-git`）、PR #195（`@renayorha`）、PR #196（`@Violet-Evergarden1041`）与 PR #198/#199（`@zzj2004`），补齐重写版引导弹窗、原生记忆、回复语言、通知角标配色、自定义扩展市场、本机桥接、媒体/CSV/PDF 查看器与剪贴板授权弹窗，修复 4 类半译碰撞与 7 项媒体 `aria-label` 陷阱并全面加固 P0/P1 DOM 用户内容护盾及 Windows `.bat` 原包防误判校验（`7,067` 词条、`821` 规则、`10.77 MiB`、94/94 ALL GREEN）。
 - **[v2.42.0](CHANGELOG.md#v2420-2026-12-18)** (2026-12-18)：全面适配官方 `v2.42.0`（核验官方 30 语言包 / `zh-CN.json` 95.79% 但 `enable-i18n` 仍受门控，同步 `211/211` `dist/*.js` 与 `378/378` unpacked，0 跳过），覆盖计算机操作、远程控制配对、原生音频听写、插件组合包自动更新、暂停环境恢复与 Token 费用摘要，新增 9 项用户内容护盾并清零 5 类半译碰撞，整合 PR #183（`@jchen0102` 内置中文复测指南）、PR #186 & PR #187（`@zzj2004` 自动恢复原包拦截、空属性代码区/WSL 发行版保护与无障碍补全）及 PR #192（`@renayorha` 自动化日期/Command-ID 原生菜单与用户命名保护）（`6,887` 词条、`815` 规则、`10.25 MiB`、92/92 ALL GREEN）。
 - **[v2.41.2](CHANGELOG.md#v2412-2026-12-17)** (2026-12-17)：同步适配官方 `v2.41.2`（核验官方 `enable-i18n` 仍未开放语言切换入口，主进程 `202/202` 与 `378/378` unpacked 精确对齐、0 跳过），整合 PR #176（`@renayorha`，侧栏相对时间/表格弹窗/自动化文案与自定义名称保护）、Issue #178 设置页切换 `24.7x` 性能优化（单周期 O(1) 祖先位图剪枝、零 `querySelector`、`requestIdleCallback` 路由防抖，增量切换 `144.97 -> 5.88 ms`）、PR #179 & PR #180（`@jchen0102`，macOS 免改包失败防误杀会话 + 可选原生一键中文启动器 `Antigravity 中文版.app`），并补齐侧栏 `· This computer -> · 本机` 放行、顶栏内置 `Apps -> 应用` 及剩余原生 UI 词条（`6,742` 词条、`808` 规则、`9.59 MiB`、92/92 全绿）。
 - **[v2.41.1](CHANGELOG.md#v2411-2026-12-15)** (2026-12-15)：全面适配官方 `v2.41.1`（关闭 Issue #171、#154、#160、#165，热修复 Issue #178），整合 PR #170（`@zzj2004`，`chrome-devtools-mcp` `378/378` 解包对齐）、PR #161（`@pingshengyanyuren-a11y`，`--auto-restore --fetch-remote` 显式云端拉取）、PR #162、PR #159（`@Muzhen2000`）/ PR #158 & PR #176（`@renayorha`）及精选吸收 PR #169（`@Justin-Mai`）；同步 `202` 个主进程模块与 2 条新断连详情、macOS `--launch-signed` 探测/加载重试与脱敏诊断日志；补齐手动方案/配额刷新、概览浏览器入口、内联交互组件 `Add to Chat`、本地二进制/Office `Reveal`、上传限额与 Google Drive 弹窗、MCP 商店组织白名单徽章、侧栏相对时间/表格弹窗及云自动化凭据过期，新增 `[data-markdown-root]` 官方控件精准放行与 `v2.41.1` 用户内容护盾，验证与官方 `enable-i18n`（`zh-CN.json` 6,299 条）零破坏共存并加固 8 项中文哨兵；引入单周期 O(1) 祖先位图剪枝、零 `querySelector` 与路由防抖彻底根治设置页切换卡顿（增量切换 `144.97 -> 5.88 ms`，提速 `24.7x`；`6,737` 词条、`807` 规则、`9.59 MiB`、91/91 全绿）。
@@ -233,7 +234,7 @@ node localize.js --now
 > 覆盖前请确认 Antigravity 已完全退出，否则文件可能被占用而复制失败；同时建议保留一份 `app.asar.bak`，以便下次重新汉化。
 
 ### Q4: 源码包中自带的 app.asar.ready 会导致仓库体积无限膨胀吗？
-不会。终端用户下载的 Release 资产包或网页 "Download ZIP" 仅包含单版本快照（`v2.41.2` 约 `9.59 MiB`），零历史冗余包。对于通过 `git clone` 参与贡献的开发者，推荐使用浅克隆（Shallow Clone）：
+不会。终端用户下载的 Release 资产包或网页 "Download ZIP" 仅包含单版本快照（`v2.43.0` 约 `10.77 MiB`），零历史冗余包。对于通过 `git clone` 参与贡献的开发者，推荐使用浅克隆（Shallow Clone）：
 ```bash
 git clone --depth=1 https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization.git
 ```
@@ -261,9 +262,11 @@ git clone --depth=1 https://github.com/antigravity-cn-community/Antigravity-Chin
 | [songxitao](https://github.com/songxitao) | 2.10.0+ 深度适配、三层 DOM 物理隔离防护、Markdown 与代码区防污染、全套 TDD 自动化测试套件构建 |
 | [angel12538](https://github.com/angel12538) | 首页动态问候语、第三方模型公告与下线日期规则、权限审批标题全家族、AI 点数/配额提示、智能体错误卡片组合句及首次启动引导与账户停用页补齐（PR #74/#77/#79/#86/#132） |
 | [12cjn](https://github.com/12cjn) | 首页任务建议卡片、扩展市场描述、云端账户数据与媒体无障碍标签、`npm run build:ready` 一键复现打包、MCP 搜索空态防误翻及会话导航无障碍计数（PR #69/#127/#128/#129/#134/#135） |
-| [renayorha](https://github.com/renayorha) | `v2.38.0` / `v2.40.0` 设置搜索中文改搜精修、24 小时制自动化日程、预设选择器去重与精选高价值界面词条贡献（PR #133/#156/#158） |
+| [renayorha](https://github.com/renayorha) | `v2.38.0` ~ `v2.43.0` 设置搜索中文改搜精修、24 小时制自动化日程、Command-ID 原生菜单、剪贴板权限弹窗、原生记忆/自定义扩展市场及海量高价值界面词条与作用域护盾贡献（PR #133/#156/#158/#176/#192/#195） |
 | [pingshengyanyuren-a11y](https://github.com/pingshengyanyuren-a11y) | `--auto-restore --fetch-remote` 显式云端匹配 Release 拉取闭环与回归测试套件（PR #161 / Issue #154） |
-| [zzj2004](https://github.com/zzj2004) | 修复 `packAsar()` 外置目录规则，完整保留 `chrome-devtools-mcp` 根目录 `LICENSE` 与 `package.json`（PR #170） |
+| [zzj2004](https://github.com/zzj2004) | 修复 `packAsar()` 外置目录规则（PR #170）、自动恢复与 Windows 批处理原包防误判守卫、空属性代码区/WSL 发行版保护及通知角标/上下文悬浮卡护盾（PR #186/#187/#198/#199） |
+| [jchen0102](https://github.com/jchen0102) | macOS 免改包失败保留会话（PR #179）、原生一键中文启动器 `Antigravity 中文版.app`（PR #180）及内置简中复测指南（PR #183） |
+| [Violet-Evergarden1041](https://github.com/Violet-Evergarden1041) | `v2.43.0` 媒体预览、颜色选择器、分支问题删除及身份验证动态文案补全（PR #196） |
 | [Muzhen2000](https://github.com/Muzhen2000) | macOS `v2.40.0+` `--launch-signed` 免改包模式 `http://127.0.0.1` 协议适配修复（PR #159） |
 | [yanhualengleng](https://github.com/yanhualengleng) | 历史模型原名保护、`default.zip` 离线测试依赖补全及 Windows `resources` 目录大小写修复（PR #130） |
 | [jigongke](https://github.com/jigongke) | `v2.38.0` 原生托盘菜单与系统通知补译（PR #122） |
@@ -272,7 +275,7 @@ git clone --depth=1 https://github.com/antigravity-cn-community/Antigravity-Chin
 | [Speechlessmanbilibili](https://github.com/Speechlessmanbilibili) | `v2.36.0` 语音通话摘要误译修正及全库「产物 / 账户 / 沙盒」术语口径统一与回归守卫测试（PR #101） |
 | [yangx378](https://github.com/yangx378) | `v2.36.0` 实机验收高频 UI 词条精选补充及 `Turbo` 权限档位「无限制」安全译法指正（PR #102/#103） |
 | [Jzhiyshen](https://github.com/Jzhiyshen) | 消除超长对话下 `innerText` 同步回流与嵌套遍历卡死，规范 `plugin://` 子框架注入结束边界（PR #92） |
-| [mojingjing-git](https://github.com/mojingjing-git) | 2.26.0 ~ 2.29.0 多轮官方大版本适配、`v2.36.0` 社区高价值词条补充及版本校验修复（PR #98） |
+| [mojingjing-git](https://github.com/mojingjing-git) | 2.26.0 ~ 2.29.0 及 2.43.0 多轮官方大版本适配、`v2.36.0` / `v2.43.0` 社区高价值词条补充及版本校验修复（PR #98/#194） |
 | [UncleLiu-0306](https://github.com/UncleLiu-0306) | 智能体安全安装版本强校验门禁、macOS 签名风险前置指引及 macOS 重签方案探索（PR #76） |
 | [mutezebra](https://github.com/mutezebra) | macOS 双击「一键更新汉化.command」离线恢复启动器及自动恢复版本校验安全加固 |
 | [omsd512-W](https://github.com/omsd512-W) | 左侧项目栏、项目选择器、下拉列表及移动菜单的项目名防误翻保护与新建项目/SSH 补漏（PR #70/#93/#94） |

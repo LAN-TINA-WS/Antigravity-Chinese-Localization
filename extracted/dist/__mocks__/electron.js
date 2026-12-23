@@ -320,6 +320,7 @@ exports.session = {
         let legacyPreloads = [];
         return {
             on: vitest_1.vi.fn(),
+            removeAllListeners: vitest_1.vi.fn(),
             setProxy: vitest_1.vi.fn().mockResolvedValue(undefined),
             getPreloadScripts: vitest_1.vi.fn(() => [...preloadScripts]),
             registerPreloadScript: vitest_1.vi.fn((script) => {
@@ -341,6 +342,9 @@ exports.session = {
             setPermissionRequestHandler: vitest_1.vi.fn(),
             setPermissionCheckHandler: vitest_1.vi.fn(),
             setDevicePermissionHandler: vitest_1.vi.fn(),
+            setDisplayMediaRequestHandler: vitest_1.vi.fn(),
+            setCertificateVerifyProc: vitest_1.vi.fn(),
+            setBluetoothPairingHandler: vitest_1.vi.fn(),
             webRequest: {
                 onBeforeRequest: vitest_1.vi.fn(),
             },

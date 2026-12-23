@@ -74,6 +74,7 @@ exports.computerPermissionsIpcDeps = computerPermissionsIpcDeps;
 exports.registerComputerUse = registerComputerUse;
 exports.refreshComputerHello = refreshComputerHello;
 exports.onComputerUseTeardown = onComputerUseTeardown;
+exports.focusHubStageWindow = focusHubStageWindow;
 exports.isComputerFgStageActiveForWindow = isComputerFgStageActiveForWindow;
 exports.isComputerFgStageSplitHeldForWindow = isComputerFgStageSplitHeldForWindow;
 exports.getComputerFgStageStateForWindow = getComputerFgStageStateForWindow;
@@ -98,6 +99,7 @@ const computerTray_1 = require("./computerTray");
 const utils_1 = require("../utils");
 const windowState_1 = require("../windowState");
 const fgStage_1 = require("./fgStage");
+const hubWindowSpace_1 = require("./hubWindowSpace");
 const scriptJailRunner_1 = require("./scriptJailRunner");
 const gate_1 = require("./gate");
 const host_1 = require("../desktopHost/host");
@@ -901,8 +903,7 @@ function registerComputerUse(opts = {}) {
             // Side-by-side foreground stage mode (always on with computer use).
             fgStage: {
                 enabled: () => true,
-                controller: (fgStageController =
-                    makeHubFgStageController(activeGeneration)),
+                controller: (fgStageController = makeHubFgStageController(activeGeneration, adapter)),
             },
             // Full-screen perimeter glow + HUD banner during foreground control.
             fgScreenIndicator: {
@@ -962,7 +963,12 @@ function registerComputerUse(opts = {}) {
             });
         }
         // The Agents pane says agents wait for an unlock instead of "idle".
-        unwatchScreenLock = (0, screenLock_1.watchScreenLock)(electron_1.powerMonitor, (l) => started.setScreenLocked(l), adapter.platform);
+        unwatchScreenLock = (0, screenLock_1.watchScreenLock)(electron_1.powerMonitor, (l) => {
+            if (l) {
+                screenLockGeneration++;
+            }
+            started.setScreenLocked(l);
+        }, adapter.platform);
         // main.ts's confirmed-quit path calls unregisterComputerUse() (rt P3-21):
         // a bare 'before-quit' hook would run before the Cmd+Q confirmation, so
         // Cancel would leave computer use torn down.
@@ -1001,11 +1007,182 @@ function onComputerUseTeardown(cb) {
 }
 /** Active Stage Mode controller for synchronous exit before quit flush. */
 let fgStageController;
-function makeHubFgStageController(activeGeneration) {
-    return (0, fgStage_1.createHubFgStageController)({
+/** Monotonic counter bumped on each screen lock to fence async post-raise focus. */
+let screenLockGeneration = 0;
+/**
+ * Restores (if minimized), shows, and focuses the exiting local Hub window
+ * after an explicit `user_exit` ("Exit split"). Never called on non-user exits.
+ */
+function focusHubStageWindow(win, opts = {}) {
+    if (win.isDestroyed?.() === true) {
+        return;
+    }
+    const wasMinimized = win.isMinimized();
+    if (wasMinimized) {
+        win.restore?.();
+        if (win.isDestroyed?.() === true) {
+            return;
+        }
+    }
+    const platform = opts.platform ?? process.platform;
+    if (platform === 'darwin') {
+        const focusApp = opts.focusApp ??
+            (typeof electron_1.app?.focus === 'function'
+                ? (focusOpts) => electron_1.app.focus(focusOpts)
+                : undefined);
+        focusApp?.({ steal: true });
+        if (win.isDestroyed?.() === true) {
+            return;
+        }
+    }
+    if (opts.raiseWindow) {
+        if (opts.isWindowFocused?.(win) === true &&
+            !wasMinimized &&
+            win.isVisible?.() !== false) {
+            opts.focusContents?.(win);
+            return;
+        }
+        win.show?.();
+        if (win.isDestroyed?.() === true) {
+            return;
+        }
+        const lifted = opts.raiseWindow(win);
+        if (opts.isWindowFocused?.(win) === true) {
+            if (win.isDestroyed?.() !== true) {
+                opts.focusContents?.(win);
+            }
+            return;
+        }
+        if (lifted !== undefined &&
+            lifted !== null &&
+            typeof lifted.then === 'function') {
+            void Promise.resolve(lifted)
+                .then((raised) => {
+                if (raised !== false &&
+                    win.isDestroyed?.() !== true &&
+                    win.isMinimized() !== true &&
+                    win.isVisible?.() !== false &&
+                    (opts.isWindowFocused ? opts.isWindowFocused(win) : true) &&
+                    (opts.canFocusContentsAfterRaise
+                        ? opts.canFocusContentsAfterRaise(win)
+                        : true)) {
+                    opts.focusContents?.(win);
+                }
+            })
+                .catch(() => { });
+            return;
+        }
+    }
+    else {
+        win.show?.();
+        if (win.isDestroyed?.() === true) {
+            return;
+        }
+        win.focus?.();
+    }
+    if (win.isDestroyed?.() !== true) {
+        opts.focusContents?.(win);
+    }
+}
+function makeHubFgStageController(activeGeneration, adapter) {
+    const targetPlatform = adapter?.platform ?? process.platform;
+    const raiseWindow = adapter?.raiseWindow;
+    const spaceBridge = targetPlatform === 'darwin'
+        ? (0, hubWindowSpace_1.loadHubWindowSpaceBridge)({
+            isPackaged: electron_1.app?.isPackaged,
+            log: (m) => console.log(m),
+        })
+        : undefined;
+    // Keep Windows on 0.38 + MIN_WINDOW_WIDTH (with dynamic flex disabled) until
+    // `desktophelper_windows` (`overlay_pure.{h,cc}`) moves off its 0.38 ratio,
+    // avoiding a dead gap between Hub and the Windows helper's right-pane slot.
+    const win32StageOverrides = targetPlatform === 'win32'
+        ? {
+            ratio: 0.38,
+            minHubWidth: windowState_1.MIN_WINDOW_WIDTH,
+            allowDynamicFlex: false,
+        }
+        : {};
+    const controller = (0, fgStage_1.createHubFgStageController)({
+        ...win32StageOverrides,
+        platform: targetPlatform,
         // Only `createWindow`-registered local Hub windows (never unregistered dialogs).
         getTargetWindow: () => (0, utils_1.getLastFocusedLocalHubWindow)(),
         getPrimaryWorkArea: () => electron_1.screen.getPrimaryDisplay().workArea,
+        // Keep Hub's stage display `D_hub` on the primary display (matching full-screen
+        // capture and pointer bounds while pulling secondary-display target windows onto
+        // primary); expose per-display ID + work-area lookup so single-step cross-display
+        // user moves of staged Hub still register cleanly as user adjustments, and wire
+        // the macOS own-window CGS Space bridge for single-Space cross-Space co-location.
+        ...(targetPlatform === 'darwin'
+            ? {
+                getDisplayIdForWindow: (win) => {
+                    try {
+                        const bounds = win.isMaximized?.() === true &&
+                            typeof win.getNormalBounds === 'function'
+                            ? win.getNormalBounds()
+                            : win.getBounds();
+                        const id = electron_1.screen.getDisplayMatching(bounds).id;
+                        return typeof id === 'number' &&
+                            Number.isSafeInteger(id) &&
+                            id > 0 &&
+                            id <= 4294967295
+                            ? id
+                            : undefined;
+                    }
+                    catch {
+                        return undefined;
+                    }
+                },
+                getWorkAreaForDisplayId: (displayId) => {
+                    try {
+                        return electron_1.screen.getAllDisplays().find((d) => d.id === displayId)
+                            ?.workArea;
+                    }
+                    catch {
+                        return undefined;
+                    }
+                },
+                ...(spaceBridge ? { spaceBridge } : {}),
+                log: (m) => console.log(m),
+            }
+            : {}),
+        focusWindow: (win) => {
+            if (activeGeneration !== hostGeneration) {
+                return;
+            }
+            const activeHost = host;
+            const exitSessionId = controller.getState?.().stagedSessionId;
+            const exitLockGeneration = screenLockGeneration;
+            focusHubStageWindow(win, {
+                platform: targetPlatform,
+                ...(raiseWindow
+                    ? {
+                        isWindowFocused: (target) => (0, utils_1.getFocusedHubWindow)() === target,
+                        canFocusContentsAfterRaise: () => {
+                            const state = controller.getState?.();
+                            return (activeGeneration === hostGeneration &&
+                                host === activeHost &&
+                                activeHost?.isScreenLocked?.() !== true &&
+                                screenLockGeneration === exitLockGeneration &&
+                                fgStageController === controller &&
+                                state?.stageState === 'IDLE' &&
+                                state.stagedSessionId === exitSessionId);
+                        },
+                        raiseWindow: (target) => raiseWindow(target, activeHost),
+                    }
+                    : {}),
+                focusContents: (target) => {
+                    if (activeGeneration !== hostGeneration) {
+                        return;
+                    }
+                    const hubWc = (0, utils_1.getHubWebContents)(target);
+                    if (hubWc && !hubWc.isDestroyed?.() && !hubWc.isFocused?.()) {
+                        hubWc.focus?.();
+                    }
+                },
+            });
+        },
         setTransientBounds: (win, active) => (0, windowState_1.setTransientWindowBoundsActive)(win, active),
         onTransition: (event) => {
             if (activeGeneration !== hostGeneration) {
@@ -1026,6 +1203,7 @@ function makeHubFgStageController(activeGeneration) {
             host?.syncAppLocks();
         },
     });
+    return controller;
 }
 /** Whether `win` is actively tiled in `FG_TILED` foreground stage mode. */
 function isComputerFgStageActiveForWindow(win) {

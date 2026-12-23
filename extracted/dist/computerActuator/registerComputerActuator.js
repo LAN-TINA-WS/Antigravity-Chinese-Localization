@@ -31,6 +31,13 @@ function registerComputerActuator(o) {
         ...(o.appPolicy ? { appPolicy: o.appPolicy } : {}),
         ...(o.axDiff ? { axDiff: o.axDiff } : {}),
         ...(o.isFgStageHeld ? { isFgStageHeld: o.isFgStageHeld } : {}),
+        ...(o.isFgStageHeldForRoot
+            ? { isFgStageHeldForRoot: o.isFgStageHeldForRoot }
+            : {}),
+        ...(o.isFgStageActiveForBundle
+            ? { isFgStageActiveForBundle: o.isFgStageActiveForBundle }
+            : {}),
+        ...(o.fgStageSticky ? { fgStageSticky: o.fgStageSticky } : {}),
         ...(o.onBrowserDenied ? { onBrowserDenied: o.onBrowserDenied } : {}),
         ...(o.onRootTurnIdle ? { onRootTurnIdle: o.onRootTurnIdle } : {}),
         log: o.log,
@@ -79,14 +86,10 @@ function registerComputerActuator(o) {
     };
 }
 function parkedView(op) {
-    const v = {
+    return {
         displayId: op.displayId,
         receipt: { ...op.receipt },
         canApprove: op.canApprove,
         expiresAtMs: op.expiresAtMs,
     };
-    if (op.crop) {
-        v.crop = { ...op.crop, png: op.crop.png.slice() };
-    }
-    return v;
 }

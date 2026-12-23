@@ -26,9 +26,12 @@ const axDiff_1 = require("./axDiff");
 const appAdmission_1 = require("./appAdmission");
 const computer_payload_pb_1 = require("../proto/computer_payload_pb"); // from //third_party/jetski/cortex/ext/plugins/computer/computerpb:computer_payload_ts_proto
 const intentMediator_1 = require("./intentMediator");
+const errors_1 = require("./driver/errors");
 const scriptMediator_1 = require("./scriptMediator");
 const computerOps_1 = require("./computerOps");
 const parkedOps_1 = require("./parkedOps");
+const occludedFreezePolicy_1 = require("./occludedFreezePolicy");
+const appTiers_1 = require("../computer/appTiers");
 const browserDeniedNotice_1 = require("../computer/browserDeniedNotice");
 const driver_1 = require("./driver");
 /** An action on an element of an app's tree (refs from ax_snapshot). */
@@ -229,6 +232,7 @@ const RECOVERABLE_FRAME_ERROR_CODES = new Set([
     'STALE_REF',
     'AX_ACTION_FAILED',
     'NO_AX_ACTION',
+    'VALUE_NOT_APPLIED',
     'WINDOW_GEOMETRY_CHANGED',
     'WINDOW_NOT_FOUND',
     'WINDOW_MINIMIZED_OR_CLOSED',
@@ -306,6 +310,54 @@ const SCRIPT_END_RESERVE_MS = 12000;
 const SCRIPT_SNAPSHOT_MIN_MS = 6000;
 /** Below this much time before the deadline, no single final frame or AX snapshot. */
 const SCRIPT_FRAME_MIN_MS = 3000;
+function isTwoHitResnapshotBgCode(rawCode, reason) {
+    if ((0, errors_1.isFgPostRaiseCoverCode)(rawCode)) {
+        return false;
+    }
+    const codeBase = (0, errors_1.unsupportedCodeBase)(rawCode);
+    return (codeBase === 'not_focused' ||
+        codeBase === 'check_budget' ||
+        codeBase.startsWith('covered_') ||
+        (reason === 'NOT_FOCUSED' && codeBase === ''));
+}
+function isTwoHitAlternativeBgCode(codeBase) {
+    return codeBase === 'drag_no_change' || codeBase === 'confirm_unsupported';
+}
+function isReadOnlyBatchActionType(t) {
+    return (t === computer_payload_pb_1.ComputerActionType.UNSPECIFIED ||
+        t === computer_payload_pb_1.ComputerActionType.AX_SNAPSHOT ||
+        t === computer_payload_pb_1.ComputerActionType.WINDOW_SCREENSHOT ||
+        t === computer_payload_pb_1.ComputerActionType.SCREENSHOT ||
+        t === computer_payload_pb_1.ComputerActionType.WAIT ||
+        t === computer_payload_pb_1.ComputerActionType.BIND_APP ||
+        t === computer_payload_pb_1.ComputerActionType.MOVE);
+}
+function isEscalatingGateBgUnsupported(u) {
+    return (!!u &&
+        u.fallback === computer_payload_pb_1.ComputerUnsupported_Fallback.FOREGROUND_STEP &&
+        (0, errors_1.unsupportedCodeBase)(u.code) === 'gate_bg_unresolvable' &&
+        !(0, errors_1.hasNonFgPolicyToken)(u.code));
+}
+function isUncaughtGateBgOutcome(outcome, lastHostFailedCode, lastOpErrorCode) {
+    if (outcome.code === 'GATE_BG_UNRESOLVABLE') {
+        return true;
+    }
+    if (outcome.code === 'TOO_MANY_CONSECUTIVE_ERRORS') {
+        return lastOpErrorCode === 'GATE_BG_UNRESOLVABLE';
+    }
+    return (outcome.code === 'SCRIPT_ERROR' &&
+        outcome.desktopCode === 'GATE_BG_UNRESOLVABLE' &&
+        lastHostFailedCode === 'GATE_BG_UNRESOLVABLE');
+}
+function rewriteGateBgCodeToGateUnsupported(code) {
+    const trimmed = code.trim();
+    const idx = trimmed.indexOf(':');
+    if (idx < 0) {
+        return 'gate_unsupported';
+    }
+    const tail = trimmed.slice(idx + 1).trim();
+    return tail ? `gate_unsupported:${tail}` : 'gate_unsupported';
+}
 /** The LS's Fulfill cap when its SubscribeAck had none (actuatorserver). */
 const MAX_FULFILL_FALLBACK_BYTES = 24 << 20;
 const MAX_STOPPED_AGENTS = 64;
@@ -327,6 +379,110 @@ function sleepReal(ms) {
  * health changes ({@link reportHealth}) and re-advertisements
  * ({@link refreshHello}).
  */
+/**
+ * True when `errorCode` is a policy, permission, URL, confirmation, security,
+ * or human-takeover fence that must clear any earlier script `lastRefusal`
+ * (even when the script catches the fence or fails on a later op).
+ */
+function isScriptPolicyRefusalFence(rawCode) {
+    const c = (rawCode ?? '').trim().toUpperCase();
+    if (!c) {
+        return false;
+    }
+    return (exports.SCRIPT_NO_FRAME.has(c) ||
+        c === 'APP_DENIED' ||
+        c === 'APP_NEEDS_PERMISSION' ||
+        c === 'APP_NOT_ALLOWED' ||
+        c === 'APP_BLOCKED_BY_USER' ||
+        c === 'APP_NOT_FOUND' ||
+        c === 'APP_LOCKED' ||
+        c === 'APP_BUSY' ||
+        c === 'APP_IDENTITY_CHANGED' ||
+        c === 'SECURE_FIELD_REFUSED' ||
+        c === 'USER_DENIED_SENSITIVE_ACTION' ||
+        c === 'SENSITIVE_ACTION_NOT_CONFIRMED' ||
+        c === 'ACTION_DENIED' ||
+        c === 'KEY_DENIED' ||
+        c === 'PERMISSION_MISSING' ||
+        c === 'PERMISSION_DENIED' ||
+        c === 'WINDOW_PROTECTED' ||
+        c === 'FOREGROUND_DISABLED' ||
+        c === 'SYSTEM_HOTKEY_DENIED' ||
+        c === 'CONFINEMENT_OUTDATED' ||
+        c === 'TARGET_ELEVATED' ||
+        c === 'ELEVATION_REQUIRED' ||
+        c === 'ELEMENT_DISABLED' ||
+        c.startsWith('URL_') ||
+        c.startsWith('CONFIRMATION_'));
+}
+/**
+ * True when a failed script's terminal `errorCode` must suppress propagating a
+ * stale earlier `lastRefusal` onto `result.unsupported` (untrusted JS
+ * `SCRIPT_ERROR`, timeouts, budget/protocol violations, caller-syntax errors,
+ * and every policy/permission/security/takeover fence).
+ */
+function shouldSuppressScriptLastRefusal(rawCode) {
+    const c = (rawCode ?? '').trim().toUpperCase();
+    if (!c) {
+        return false;
+    }
+    return (isScriptPolicyRefusalFence(c) ||
+        c === 'SCRIPT_ERROR' ||
+        c === 'SCRIPT_TIMEOUT' ||
+        c === 'OP_BUDGET_EXCEEDED' ||
+        c === 'SCREENSHOT_BUDGET_EXCEEDED' ||
+        c === 'PROTOCOL_VIOLATION' ||
+        (0, driver_1.isSkyLightFallbackBlockedToken)(c));
+}
+/**
+ * True when `bundleId` names a foreground-denied target — empty/unverified
+ * bundle id (fail closed), any hard-denied bundle, or a background-only Always
+ * admission without verified foreground Always consent — where
+ * `FOREGROUND_STEP` must clamp to `ASK_USER`.
+ */
+function isForegroundDeniedForEscalation(bundleId, sets, req) {
+    const b = bundleId.trim().toLowerCase();
+    if (!b || !isCarryRevokeBundleId(b)) {
+        return true;
+    }
+    if ((0, appTiers_1.appTierOf)(b) === 'denied') {
+        return true;
+    }
+    const reqAlwaysBg = req?.alwaysAdmittedBundleIds.some((id) => id.trim().toLowerCase() === b) ===
+        true;
+    if (!sets.admitted.has(b) && !reqAlwaysBg) {
+        return false;
+    }
+    const fgNotAlways = new Set(sets.foregroundNotAlways);
+    return !(sets.foregroundAdmitted.has(b) && !fgNotAlways.has(b));
+}
+/**
+ * True when a trusted driver error reports a proven non-policy AX-failed +
+ * SkyLight-failed background outcome (`bg_skylight_fallback_failed[:<sub>]`)
+ * eligible for immediate 1-hit `FOREGROUND_STEP` escalation.
+ */
+function isImmediateSkyLightFallbackEscalation(err, u) {
+    if (!u || (err.code !== 'ACTION_FAILED' && err.code !== 'TARGET_CHANGED')) {
+        return false;
+    }
+    if (!(0, driver_1.isCleanSkyLightFallbackCode)(u.code)) {
+        return false;
+    }
+    if (u.fallback === 'ASK_USER' ||
+        u.fallback === 'WAIT_FOR_USER' ||
+        u.fallback === 'ALTERNATIVE' ||
+        u.fallback === 'NONE' ||
+        u.reason === 'SECURE_FIELD' ||
+        u.reason === 'USER_IDLE' ||
+        u.reason === 'APP_FRONTMOST' ||
+        u.reason === 'CONFIRM_UNSUPPORTED' ||
+        (0, driver_1.isSkyLightFallbackBlockedToken)(err.code) ||
+        (0, driver_1.isSkyLightFallbackBlockedToken)(err.reason) ||
+        (0, driver_1.isSkyLightFallbackBlockedToken)(u.reason)) {
+        return false;
+    }
+    return true;
+}
 class ComputerActuatorHandler {
     /**
      * Some agent is in foreground mode or still holding an active deferred
@@ -534,18 +690,29 @@ class ComputerActuatorHandler {
          * foreground batches with no idle teardown timer so the helper preserves the
          * staged layout, original front app, and pointer start without Space-switch
          * ping-pong. Restored on explicit `releaseForeground()` (e.g. "Exit split"),
-         * target-app switch, or (when no foreground stage is held) background
-         * transition / clean session end (`LeaseStatus { agentActive: false }`), and
-         * dropped without restore on takeover, Stop, fence, or held-stage task end.
+         * non-held target-app switch / background transition / lease end, or — while
+         * a side-by-side FG stage is held and the surface supports `keepStage` —
+         * via `fg_restore(keep_stage: true)` on `FG_TILED -> BG_HELD` lease end
+         * (restoring cursor and frontmost focus while preserving the held split and
+         * saved window bounds). Dropped without restore on takeover, Stop, or fence.
          */
         this.fgSessions = new Map();
+        this.fgSessionSeq = 0;
         this.pendingFgTeardowns = new Set();
+        this.pendingFgRestores = new Set();
         /**
          * Consecutive background `covered_*` / `not_focused` failure count keyed by
          * `${actorId}\n${appKey}`: 1st failure stays `RESNAPSHOT`; 2nd consecutive
          * failure promotes to `FOREGROUND_STEP`. Reset on any successful mutation.
          */
         this.bgEscalationStreaks = new Map();
+        /**
+         * Bounded per-actor snapshot `epoch -> {appId, windowId}` index so ref-scoped
+         * background actions (`ax_press`, `ax_set_value`, `ax_select`, `ax_scroll`,
+         * `ax_key`, `ax_type`) resolve their exact target window across tool calls
+         * without cross-contaminating sibling windows.
+         */
+        this.actorSnapTargets = new Map();
         /** The last Hello advertised foreground_step. */
         this.foregroundStepAdvertised = false;
         /** The last Hello advertised window_coordinates. */
@@ -572,12 +739,16 @@ class ComputerActuatorHandler {
          * calls of a foreground batch carry its fgSession.
          */
         this.fgRestoreOn = false;
+        /** Surface `fg_restore` honors `keepStage: true` on `FG_TILED -> BG_HELD`. */
+        this.fgRestoreKeepStageOn = false;
         /** The last Hello advertised background_keys (script mode's axKey). */
         this.backgroundKeysAdvertised = false;
         /** The last Hello advertised background_type (AX_TYPE / app.type). */
         this.backgroundTypeAdvertised = false;
         this.driver = opts.driver;
         this.actuatorId = opts.driver.surfaceId;
+        this.hubSelfPid =
+            opts.hubSelfPid !== undefined ? opts.hubSelfPid : process.pid;
         this.log =
             opts.log ??
                 ((m) => {
@@ -615,6 +786,8 @@ class ComputerActuatorHandler {
                 }
             },
             onTakeOver: (op) => {
+                const opRoot = this.findActorRoot(op.actorId)?.trim();
+                this.clearHeldStagePendingRestore(op.actorId, opRoot || undefined);
                 this.dropFgSession(op.actorId);
                 const take = opts.confirmation?.onTakeOver;
                 if (take) {
@@ -661,6 +834,7 @@ class ComputerActuatorHandler {
     async dispose() {
         const teardownSessions = this.takeFgSessionsForTeardown();
         this.bgEscalationStreaks.clear();
+        this.clearActorSnapTargets();
         this.clearHeldInactive();
         this.pendingIdleBrowserDeniedRoots.clear();
         this.revokeAllCarryOver();
@@ -816,6 +990,7 @@ class ComputerActuatorHandler {
         this.connected = false;
         const teardownSessions = this.takeFgSessionsForTeardown();
         this.bgEscalationStreaks.clear();
+        this.clearActorSnapTargets();
         this.forceFullSnapshots('stream lost');
         this.streamGen++;
         this.log(`[ComputerActuator] stream lost: ${reason}`);
@@ -899,11 +1074,32 @@ class ComputerActuatorHandler {
         if (ls.agentActive && owner) {
             this.leaseEndedWhilePaused.delete(owner);
         }
+        // Snapshot roots of ending actors before dropping their `agents` rows so
+        // `FG_TILED -> BG_HELD` deferred-restore matching and `pausedByUser` clears
+        // retain root attribution even after an actor moved to background mode.
+        const endedRoots = new Set();
+        if (!ls.agentActive) {
+            if (owner) {
+                const ownerRoot = this.findActorRoot(owner)?.trim();
+                if (ownerRoot) {
+                    endedRoots.add(ownerRoot);
+                }
+            }
+            for (const [id, entry] of this.fgSessions.entries()) {
+                if (ended(id) && entry.rootConversationId?.trim()) {
+                    endedRoots.add(entry.rootConversationId.trim());
+                }
+            }
+        }
         // Taken-over agents count even before their first batch gave them a
         // row: one that a refused batch adds later goes with the hand back.
         for (const id of this.agentAndPausedIds()) {
             if (!ended(id)) {
                 continue;
+            }
+            const rowRoot = this.agents.get(id)?.rootConversationId?.trim();
+            if (rowRoot) {
+                endedRoots.add(rowRoot);
             }
             if (this.pausedActors.has(id)) {
                 // A taken-over agent keeps its row so the host can still hand it
@@ -929,7 +1125,9 @@ class ComputerActuatorHandler {
                 this.activeForegroundRuns.delete(id);
             }
         }
-        for (const [id] of [...this.fgSessions.entries()]) {
+        const stageHeldOnNotice = this.isFgStageHeld();
+        let heldStageEndedCandidate = false;
+        for (const [id, entry] of [...this.fgSessions.entries()]) {
             if (ls.agentActive && (!owner || id === owner)) {
                 // Held sessions carry no idle timer, so avoid reallocating the entry
                 // (which stays armed via the trailing `syncArm()` below).
@@ -938,19 +1136,53 @@ class ComputerActuatorHandler {
             if (!ended(id)) {
                 continue;
             }
+            const entryRoot = entry.rootConversationId?.trim() ||
+                this.findActorRoot(id)?.trim() ||
+                undefined;
+            if (entryRoot) {
+                endedRoots.add(entryRoot);
+            }
             if (ls.pausedByUser ||
                 this.paused ||
                 this.stoppedActors.has(id) ||
                 this.pausedActors.has(id) ||
-                this.isFgStageHeld()) {
+                this.takenOverActors.has(id)) {
+                this.clearHeldStagePendingRestore(id, entryRoot);
                 this.dropFgSession(id);
+            }
+            else if (stageHeldOnNotice) {
+                this.dropFgSession(id);
+                const sameRootAsPending = (this.heldStagePendingRestore?.rootConversationId?.trim() ||
+                    undefined) === entryRoot;
+                if (this.stashHeldStagePendingRestore({
+                    ...entry,
+                    ...(entryRoot ? { rootConversationId: entryRoot } : {}),
+                }) ||
+                    (this.heldStagePendingRestore !== undefined &&
+                        sameRootAsPending &&
+                        !this.isUserFencedActor(id) &&
+                        this.isFgStageHeldForRoot(entryRoot))) {
+                    heldStageEndedCandidate = true;
+                }
             }
             else {
                 void this.flushFgSession(id, true);
             }
         }
+        if (!ls.agentActive &&
+            (ls.pausedByUser ||
+                this.paused ||
+                (Boolean(owner) && this.isUserFencedActor(owner)))) {
+            if (!owner || this.paused) {
+                this.heldStagePendingRestore = undefined;
+            }
+            else {
+                this.clearHeldStagePendingRestore(owner, undefined, endedRoots);
+            }
+        }
         if (!ls.agentActive) {
             this.clearBgEscalationStreaks(owner || undefined);
+            this.clearActorSnapTargets(owner || undefined);
             if (owner) {
                 this.revokeActorCarryOver(owner);
             }
@@ -989,6 +1221,43 @@ class ComputerActuatorHandler {
         }
         this.syncArm();
         this.pushState();
+        // On `FG_TILED -> BG_HELD` (last FG actor of the owning root ended its
+        // lease cleanly with no user takeover/stop), restore the original pre-stage
+        // cursor and frontmost focus with `keepStage: true` after `pushState()` has
+        // transitioned the host/helper stage into passive `BG_HELD` (`splitHeld: true`).
+        if (!ls.agentActive && !ls.pausedByUser && !this.paused) {
+            const pending = this.heldStagePendingRestore;
+            if (pending) {
+                const pendingRoot = pending.rootConversationId?.trim() || undefined;
+                const matchesEnded = heldStageEndedCandidate ||
+                    !owner ||
+                    ended(pending.actor.id) ||
+                    (pendingRoot !== undefined && endedRoots.has(pendingRoot));
+                if (this.isUserFencedActor(pending.actor.id)) {
+                    this.heldStagePendingRestore = undefined;
+                }
+                else if (matchesEnded &&
+                    !this.ownersActive.get(pending.actor.id) &&
+                    !this.hasLiveFgForRoot(pendingRoot)) {
+                    if (this.canKeepStageRestoreForRoot(pendingRoot)) {
+                        this.heldStagePendingRestore = undefined;
+                        void this.trackFgRestore(this.restoreFrontSession(pending.session, pending.actor, {
+                            keepStage: true,
+                            ...(pending.teardown ? { teardown: true } : {}),
+                        }));
+                    }
+                    else if (!this.isFgStageHeld()) {
+                        this.heldStagePendingRestore = undefined;
+                        void this.trackFgRestore(this.restoreFrontSession(pending.session, pending.actor, {
+                            ...(pending.teardown ? { teardown: true } : {}),
+                        }));
+                    }
+                    else if (!this.isFgStageHeldForRoot(pendingRoot)) {
+                        this.heldStagePendingRestore = undefined;
+                    }
+                }
+            }
+        }
     }
     onRequest(req, ctx) {
         const actor = actorOf(req);
@@ -1132,6 +1401,593 @@ class ComputerActuatorHandler {
     }
     // ---- host API ----
     /**
+     * Returns the active/held, non-takeover-paused foreground Stage split owned
+     * by `run`'s root conversation, or `undefined` when Sticky FG cannot apply.
+     */
+    stickyFgHeldFor(run) {
+        const sticky = this.opts.fgStageSticky;
+        const root = run?.rootConversationId?.trim();
+        if (!sticky || !root || this.isPaused(run)) {
+            return undefined;
+        }
+        if (run && this.isUserFencedActor(run.actor.id)) {
+            return undefined;
+        }
+        const held = sticky.getHeld(root);
+        if (!held || !held.tiled || held.rootConversationId !== root) {
+            return undefined;
+        }
+        return held;
+    }
+    stickyFgFenceFor(run) {
+        if (!run) {
+            return undefined;
+        }
+        if (this.isPaused(run) ||
+            run.ctx.signal.aborted ||
+            run.agentFence === 'stopped' ||
+            run.agentFence === 'takeover' ||
+            this.stoppedActors.has(run.actor.id) ||
+            this.takenOverActors.has(run.actor.id)) {
+            const pauseCause = run.fenced && run.fenceCause !== undefined
+                ? run.fenceCause
+                : this.pauseCause;
+            const isStop = pauseCause === actuator_pb_1.ActuatorStatus.USER_STOP ||
+                run.agentFence === 'stopped' ||
+                this.stoppedActors.has(run.actor.id);
+            return isStop
+                ? { code: 'USER_STOP', message: 'USER_STOP: stopped by the user' }
+                : {
+                    code: 'USER_TAKEOVER',
+                    message: 'USER_TAKEOVER: the user took over control',
+                };
+        }
+        if (run.agentFence === 'paused' || this.pausedActors.has(run.actor.id)) {
+            return {
+                code: 'AGENT_PAUSED',
+                message: 'AGENT_PAUSED: the agent is paused',
+            };
+        }
+        if (this.isAbandoned(run)) {
+            return {
+                code: 'ACTION_FAILED',
+                message: computerOps_1.ERR_TEXT.ABANDONED,
+            };
+        }
+        return undefined;
+    }
+    isStickyPointerHolderBusy(holder, run) {
+        return (holder !== undefined &&
+            holder !== run &&
+            !this.isPaused(holder) &&
+            !this.isAbandoned(holder) &&
+            !this.isStopped(holder));
+    }
+    /**
+     * Fail-closed Sticky FG eligibility check for `appId` under `req` (enforcing
+     * both static app/tier exclusions and active user policy + request consent).
+     */
+    isStickyFgPromotable(appId, req, run, extraBgOnlyIds) {
+        const sticky = this.opts.fgStageSticky;
+        if (!sticky ||
+            !this.stickyFgHeldFor(run) ||
+            req.readOnly ||
+            run?.fgStageExitRequested) {
+            return false;
+        }
+        const trimmed = appId.trim();
+        if (!trimmed) {
+            return false;
+        }
+        const sets = this.currentAdmissionSets(req);
+        const consented = new Set(req.allowedBundleIds.map((b) => b.trim().toLowerCase()).filter(Boolean));
+        const locked = req.lockedBundleIds.length > 0
+            ? new Set(req.lockedBundleIds
+                .map((b) => b.trim().toLowerCase())
+                .filter(Boolean))
+            : undefined;
+        return (0, computerOps_1.isStickyFgEligibleApp)(trimmed, {
+            blocked: sets.blocked,
+            admitted: sets.admitted,
+            foregroundAdmitted: sets.foregroundAdmitted,
+            consented,
+            ...(locked ? { locked } : {}),
+        }, sticky.selfBundleIds, extraBgOnlyIds);
+    }
+    /**
+     * Retains or swaps the active/held right 70% Stage slot to `appId` (keeping
+     * prior staged apps in the restore ledger and preserving `#A1` pre-stage
+     * cursor/focus state), focuses `appId`, and refreshes the Live View target.
+     */
+    async swapAndFocusStickyStageApp(opts) {
+        const { req, run } = opts;
+        const sticky = this.opts.fgStageSticky;
+        const appId = opts.appId.trim();
+        if (!sticky || !appId) {
+            return { promoted: false, resolvedAppId: appId };
+        }
+        if (this.pendingFgRestores.size > 0) {
+            await this.awaitPendingFgRestores();
+        }
+        const preFence = this.stickyFgFenceFor(run);
+        if (preFence) {
+            return { promoted: false, resolvedAppId: appId, fence: preFence };
+        }
+        const held = this.stickyFgHeldFor(run);
+        if (!held || !this.isStickyFgPromotable(appId, req, run)) {
+            return { promoted: false, resolvedAppId: appId };
+        }
+        const prevPointerHolder = this.pointerHolder;
+        let acquiredPointer = false;
+        if (this.multi) {
+            if (this.isStickyPointerHolderBusy(prevPointerHolder, run)) {
+                return { promoted: false, resolvedAppId: appId };
+            }
+            if (prevPointerHolder !== run) {
+                this.pointerHolder = run;
+                acquiredPointer = true;
+            }
+        }
+        const prevBundleId = held.bundleId;
+        const prevStickyOverride = held.stickyOverride === true;
+        const wasActiveTiled = held.activeTiled !== false;
+        let stageSwapped = false;
+        let stageActivated = false;
+        let currentStagedBundle = appId;
+        let tentativeFgApplied = false;
+        let prevHadFgActor = false;
+        let prevRowMode;
+        let prevRowActivityMs;
+        let enteredActiveFgHere = false;
+        const applyTentativeActiveFg = () => {
+            if (tentativeFgApplied || this.runInactiveOnStream(run)) {
+                return;
+            }
+            tentativeFgApplied = true;
+            prevHadFgActor = this.foregroundActors.has(run.actor.id);
+            this.foregroundActors.add(run.actor.id);
+            const row = this.agents.get(run.actor.id);
+            prevRowMode = row?.mode;
+            prevRowActivityMs = row?.lastActivityMs;
+            if (row) {
+                row.mode = 'foreground';
+                row.lastActivityMs = this.now();
+            }
+            if (opts.activeFg && !opts.activeFg.actorId) {
+                opts.activeFg.actorId = run.actor.id;
+                enteredActiveFgHere = true;
+                this.syncArm();
+                this.enterActiveForeground(run.actor.id);
+            }
+            else {
+                this.syncArm();
+                this.pushState();
+            }
+        };
+        const rollbackTentativeActiveFg = () => {
+            if (!tentativeFgApplied) {
+                return;
+            }
+            tentativeFgApplied = false;
+            const hasCommittedFg = this.fgSessions.has(run.actor.id);
+            if (!prevHadFgActor && !hasCommittedFg) {
+                this.foregroundActors.delete(run.actor.id);
+            }
+            const row = this.agents.get(run.actor.id);
+            if (row && !hasCommittedFg) {
+                if (prevRowMode) {
+                    row.mode = prevRowMode;
+                }
+                if (prevRowActivityMs !== undefined) {
+                    row.lastActivityMs = prevRowActivityMs;
+                }
+            }
+            if (enteredActiveFgHere) {
+                enteredActiveFgHere = false;
+                if (opts.activeFg?.actorId === run.actor.id) {
+                    opts.activeFg.actorId = '';
+                }
+                this.syncArm();
+                this.leaveActiveForeground(run.actor.id);
+            }
+            else {
+                this.syncArm();
+                this.pushState();
+            }
+        };
+        const rollbackPointer = () => {
+            if (acquiredPointer && this.multi && this.pointerHolder === run) {
+                acquiredPointer = false;
+                this.pointerHolder = this.isStickyPointerHolderBusy(prevPointerHolder, run)
+                    ? prevPointerHolder
+                    : undefined;
+            }
+        };
+        const rollbackAll = (skipStageRollback = false) => {
+            rollbackPointer();
+            rollbackTentativeActiveFg();
+            if ((stageSwapped || stageActivated) && !skipStageRollback) {
+                sticky.rollbackBundle?.({
+                    rootConversationId: held.rootConversationId,
+                    failedBundleId: currentStagedBundle,
+                    previousBundleId: prevBundleId,
+                    previousStickyOverride: prevStickyOverride,
+                });
+            }
+        };
+        const targetWid = typeof opts.windowId === 'number' &&
+            Number.isInteger(opts.windowId) &&
+            opts.windowId > 0
+            ? opts.windowId
+            : 0;
+        let effectiveWid = targetWid;
+        let swap;
+        try {
+            swap = await sticky.swapBundle({
+                rootConversationId: held.rootConversationId,
+                bundleId: appId,
+                actorId: run.actor.id,
+                ...(targetWid > 0 ? { windowId: targetWid } : {}),
+                signal: run.ctx.signal,
+            });
+        }
+        catch {
+            rollbackPointer();
+            const f = this.stickyFgFenceFor(run);
+            return {
+                promoted: false,
+                resolvedAppId: appId,
+                ...(f ? { fence: f } : {}),
+            };
+        }
+        stageSwapped = swap.swapped === true;
+        stageActivated = !swap.aborted && (!wasActiveTiled || swap.tiled);
+        const postFence = this.stickyFgFenceFor(run);
+        if (postFence) {
+            rollbackAll();
+            return { promoted: false, resolvedAppId: appId, fence: postFence };
+        }
+        if (swap.aborted || !swap.tiled) {
+            rollbackAll();
+            return { promoted: false, resolvedAppId: appId };
+        }
+        // Tentatively mark active foreground and arm Esc/user-takeover across
+        // `await focusApp` so dynamic `fg_stage_flex`, `fg_stage_colocate`, and
+        // takeover detection stay live while resuming from `BG_HELD`; session and
+        // admission mutations remain deferred until post-focus validation passes.
+        applyTentativeActiveFg();
+        const curFg = this.fgSessions.get(run.actor.id);
+        const stashedAtStart = this.heldStagePendingRestore;
+        const reusableStashedSession = stashedAtStart &&
+            stashedAtStart.actor.id === run.actor.id &&
+            Boolean(run.rootConversationId) &&
+            stashedAtStart.rootConversationId === run.rootConversationId &&
+            !this.isUserFencedActor(stashedAtStart.actor.id)
+            ? stashedAtStart.session
+            : undefined;
+        const fgSession = this.fgRestoreOn
+            ? (curFg?.session ??
+                run.fgSession ??
+                reusableStashedSession ??
+                run.requestId)
+            : undefined;
+        const openedFreshFgSession = Boolean(fgSession &&
+            curFg === undefined &&
+            run.fgSession !== fgSession &&
+            reusableStashedSession !== fgSession &&
+            this.heldStagePendingRestore?.session !== fgSession);
+        const hasSameRootPriorFgSession = () => {
+            const root = run.rootConversationId;
+            if (!root) {
+                return false;
+            }
+            const pending = this.heldStagePendingRestore;
+            if (pending &&
+                pending.rootConversationId === root &&
+                !this.isUserFencedActor(pending.actor.id)) {
+                return true;
+            }
+            for (const [id, entry] of this.fgSessions.entries()) {
+                if (id !== run.actor.id &&
+                    entry.rootConversationId === root &&
+                    !this.isUserFencedActor(id)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        const isTransientFocusWindowMiss = (err) => err.code === 'WINDOW_NOT_FOUND' ||
+            err.code === 'WINDOW_OFF_DISPLAY' ||
+            err.code === 'SCREEN_CHANGED' ||
+            err.reason === 'NO_WINDOW' ||
+            err.reason === 'WINDOW_NOT_FOUND' ||
+            err.reason === 'WINDOW_MINIMIZED_OR_CLOSED' ||
+            err.reason === 'WINDOW_OFF_DISPLAY' ||
+            err.reason === 'SCREEN_CHANGED';
+        let anyAttemptOpenedFgSession = false;
+        const releaseFailedTransientFgSession = (err, focusSucceeded = false) => {
+            if (!fgSession ||
+                this.isUserFencedActor(run.actor.id) ||
+                this.isPaused(run) ||
+                this.isStopped(run) ||
+                (err instanceof driver_1.ComputerDriverError && err.code === 'USER_TAKEOVER') ||
+                (!focusSucceeded &&
+                    !anyAttemptOpenedFgSession &&
+                    err instanceof driver_1.ComputerDriverError &&
+                    err.fgSessionOpened === false)) {
+                return;
+            }
+            const sessionOpenedOnHelper = focusSucceeded ||
+                anyAttemptOpenedFgSession ||
+                (err instanceof driver_1.ComputerDriverError && err.fgSessionOpened === true);
+            const rootStillHeld = Boolean(run.rootConversationId) &&
+                this.isFgStageHeldForRoot(run.rootConversationId);
+            if (!openedFreshFgSession) {
+                // Reused an existing session token: only restore when a mid-await
+                // `Exit split` / stage teardown already drained both `fgSessions` and
+                // `heldStagePendingRestore` and `focusApp` re-opened the token.
+                if (rootStillHeld ||
+                    !sessionOpenedOnHelper ||
+                    this.fgSessions.get(run.actor.id)?.session === fgSession ||
+                    this.heldStagePendingRestore?.session === fgSession) {
+                    return;
+                }
+            }
+            else if (rootStillHeld) {
+                // When another same-root session is already stashed or held by a
+                // sibling actor (or `keep_stage` is unsupported), never emit a
+                // mid-script `fg_restore` that would prematurely restore focus/cursor,
+                // demote helper stage, and leave the handed-off token stale; instead,
+                // refresh the stash if the helper actually handed ownership to
+                // `fgSession`.
+                if (hasSameRootPriorFgSession() || !this.fgRestoreKeepStageOn) {
+                    if (sessionOpenedOnHelper) {
+                        this.stashHeldStagePendingRestore({
+                            session: fgSession,
+                            actor: run.actor,
+                            ...(run.rootConversationId
+                                ? { rootConversationId: run.rootConversationId }
+                                : {}),
+                            ...(run.actorAborted ? { teardown: true } : {}),
+                            seq: this.nextFgSessionSeq(),
+                        });
+                    }
+                    return;
+                }
+            }
+            void this.trackFgRestore(this.driver
+                .fgRestore(fgSession, {
+                actor: run.actor,
+                ...(rootStillHeld ? { keepStage: true } : {}),
+                ...(run.actorAborted ? { teardown: true } : {}),
+            })
+                .then(() => { }, () => { }));
+        };
+        let resolvedAppId = appId;
+        try {
+            const focused = await this.driver.focusApp(appId, {
+                signal: run.ctx.signal,
+                actor: run.actor,
+                ...(fgSession ? { fgSession } : {}),
+                ...(targetWid > 0 ? { windowId: targetWid, noLaunch: true } : {}),
+            });
+            if (focused.appId?.trim()) {
+                resolvedAppId = focused.appId.trim();
+            }
+        }
+        catch (err) {
+            if (err instanceof driver_1.ComputerDriverError && err.fgSessionOpened === true) {
+                anyAttemptOpenedFgSession = true;
+            }
+            const f = this.stickyFgFenceFor(run);
+            if (f) {
+                rollbackAll();
+                releaseFailedTransientFgSession(err);
+                return { promoted: false, resolvedAppId, fence: f };
+            }
+            if (err instanceof driver_1.ComputerDriverError && err.code === 'USER_TAKEOVER') {
+                sticky.noteUserTakeover?.(held.rootConversationId);
+                rollbackAll();
+                return {
+                    promoted: false,
+                    resolvedAppId,
+                    fence: { code: err.code, message: err.message },
+                };
+            }
+            if (err instanceof driver_1.ComputerDriverError &&
+                targetWid > 0 &&
+                isTransientFocusWindowMiss(err)) {
+                const retryHeld = this.stickyFgHeldFor(run);
+                if (!retryHeld ||
+                    retryHeld.activeTiled === false ||
+                    !this.isStickyFgPromotable(appId, req, run) ||
+                    (this.multi &&
+                        this.isStickyPointerHolderBusy(this.pointerHolder, run))) {
+                    rollbackAll();
+                    releaseFailedTransientFgSession(err);
+                    return { promoted: false, resolvedAppId };
+                }
+                effectiveWid = 0;
+                try {
+                    const retry = await this.driver.focusApp(appId, {
+                        signal: run.ctx.signal,
+                        actor: run.actor,
+                        ...(fgSession ? { fgSession } : {}),
+                        noLaunch: true,
+                    });
+                    if (retry.appId?.trim()) {
+                        resolvedAppId = retry.appId.trim();
+                    }
+                }
+                catch (retryErr) {
+                    const rf = this.stickyFgFenceFor(run);
+                    if (rf) {
+                        rollbackAll();
+                        releaseFailedTransientFgSession(retryErr);
+                        return { promoted: false, resolvedAppId, fence: rf };
+                    }
+                    if (retryErr instanceof driver_1.ComputerDriverError &&
+                        retryErr.code === 'USER_TAKEOVER') {
+                        sticky.noteUserTakeover?.(held.rootConversationId);
+                        rollbackAll();
+                        return {
+                            promoted: false,
+                            resolvedAppId,
+                            fence: { code: retryErr.code, message: retryErr.message },
+                        };
+                    }
+                    rollbackAll();
+                    releaseFailedTransientFgSession(retryErr);
+                    return { promoted: false, resolvedAppId };
+                }
+            }
+            else {
+                rollbackAll();
+                releaseFailedTransientFgSession(err);
+                return { promoted: false, resolvedAppId };
+            }
+        }
+        // Re-verify fences, live held Stage state (mid-await Exit split / screen
+        // lock / target skip), pointer ownership, and resolved bundle eligibility
+        // before committing session state or extending scriptAllowed.
+        const afterFence = this.stickyFgFenceFor(run);
+        if (afterFence) {
+            rollbackAll();
+            releaseFailedTransientFgSession(undefined, true);
+            return { promoted: false, resolvedAppId, fence: afterFence };
+        }
+        const afterHeld = this.stickyFgHeldFor(run);
+        if (!afterHeld ||
+            afterHeld.activeTiled === false ||
+            !this.isStickyFgPromotable(resolvedAppId, req, run) ||
+            (this.multi && this.isStickyPointerHolderBusy(this.pointerHolder, run))) {
+            rollbackAll();
+            releaseFailedTransientFgSession(undefined, true);
+            return { promoted: false, resolvedAppId };
+        }
+        if (this.multi && this.pointerHolder !== run) {
+            this.pointerHolder = run;
+            acquiredPointer = true;
+        }
+        const resolvedLower = resolvedAppId.toLowerCase();
+        if (resolvedLower !== appId.toLowerCase()) {
+            let resync;
+            try {
+                resync = await sticky.swapBundle({
+                    rootConversationId: held.rootConversationId,
+                    bundleId: resolvedAppId,
+                    actorId: run.actor.id,
+                    ...(effectiveWid > 0 ? { windowId: effectiveWid } : {}),
+                    signal: run.ctx.signal,
+                });
+            }
+            catch {
+                rollbackAll();
+                releaseFailedTransientFgSession(undefined, true);
+                const rf = this.stickyFgFenceFor(run);
+                return {
+                    promoted: false,
+                    resolvedAppId,
+                    ...(rf ? { fence: rf } : {}),
+                };
+            }
+            if (!resync.aborted) {
+                currentStagedBundle = resolvedAppId;
+            }
+            stageSwapped = stageSwapped || resync.swapped === true;
+            const resyncFence = this.stickyFgFenceFor(run);
+            if (resyncFence) {
+                rollbackAll();
+                releaseFailedTransientFgSession(undefined, true);
+                return { promoted: false, resolvedAppId, fence: resyncFence };
+            }
+            const resyncHeld = this.stickyFgHeldFor(run);
+            if (resync.aborted ||
+                !resync.tiled ||
+                !resyncHeld ||
+                resyncHeld.activeTiled === false ||
+                !this.isStickyFgPromotable(resolvedAppId, req, run) ||
+                (this.multi && this.isStickyPointerHolderBusy(this.pointerHolder, run))) {
+                rollbackAll();
+                releaseFailedTransientFgSession(undefined, true);
+                return { promoted: false, resolvedAppId };
+            }
+        }
+        const latestFg = this.fgSessions.get(run.actor.id);
+        if (latestFg?.bundleId &&
+            !latestFg.parked &&
+            latestFg.bundleId !== resolvedLower) {
+            // Preserve split-held restore ownership across same-stage app swaps
+            // without issuing mid-workflow `fg_restore`.
+            this.stashHeldStagePendingRestore(latestFg);
+            this.fgSessions.delete(run.actor.id);
+        }
+        if (fgSession) {
+            run.fgUsed = true;
+            run.fgSession = fgSession;
+            const prev = this.fgSessions.get(run.actor.id);
+            const seq = prev?.session === fgSession &&
+                prev.seq !== undefined &&
+                prev.seq === this.fgSessionSeq
+                ? prev.seq
+                : this.nextFgSessionSeq();
+            this.fgSessions.set(run.actor.id, {
+                session: fgSession,
+                actor: run.actor,
+                ...(run.rootConversationId
+                    ? { rootConversationId: run.rootConversationId }
+                    : {}),
+                bundleId: resolvedLower,
+                parked: false,
+                seq,
+            });
+            this.supersedeHeldStagePendingRestore(run.rootConversationId, seq);
+        }
+        if (!this.runInactiveOnStream(run)) {
+            let mappedName = this.appNames.get(resolvedAppId) ?? this.appNames.get(resolvedLower);
+            if (mappedName === undefined) {
+                for (const [k, v] of this.appNames.entries()) {
+                    if (k.toLowerCase() === resolvedLower) {
+                        mappedName = v;
+                        break;
+                    }
+                }
+            }
+            const nextAppName = (0, computerOps_1.truncateUtf8)(mappedName || resolvedAppId, MAX_APP_NAME_BYTES);
+            this.appName = nextAppName;
+            this.foregroundActors.add(run.actor.id);
+            const row = this.agents.get(run.actor.id);
+            if (row) {
+                row.mode = 'foreground';
+                row.appName = nextAppName;
+                row.lastActivityMs = this.now();
+            }
+            if (opts.activeFg && !opts.activeFg.actorId) {
+                opts.activeFg.actorId = run.actor.id;
+                this.syncArm();
+                this.enterActiveForeground(run.actor.id);
+            }
+            else {
+                this.syncArm();
+                this.pushState();
+            }
+        }
+        this.opts.occludedFreezePolicy?.clearBundle(resolvedAppId);
+        const sets = this.currentAdmissionSets(req);
+        if ((0, driver_1.supportsBackground)(this.driver)) {
+            this.driver.notePreviewTarget?.(resolvedAppId, {
+                policy: this.capturePolicy(new Set([resolvedAppId]), req, sets),
+                actor: run.actor,
+                ...(effectiveWid > 0 ? { windowId: effectiveWid } : {}),
+            });
+        }
+        return {
+            promoted: true,
+            swapped: stageSwapped || !wasActiveTiled,
+            resolvedAppId,
+        };
+    }
+    /**
      * Takeover or the user's Stop. The LS ends the lease and refuses the rest
      * of the turn on both (a Stop also withdraws consent), so no pause is kept
      * here: fence locally to cut the in-flight and queued work (each fenced run
@@ -1141,6 +1997,9 @@ class ComputerActuatorHandler {
      */
     async userStop(status, detail, observedAtMs = this.now()) {
         this.dropAllFgSessions();
+        if (status === actuator_pb_1.ActuatorStatus.USER_TAKEOVER) {
+            this.opts.fgStageSticky?.noteUserTakeover?.();
+        }
         this.forceFullSnapshots('takeover or stop');
         if (this.paused &&
             (status === actuator_pb_1.ActuatorStatus.USER_TAKEOVER ||
@@ -1440,6 +2299,10 @@ class ComputerActuatorHandler {
                 return run.rootConversationId;
             }
         }
+        const fgRoot = this.fgSessions.get(actorId)?.rootConversationId;
+        if (fgRoot) {
+            return fgRoot;
+        }
         return this.heldInactiveRoots.get(actorId);
     }
     /**
@@ -1457,7 +2320,9 @@ class ComputerActuatorHandler {
             return;
         }
         const held = this.pausedActors.get(actorId);
+        const stoppedRoot = this.findActorRoot(actorId)?.trim();
         const fgTeardown = this.takeFgSessionsForTeardown(actorId, true);
+        this.clearHeldStagePendingRestore(actorId, stoppedRoot || undefined);
         this.dropFgSession(actorId);
         const handBack = this.handBacks.get(actorId);
         if (handBack) {
@@ -1510,6 +2375,9 @@ class ComputerActuatorHandler {
         if (!actorId || this.stoppedActors.has(actorId)) {
             return;
         }
+        const takenRoot = this.findActorRoot(actorId)?.trim();
+        this.opts.fgStageSticky?.noteUserTakeover?.(takenRoot || undefined);
+        this.clearHeldStagePendingRestore(actorId, takenRoot || undefined);
         this.dropFgSession(actorId);
         const handBack = this.handBacks.get(actorId);
         if (handBack) {
@@ -1562,6 +2430,9 @@ class ComputerActuatorHandler {
         if (!actorId || this.stoppedActors.has(actorId)) {
             return;
         }
+        const takenRoot = this.findActorRoot(actorId)?.trim();
+        this.opts.fgStageSticky?.noteUserTakeover?.(takenRoot || undefined);
+        this.clearHeldStagePendingRestore(actorId, takenRoot || undefined);
         this.dropFgSession(actorId);
         this.forceFullSnapshots('agent paused');
         if (this.pausedActors.has(actorId)) {
@@ -1628,11 +2499,27 @@ class ComputerActuatorHandler {
      * Stops `actorId`'s running action: its own fence on a multi-agent
      * surface, else the surface's when that agent has a run running.
      */
+    markPendingHeldStageTeardown(actorId) {
+        const pending = this.heldStagePendingRestore;
+        if (pending && (!actorId || !this.multi || pending.actor.id === actorId)) {
+            pending.teardown = true;
+        }
+    }
     abortAgent(actorId) {
+        const markActorAborted = () => {
+            for (const r of this.runs.values()) {
+                if (r.actor.id === actorId) {
+                    r.actorAborted = true;
+                }
+            }
+            this.markPendingHeldStageTeardown(actorId);
+        };
         if (this.multi) {
+            markActorAborted();
             this.driver.abort({ actorId });
         }
         else if (this.currents.has(actorId)) {
+            markActorAborted();
             this.driver.abort();
         }
     }
@@ -1812,6 +2699,10 @@ class ComputerActuatorHandler {
             mode: this.foregroundMode ? 'foreground' : 'background',
             appName: this.appName,
             agents: [...this.agents.values()].map((a) => {
+                const activeFgEntry = this.fgSessions.get(a.actor.id);
+                const fgBundle = activeFgEntry && !activeFgEntry.parked
+                    ? activeFgEntry.bundleId?.trim()
+                    : undefined;
                 const row = {
                     ...a,
                     actor: { ...a.actor },
@@ -1819,6 +2710,7 @@ class ComputerActuatorHandler {
                     paused: this.pausedActors.has(a.actor.id),
                     foreground: (this.activeForegroundRuns.get(a.actor.id) ?? 0) > 0,
                     foregroundSession: this.hasForegroundSession(a.actor.id),
+                    ...(fgBundle ? { foregroundBundleId: fgBundle } : {}),
                 };
                 const locked = this.lockedAppsOf(a.actor.id);
                 if (locked.length > 0) {
@@ -2070,6 +2962,8 @@ class ComputerActuatorHandler {
         hello.axMenu = this.axMenuOn(info);
         this.axMenuAdvertised = hello.axMenu;
         this.fgRestoreOn = info.fgRestore === true;
+        this.fgRestoreKeepStageOn =
+            this.fgRestoreOn && info.fgRestoreKeepStage === true;
         return hello;
     }
     /**
@@ -2181,8 +3075,46 @@ class ComputerActuatorHandler {
             this.bgEscalationStreaks.clear();
             return;
         }
-        if (appId) {
-            this.bgEscalationStreaks.delete(`${actorId}\n${appId.toLowerCase()}`);
+        if (appId !== undefined) {
+            const rawList = typeof appId === 'string' ? [appId] : appId;
+            const keys = new Set(['*']);
+            const policies = this.appPolicies();
+            for (const raw of rawList) {
+                const low = raw.trim().toLowerCase();
+                if (!low) {
+                    continue;
+                }
+                keys.add(low);
+                const stripped = low.endsWith('.app') ? low.slice(0, -4) : low;
+                if (stripped) {
+                    keys.add(stripped);
+                }
+                if (stripped.includes('.')) {
+                    const tail = stripped.slice(stripped.lastIndexOf('.') + 1);
+                    if (tail) {
+                        keys.add(tail);
+                    }
+                }
+                for (const p of policies) {
+                    const pBid = p.bundleId.trim().toLowerCase();
+                    const pNames = p.names
+                        .map((n) => n.trim().toLowerCase())
+                        .filter(Boolean);
+                    if (low === pBid) {
+                        for (const n of pNames) {
+                            keys.add(n);
+                        }
+                    }
+                    else if (pBid && pNames.includes(low)) {
+                        keys.add(pBid);
+                    }
+                }
+            }
+            for (const k of keys) {
+                const base = `${actorId}\n${k}`;
+                this.bgEscalationStreaks.delete(base);
+                this.bgEscalationStreaks.delete(`${base}\nbg_ambiguous`);
+            }
             return;
         }
         const prefix = `${actorId}\n`;
@@ -2192,8 +3124,9 @@ class ComputerActuatorHandler {
             }
         }
     }
-    noteBgEscalationFailure(actorId, appId) {
-        const key = `${actorId}\n${(appId || '*').toLowerCase()}`;
+    noteBgEscalationFailure(actorId, appId, bucket) {
+        const base = `${actorId}\n${(appId || '*').toLowerCase()}`;
+        const key = bucket ? `${base}\n${bucket}` : base;
         const next = (this.bgEscalationStreaks.get(key) ?? 0) + 1;
         if (!this.bgEscalationStreaks.has(key) &&
             this.bgEscalationStreaks.size >= 128) {
@@ -2208,6 +3141,505 @@ class ComputerActuatorHandler {
     /** Whether the host currently holds any side-by-side foreground stage split. */
     isFgStageHeld() {
         return this.opts.isFgStageHeld?.() === true;
+    }
+    /** Whether the host's held split belongs to `rootConversationId` (or unrooted single-stage harness). */
+    isFgStageHeldForRoot(rootConversationId) {
+        if (!this.isFgStageHeld()) {
+            return false;
+        }
+        if (!this.opts.isFgStageHeldForRoot) {
+            return true;
+        }
+        return this.opts.isFgStageHeldForRoot(rootConversationId?.trim() ?? '');
+    }
+    /** Whether `FG_TILED -> BG_HELD` may restore cursor & focus with `keepStage: true`. */
+    canKeepStageRestoreForRoot(rootConversationId) {
+        return (this.fgRestoreKeepStageOn && this.isFgStageHeldForRoot(rootConversationId));
+    }
+    nextFgSessionSeq() {
+        this.fgSessionSeq += 1;
+        return this.fgSessionSeq;
+    }
+    stashHeldStagePendingRestore(entry) {
+        if (!entry.session ||
+            this.isUserFencedActor(entry.actor.id) ||
+            !this.isFgStageHeldForRoot(entry.rootConversationId)) {
+            return false;
+        }
+        const root = entry.rootConversationId?.trim() || undefined;
+        const seq = entry.seq ?? this.nextFgSessionSeq();
+        const cur = this.heldStagePendingRestore;
+        if (cur) {
+            const sameRoot = (cur.rootConversationId?.trim() || undefined) === root;
+            if (sameRoot && seq < cur.seq) {
+                return false;
+            }
+        }
+        this.heldStagePendingRestore = {
+            session: entry.session,
+            actor: entry.actor,
+            ...(root ? { rootConversationId: root } : {}),
+            seq,
+            ...(entry.teardown ? { teardown: true } : {}),
+        };
+        return true;
+    }
+    supersedeHeldStagePendingRestore(rootConversationId, committedSeq) {
+        const cur = this.heldStagePendingRestore;
+        if (!cur || committedSeq < cur.seq) {
+            return;
+        }
+        const curRoot = cur.rootConversationId?.trim() || undefined;
+        const nextRoot = rootConversationId?.trim() || undefined;
+        if (!curRoot || !nextRoot || curRoot === nextRoot) {
+            this.heldStagePendingRestore = undefined;
+        }
+    }
+    clearHeldStagePendingRestore(actorId, rootConversationId, extraRoots) {
+        const cur = this.heldStagePendingRestore;
+        if (!cur) {
+            return;
+        }
+        const curRoot = cur.rootConversationId?.trim() || undefined;
+        const root = rootConversationId?.trim() || undefined;
+        if ((actorId !== undefined && cur.actor.id === actorId) ||
+            (root !== undefined && curRoot === root) ||
+            (curRoot !== undefined && extraRoots?.has(curRoot) === true)) {
+            this.heldStagePendingRestore = undefined;
+        }
+    }
+    hasLiveFgForRoot(rootConversationId) {
+        const root = rootConversationId?.trim() || undefined;
+        const matchesRoot = (actorId, candidate) => {
+            if (!root) {
+                return true;
+            }
+            const r = candidate?.trim() || this.findActorRoot(actorId)?.trim() || undefined;
+            return r === root;
+        };
+        for (const [id, s] of this.fgSessions.entries()) {
+            if (!this.isUserFencedActor(id) &&
+                matchesRoot(id, s.rootConversationId)) {
+                return true;
+            }
+        }
+        for (const [id, count] of this.activeForegroundRuns.entries()) {
+            if (count > 0 && !this.isUserFencedActor(id) && matchesRoot(id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    trackFgRestore(p) {
+        const tracked = p.then(() => {
+            this.pendingFgRestores.delete(tracked);
+        }, () => {
+            this.pendingFgRestores.delete(tracked);
+        });
+        this.pendingFgRestores.add(tracked);
+        return tracked;
+    }
+    async awaitPendingFgRestores() {
+        while (this.pendingFgRestores.size > 0) {
+            const snap = [...this.pendingFgRestores];
+            await Promise.allSettled(snap);
+            for (const p of snap) {
+                this.pendingFgRestores.delete(p);
+            }
+        }
+    }
+    /**
+     * Resolves a surface error's `errorCode` override and `ComputerUnsupported`
+     * hint under the generic `Background -> Foreground -> ASK_USER` escalation
+     * ladder (shared across `executeImpl` action/script ops and `flushScriptBgBatch`):
+     * - Security/policy/user-presence stops (`SECURE_FIELD`, `GATE_UNSUPPORTED`,
+     *   `APP_DENIED`, `AppPolicyNever`, `WINDOW_CONTROL`, `WINDOW_PROTECTED`,
+     *   `USER_TAKEOVER`, `USER_STOP`, `URL_*`, `USER_IDLE`, `APP_FRONTMOST`)
+     *   never emit `FOREGROUND_STEP` or `gate_bg_unresolvable`.
+     * - `GATE_BG_UNRESOLVABLE` / `gate_bg_unresolvable` in background emits
+     *   `errorCode: 'GATE_BG_UNRESOLVABLE'` and `FOREGROUND_STEP` when foreground
+     *   is available (`ASK_USER` when off); if ever raised in foreground, it
+     *   downgrades fail-closed to non-BG `GATE_UNSUPPORTED` + `ASK_USER`.
+     * - Repeatable non-security background blockers stay in background first
+     *   (`covered_*`/`not_focused`/`check_budget`: 1st `RESNAPSHOT`, 2nd+ `FOREGROUND_STEP`;
+     *   `drag_no_change`/`confirm_unsupported`: 1st `ALTERNATIVE`, 2nd+ `FOREGROUND_STEP`;
+     *   `bg_ambiguous`: 1st..2nd `RESNAPSHOT`, 3rd+ `FOREGROUND_STEP`) and emit
+     *   `ASK_USER` only when foreground is disabled/unavailable or already tried.
+     * - Structural background `NONE` fallbacks promote to `FOREGROUND_STEP` when
+     *   foreground is available (`ASK_USER` when off); already-foreground errors
+     *   never emit `FOREGROUND_STEP`.
+     */
+    resolveEscalationUnsupported(opts) {
+        const { err } = opts;
+        const u = err.unsupported;
+        const codeBase = (0, errors_1.unsupportedCodeBase)(u?.code);
+        const hasSkyLightHead = (0, driver_1.hasSkyLightFallbackCodeHead)(u?.code);
+        if (hasSkyLightHead && u) {
+            if (opts.actorId && opts.trackStreak !== false && !opts.isReadOnly) {
+                this.clearBgEscalationStreaks(opts.actorId, opts.appId || '*');
+            }
+            const isSkyOffViewport = codeBase === 'element_out_of_viewport' ||
+                u.reason === 'ELEMENT_OFF_VIEWPORT';
+            const isSkyLightOk = !isSkyOffViewport && isImmediateSkyLightFallbackEscalation(err, u);
+            const skyBlocked = isSkyLightOk &&
+                Boolean(opts.appId) &&
+                opts.blockedApps.has(opts.appId.trim().toLowerCase());
+            if (skyBlocked) {
+                return { appBlocked: true };
+            }
+            let candidateFb = u.fallback;
+            const preserveUserFb = candidateFb === 'ASK_USER' ||
+                candidateFb === 'WAIT_FOR_USER' ||
+                candidateFb === 'ALTERNATIVE' ||
+                candidateFb === 'NONE';
+            if (!preserveUserFb) {
+                if (isSkyOffViewport) {
+                    candidateFb = 'ALTERNATIVE';
+                }
+                else if (isSkyLightOk) {
+                    candidateFb =
+                        !opts.executedInBg ||
+                            (opts.admissionSets !== undefined &&
+                                isForegroundDeniedForEscalation(opts.appId, opts.admissionSets, opts.req))
+                            ? 'ASK_USER'
+                            : 'FOREGROUND_STEP';
+                }
+            }
+            if (!isSkyLightOk && candidateFb === 'FOREGROUND_STEP') {
+                candidateFb =
+                    u.reason === 'USER_IDLE'
+                        ? 'WAIT_FOR_USER'
+                        : u.reason === 'SECURE_FIELD' ||
+                            u.reason === 'APP_FRONTMOST' ||
+                            err.reason === 'SECURE_FIELD_REFUSED'
+                            ? 'ASK_USER'
+                            : u.reason === 'CONFIRM_UNSUPPORTED'
+                                ? 'ALTERNATIVE'
+                                : 'NONE';
+            }
+            if (candidateFb === 'FOREGROUND_STEP' &&
+                Boolean(opts.appId) &&
+                opts.admissionSets !== undefined &&
+                isForegroundDeniedForEscalation(opts.appId, opts.admissionSets, opts.req)) {
+                candidateFb = 'ASK_USER';
+            }
+            const skyCanOfferFg = this.foregroundStepAdvertised && opts.confirmationSupported;
+            const fgFallbackDowngraded = candidateFb === 'FOREGROUND_STEP' && !skyCanOfferFg;
+            const fb = fgFallbackDowngraded ||
+                (candidateFb === 'FOREGROUND_STEP' && !opts.executedInBg)
+                ? 'ASK_USER'
+                : candidateFb;
+            return {
+                ...(fgFallbackDowngraded ? { fgFallbackDowngraded: true } : {}),
+                unsupported: {
+                    reason: u.reason,
+                    fallback: fb,
+                    code: u.code,
+                    ref: u.ref,
+                    ...(u.attemptedRoutes ? { attemptedRoutes: u.attemptedRoutes } : {}),
+                },
+            };
+        }
+        const isPolicyStop = (0, errors_1.hasNonFgPolicyToken)(err.code) ||
+            (0, errors_1.hasNonFgPolicyToken)(err.reason) ||
+            (0, errors_1.hasNonFgPolicyToken)(u?.reason) ||
+            (0, errors_1.hasNonFgPolicyToken)(u?.code);
+        const isWaitForUserStop = isPolicyStop &&
+            ((0, errors_1.isWaitForUserPolicyToken)(err.code) ||
+                (0, errors_1.isWaitForUserPolicyToken)(err.reason) ||
+                (0, errors_1.isWaitForUserPolicyToken)(u?.reason) ||
+                (0, errors_1.isWaitForUserPolicyToken)(u?.code));
+        const appBlocked = !!opts.appId && opts.blockedApps.has(opts.appId.toLowerCase());
+        const canOfferFg = this.foregroundStepAdvertised &&
+            opts.confirmationSupported &&
+            !appBlocked &&
+            !isPolicyStop;
+        const isFgCoverStop = (0, errors_1.isFgPostRaiseCoverCode)(u?.code);
+        const isGateBgUnresolvable = !isPolicyStop &&
+            !isFgCoverStop &&
+            (codeBase === 'gate_bg_unresolvable' ||
+                err.reason === 'GATE_BG_UNRESOLVABLE');
+        if (isGateBgUnresolvable) {
+            if (opts.actorId && opts.trackStreak !== false) {
+                this.clearBgEscalationStreaks(opts.actorId, opts.appId || '*');
+            }
+            if (!opts.executedInBg) {
+                return {
+                    errorCodeOverride: opts.isScript
+                        ? 'GATE_UNSUPPORTED'
+                        : 'ACTION_FAILED',
+                    unsupported: {
+                        reason: u?.reason && u.reason !== 'REASON_UNSPECIFIED'
+                            ? u.reason
+                            : 'NO_AX_ACTION',
+                        fallback: 'ASK_USER',
+                        code: 'gate_unsupported',
+                        ref: u ? u.ref : opts.fallbackRef || '',
+                    },
+                };
+            }
+            const gateBgDowngraded = u?.fallback !== 'WAIT_FOR_USER' &&
+                u?.fallback !== 'ASK_USER' &&
+                !canOfferFg;
+            const gateBgFallback = u?.fallback === 'WAIT_FOR_USER' || u?.fallback === 'ASK_USER'
+                ? u.fallback
+                : canOfferFg
+                    ? 'FOREGROUND_STEP'
+                    : 'ASK_USER';
+            return {
+                errorCodeOverride: 'GATE_BG_UNRESOLVABLE',
+                ...(gateBgDowngraded ? { fgFallbackDowngraded: true } : {}),
+                unsupported: {
+                    reason: u?.reason && u.reason !== 'REASON_UNSPECIFIED'
+                        ? u.reason
+                        : 'NON_STANDARD_WINDOW',
+                    fallback: gateBgFallback,
+                    code: u?.code && codeBase === 'gate_bg_unresolvable'
+                        ? u.code.trim()
+                        : 'gate_bg_unresolvable',
+                    ref: u ? u.ref : opts.fallbackRef || '',
+                },
+            };
+        }
+        const isOffViewport = !isPolicyStop &&
+            !isFgCoverStop &&
+            (codeBase === 'element_out_of_viewport' ||
+                u?.reason === 'ELEMENT_OFF_VIEWPORT');
+        const isHoverOccluded = !isPolicyStop &&
+            !isFgCoverStop &&
+            !isOffViewport &&
+            (codeBase === 'hover_occluded' || err.reason === 'HOVER_OCCLUDED');
+        const twoHitResnap = !isPolicyStop &&
+            !isHoverOccluded &&
+            !isOffViewport &&
+            isTwoHitResnapshotBgCode(u?.code, u?.reason);
+        const twoHitAlt = !isPolicyStop &&
+            !isHoverOccluded &&
+            !isOffViewport &&
+            isTwoHitAlternativeBgCode(codeBase);
+        const threeHitAmbiguous = !isPolicyStop &&
+            !isHoverOccluded &&
+            !isOffViewport &&
+            codeBase === 'bg_ambiguous';
+        const isRepeatEscalatable = twoHitResnap || twoHitAlt || threeHitAmbiguous;
+        let streak = 0;
+        let streakTracked = false;
+        if (opts.actorId && opts.trackStreak !== false) {
+            if (isRepeatEscalatable && opts.executedInBg && !opts.isReadOnly) {
+                streakTracked = true;
+                if (threeHitAmbiguous) {
+                    streak = this.noteBgEscalationFailure(opts.actorId, opts.appId, 'bg_ambiguous');
+                }
+                else {
+                    streak = this.noteBgEscalationFailure(opts.actorId, opts.appId);
+                }
+            }
+            else if (!opts.isReadOnly) {
+                this.clearBgEscalationStreaks(opts.actorId, opts.appId || '*');
+            }
+        }
+        const effectiveU = u ??
+            (isHoverOccluded
+                ? {
+                    reason: 'TARGET_COVERED',
+                    fallback: 'FOREGROUND_STEP',
+                    code: 'hover_occluded',
+                    ref: '',
+                }
+                : undefined);
+        const hasTaintedBgReason = (isPolicyStop &&
+            (err.reason === 'GATE_BG_UNRESOLVABLE' ||
+                err.reason === 'HOVER_OCCLUDED' ||
+                codeBase === 'gate_bg_unresolvable')) ||
+            (isFgCoverStop &&
+                (err.reason === 'GATE_BG_UNRESOLVABLE' ||
+                    err.reason === 'HOVER_OCCLUDED'));
+        const preserveScriptPolicyReason = opts.isScript &&
+            err.reason !== undefined &&
+            err.reason !== 'GATE_BG_UNRESOLVABLE' &&
+            err.reason !== 'HOVER_OCCLUDED' &&
+            (0, errors_1.hasNonFgPolicyToken)(err.reason) &&
+            !scriptMediator_1.CATCHABLE_CODES.has(err.reason) &&
+            !scriptMediator_1.CATCHABLE_CODES.has((0, scriptMediator_1.scriptCode)('', err.reason, err.message));
+        const policyErrorCodeOverride = hasTaintedBgReason
+            ? err.code !== 'ACTION_FAILED'
+                ? err.code
+                : opts.isScript
+                    ? preserveScriptPolicyReason
+                        ? err.reason
+                        : 'GATE_UNSUPPORTED'
+                    : 'ACTION_FAILED'
+            : undefined;
+        const errorCodeOverride = policyErrorCodeOverride ??
+            (isHoverOccluded && err.reason === 'HOVER_OCCLUDED' && opts.executedInBg
+                ? 'HOVER_OCCLUDED'
+                : undefined);
+        if (!effectiveU) {
+            return errorCodeOverride ? { errorCodeOverride } : {};
+        }
+        let reason = effectiveU.reason;
+        let candidateFb = effectiveU.fallback;
+        let outCode = effectiveU.code.trim();
+        if (isPolicyStop && codeBase === 'gate_bg_unresolvable') {
+            outCode = rewriteGateBgCodeToGateUnsupported(outCode);
+        }
+        if (candidateFb === 'WAIT_FOR_USER') {
+            // User idle / locked screen: always preserve WAIT_FOR_USER.
+        }
+        else if (isPolicyStop) {
+            if (candidateFb === 'FOREGROUND_STEP') {
+                candidateFb = isWaitForUserStop ? 'WAIT_FOR_USER' : 'ASK_USER';
+            }
+        }
+        else if (!opts.executedInBg || (0, errors_1.isFgPostRaiseCoverCode)(effectiveU.code)) {
+            // Action already executed in foreground (or reported post-raise FG cover):
+            // never loop FOREGROUND_STEP.
+            if (candidateFb === 'FOREGROUND_STEP') {
+                candidateFb = 'ASK_USER';
+            }
+        }
+        else if (isOffViewport) {
+            if (candidateFb !== 'ASK_USER') {
+                candidateFb = 'ALTERNATIVE';
+            }
+        }
+        else if (isHoverOccluded) {
+            if (candidateFb !== 'ASK_USER') {
+                candidateFb = 'FOREGROUND_STEP';
+            }
+        }
+        else if (threeHitAmbiguous) {
+            if (candidateFb === 'ASK_USER') {
+                // Explicit helper-side ASK_USER stop: never overwrite to FOREGROUND_STEP.
+            }
+            else if (!streakTracked) {
+                if (candidateFb === 'NONE') {
+                    candidateFb = 'RESNAPSHOT';
+                }
+            }
+            else if (streak >= 3) {
+                candidateFb = 'FOREGROUND_STEP';
+                if (!reason || reason === 'REASON_UNSPECIFIED') {
+                    reason = 'NO_AX_ACTION';
+                }
+            }
+            else {
+                candidateFb = 'RESNAPSHOT';
+            }
+        }
+        else if (twoHitResnap) {
+            if (candidateFb === 'ASK_USER') {
+                // Preserve explicit helper-side non-escalatable ASK_USER stop.
+            }
+            else if (!streakTracked) {
+                if (candidateFb === 'NONE') {
+                    candidateFb = 'RESNAPSHOT';
+                }
+            }
+            else {
+                candidateFb = streak >= 2 ? 'FOREGROUND_STEP' : 'RESNAPSHOT';
+            }
+        }
+        else if (twoHitAlt) {
+            if (candidateFb === 'ASK_USER') {
+                // Preserve explicit helper-side non-escalatable ASK_USER stop.
+            }
+            else if (!streakTracked) {
+                if (candidateFb === 'NONE') {
+                    candidateFb = 'ALTERNATIVE';
+                }
+            }
+            else {
+                candidateFb = streak >= 2 ? 'FOREGROUND_STEP' : 'ALTERNATIVE';
+            }
+        }
+        else if (candidateFb === 'NONE' &&
+            (0, errors_1.isBgImmediateStructuralNonePair)(reason, codeBase)) {
+            candidateFb = 'FOREGROUND_STEP';
+        }
+        const fgDeniedByApp = candidateFb === 'FOREGROUND_STEP' &&
+            Boolean(opts.appId) &&
+            opts.admissionSets !== undefined &&
+            isForegroundDeniedForEscalation(opts.appId, opts.admissionSets, opts.req);
+        if (fgDeniedByApp) {
+            candidateFb = 'ASK_USER';
+        }
+        const fb = candidateFb === 'FOREGROUND_STEP' && (!canOfferFg || !opts.executedInBg)
+            ? 'ASK_USER'
+            : candidateFb;
+        if (candidateFb === 'FOREGROUND_STEP' &&
+            !canOfferFg &&
+            outCode &&
+            !(0, errors_1.hasNonFgPolicyToken)(outCode) &&
+            !outCode.endsWith(':foreground_disabled')) {
+            const tagged = `${outCode}:foreground_disabled`;
+            if (Buffer.byteLength(tagged, 'utf8') <= 64) {
+                outCode = tagged;
+            }
+        }
+        const fgFallbackDowngraded = candidateFb === 'FOREGROUND_STEP' && !canOfferFg;
+        return {
+            ...(errorCodeOverride ? { errorCodeOverride } : {}),
+            ...(fgFallbackDowngraded ? { fgFallbackDowngraded: true } : {}),
+            unsupported: {
+                reason,
+                fallback: fb,
+                code: outCode,
+                ref: u ? effectiveU.ref : opts.fallbackRef || '',
+                ...(u?.attemptedRoutes ? { attemptedRoutes: u.attemptedRoutes } : {}),
+            },
+        };
+    }
+    /** Whether the host currently has an active `FG_TILED` stage for `bundleId`. */
+    isFgStageActiveForBundle(bundleId) {
+        const trimmed = bundleId?.trim();
+        if (!trimmed) {
+            return false;
+        }
+        return this.opts.isFgStageActiveForBundle?.(trimmed) === true;
+    }
+    noteActorSnapTarget(actorId, epoch, appId, windowId) {
+        const trimmedApp = appId.trim();
+        if (!actorId || !trimmedApp || !Number.isInteger(epoch) || epoch < 0) {
+            return;
+        }
+        const cleanWid = sanitizeWindowId(windowId);
+        let per = this.actorSnapTargets.get(actorId);
+        if (!per) {
+            if (this.actorSnapTargets.size >= 64) {
+                const oldestActor = this.actorSnapTargets.keys().next().value;
+                if (oldestActor !== undefined) {
+                    this.actorSnapTargets.delete(oldestActor);
+                }
+            }
+            per = new Map();
+            this.actorSnapTargets.set(actorId, per);
+        }
+        per.delete(epoch);
+        if (per.size >= 32) {
+            const oldestEpoch = per.keys().next().value;
+            if (oldestEpoch !== undefined) {
+                per.delete(oldestEpoch);
+            }
+        }
+        per.set(epoch, { appId: trimmedApp, windowId: cleanWid });
+    }
+    lookupActorSnapTarget(actorId, ref) {
+        if (!actorId || !ref) {
+            return undefined;
+        }
+        const m = /^(?:[A-Za-z0-9_-]+\.)?s(\d+):e\d+$/.exec(ref);
+        if (!m) {
+            return undefined;
+        }
+        return this.actorSnapTargets.get(actorId)?.get(Number(m[1]));
+    }
+    clearActorSnapTargets(actorId) {
+        if (!actorId) {
+            this.actorSnapTargets.clear();
+            return;
+        }
+        this.actorSnapTargets.delete(actorId);
     }
     hasLiveFgLease(actorId) {
         const cur = this.fgSessions.get(actorId);
@@ -2228,6 +3660,67 @@ class ComputerActuatorHandler {
         if (cur) {
             cur.bundleId = normalized;
         }
+    }
+    throwIfDirectOccludedFrozen(params) {
+        const targetApp = params.appId.trim();
+        if (!targetApp) {
+            return;
+        }
+        if (this.isFgStageActiveForBundle(targetApp)) {
+            this.opts.occludedFreezePolicy?.clearBundle(targetApp);
+            return;
+        }
+        if (params.alreadyForeground) {
+            return;
+        }
+        const targetLower = targetApp.toLowerCase();
+        // Preserve Never-policy blocks and unallowed-app confinement checks without
+        // leaking latch state for disallowed targets.
+        if (params.blockedAppIds.has(targetLower)) {
+            return;
+        }
+        if (targetApp.includes('.') &&
+            !params.allowedAppIds.some((id) => id.trim().toLowerCase() === targetLower)) {
+            return;
+        }
+        const validWid = typeof params.windowId === 'number' &&
+            Number.isFinite(params.windowId) &&
+            params.windowId > 0
+            ? Math.trunc(params.windowId)
+            : undefined;
+        const directLatch = this.opts.occludedFreezePolicy?.activeDirectLatch(targetApp, validWid, {
+            allowSingleWindowFallback: params.allowSingleWindowFallback === true,
+            alreadyForeground: false,
+        });
+        const liveShotFrozen = params.shotFreeze?.windowOccluded100Pct === true &&
+            params.shotFreeze.occludedSourceFrozen === true;
+        if (!directLatch && !liveShotFrozen) {
+            return;
+        }
+        const resolvedWid = validWid ??
+            (directLatch && directLatch.windowId > 0 ? directLatch.windowId : 0);
+        const reason = params.shotFreeze?.reason ?? directLatch?.reason;
+        const statusLine = (0, occludedFreezePolicy_1.formatOccludedBackgroundStatus)({
+            windowOccluded100Pct: true,
+            occludedPct: params.shotFreeze?.occludedPct ?? directLatch?.occPct ?? 100,
+            contentFps: params.shotFreeze?.contentFps ?? directLatch?.realChangeFps,
+            occludedSourceFrozen: true,
+            reason,
+            alreadyForeground: false,
+        });
+        if (statusLine) {
+            this.log(`[ComputerUse] occluded_freeze op=${params.op} app=${targetApp} win=${resolvedWid || '-'}: ${statusLine}`);
+        }
+        throw new driver_1.ComputerDriverError('ACTION_FAILED', 'ACTION_NOT_SUPPORTED: background window rendering is frozen while 100% occluded; switch to foreground to continue.', {
+            appId: targetApp,
+            reason: 'ACTION_NOT_SUPPORTED',
+            unsupported: {
+                reason: 'TARGET_COVERED',
+                fallback: 'FOREGROUND_STEP',
+                code: 'occluded_source_frozen',
+                ref: params.ref ?? '',
+            },
+        });
     }
     /**
      * True when every action in a non-foreground batch is a read-only inspection
@@ -2289,7 +3782,13 @@ class ComputerActuatorHandler {
             }
         }
         const ids = [...this.fgSessions.keys()];
-        if (ids.length === 0) {
+        const pendingHeld = !this.isFgStageHeld() && this.heldStagePendingRestore
+            ? this.heldStagePendingRestore
+            : undefined;
+        if (pendingHeld) {
+            this.heldStagePendingRestore = undefined;
+        }
+        if (ids.length === 0 && !pendingHeld) {
             if (!this.fgRestoreOn && this.foregroundActors.size > 0) {
                 for (const id of this.foregroundActors) {
                     const row = this.agents.get(id);
@@ -2301,16 +3800,23 @@ class ComputerActuatorHandler {
                 this.syncArm();
                 this.pushState();
             }
+            if (this.pendingFgRestores.size > 0) {
+                await Promise.all([...this.pendingFgRestores]);
+            }
             return false;
         }
         // Synchronously detach every session and push one consolidated state before
         // the first `await` so a concurrent notice or slow first `fg_restore`
         // cannot skip a later actor or leave it wedged in host exit suppression.
         const taken = [];
+        let maxTakenSeq = 0;
         for (const id of ids) {
             const entry = this.fgSessions.get(id);
             if (!entry) {
                 continue;
+            }
+            if ((entry.seq ?? 0) > maxTakenSeq) {
+                maxTakenSeq = entry.seq ?? 0;
             }
             const cur = this.currents.get(id);
             if (cur && cur.fgStageExitRequested) {
@@ -2329,17 +3835,32 @@ class ComputerActuatorHandler {
             }
             taken.push({ id, entry });
         }
+        if (pendingHeld &&
+            pendingHeld.seq > maxTakenSeq &&
+            !taken.some((t) => t.entry.session === pendingHeld.session)) {
+            this.revokeActorCarryOver(pendingHeld.actor.id);
+            taken.push({ id: pendingHeld.actor.id, entry: pendingHeld });
+        }
         this.syncArm();
         this.pushState();
-        await Promise.all(taken
-            .filter(({ id }) => !this.paused &&
-            !this.stoppedActors.has(id) &&
-            !this.pausedActors.has(id))
-            .map(({ entry }) => this.restoreFrontUnlessHeld(entry)));
+        await Promise.all([
+            this.awaitPendingFgRestores(),
+            ...taken
+                .filter(({ id }) => !this.paused &&
+                !this.stoppedActors.has(id) &&
+                !this.pausedActors.has(id) &&
+                !this.takenOverActors.has(id))
+                .map(({ entry }) => entry.teardown && !this.isFgStageHeld()
+                ? this.restoreFrontSession(entry.session, entry.actor, {
+                    teardown: true,
+                })
+                : this.restoreFrontUnlessHeld(entry)),
+        ]);
         return true;
     }
     takeFgSessionsForTeardown(onlyActorId, skipHeld = false) {
         const out = [];
+        let maxSeq = 0;
         const entries = onlyActorId !== undefined
             ? (() => {
                 const one = this.fgSessions.get(onlyActorId);
@@ -2347,6 +3868,9 @@ class ComputerActuatorHandler {
             })()
             : [...this.fgSessions.entries()];
         for (const [id, cur] of entries) {
+            if ((cur.seq ?? 0) > maxSeq) {
+                maxSeq = cur.seq ?? 0;
+            }
             this.dropFgSession(id);
             this.foregroundActors.delete(id);
             this.activeForegroundRuns.delete(id);
@@ -2357,7 +3881,32 @@ class ComputerActuatorHandler {
             if (!this.isUserFencedActor(id) &&
                 cur.session &&
                 !(skipHeld && this.isFgStageHeld())) {
-                out.push({ session: cur.session, actor: cur.actor });
+                out.push({
+                    session: cur.session,
+                    actor: cur.actor,
+                    ...(cur.rootConversationId
+                        ? { rootConversationId: cur.rootConversationId }
+                        : {}),
+                    ...(cur.seq !== undefined ? { seq: cur.seq } : {}),
+                });
+            }
+        }
+        if (onlyActorId === undefined && this.heldStagePendingRestore) {
+            const pending = this.heldStagePendingRestore;
+            this.heldStagePendingRestore = undefined;
+            if (!this.isUserFencedActor(pending.actor.id) &&
+                pending.session &&
+                !(skipHeld && this.isFgStageHeld()) &&
+                pending.seq > maxSeq &&
+                !out.some((x) => x.session === pending.session)) {
+                out.push({
+                    session: pending.session,
+                    actor: pending.actor,
+                    ...(pending.rootConversationId
+                        ? { rootConversationId: pending.rootConversationId }
+                        : {}),
+                    seq: pending.seq,
+                });
             }
         }
         return out;
@@ -2390,18 +3939,24 @@ class ComputerActuatorHandler {
     }
     dropAllFgSessions() {
         this.fgSessions.clear();
+        this.heldStagePendingRestore = undefined;
     }
     holdFgSession(actorId, session, actor, bundleId, rootConversationId) {
         const prev = this.fgSessions.get(actorId);
         const prevBundle = bundleId ?? prev?.bundleId;
         const prevRoot = rootConversationId || prev?.rootConversationId;
+        const seq = prev?.session === session && prev.seq !== undefined
+            ? prev.seq
+            : this.nextFgSessionSeq();
         this.fgSessions.set(actorId, {
             session,
             actor,
             ...(prevRoot ? { rootConversationId: prevRoot } : {}),
             ...(prevBundle ? { bundleId: prevBundle } : {}),
             parked: false,
+            seq,
         });
+        this.supersedeHeldStagePendingRestore(prevRoot, seq);
         this.syncArm();
     }
     async flushFgSession(actorId, allowWhenBusy = false) {
@@ -2431,18 +3986,22 @@ class ComputerActuatorHandler {
     async restoreFrontUnlessHeld(cur) {
         if (this.isFgStageHeld()) {
             this.revokeActorCarryOver(cur.actor.id);
+            this.stashHeldStagePendingRestore(cur);
             return;
         }
         await this.restoreFrontSession(cur.session, cur.actor);
     }
     async restoreFrontSession(session, actor, opts) {
-        this.revokeActorCarryOver(actor.id);
+        if (opts?.teardown || opts?.keepStage) {
+            this.revokeActorCarryOver(actor.id);
+        }
         if (!this.driver.fgRestore || !session) {
             return;
         }
         const call = this.driver.fgRestore(session, {
             actor,
             ...(opts?.teardown ? { teardown: true } : {}),
+            ...(opts?.keepStage ? { keepStage: true } : {}),
             ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
         });
         let timeoutHandle;
@@ -2506,7 +4065,9 @@ class ComputerActuatorHandler {
                 ? 'ACTION_FAILED: window_id is only for CLICK, DOUBLE_CLICK, TRIPLE_CLICK, RIGHT_CLICK, MIDDLE_CLICK, MOVE, DRAG and a SCROLL with a point; nothing was performed.'
                 : 'ACTION_FAILED: window_id is only for CLICK, DOUBLE_CLICK, RIGHT_CLICK, DRAG and a SCROLL with a point; nothing was performed.';
         }
-        if (req.requireApproval?.category === 'foreground') {
+        if (req.requireApproval &&
+            (0, parkedOps_1.normalizeLayer2ApprovalCategory)(req.requireApproval.category) ===
+                'foreground') {
             if (clickRefs !== 1 || req.actions.length !== 1) {
                 return 'ACTION_FAILED: a foreground step is one click_ref alone (no other actions in its batch); nothing was performed.';
             }
@@ -2578,12 +4139,6 @@ class ComputerActuatorHandler {
                     return {
                         code: 'INVALID_ARGS',
                         text: `INVALID_ARGS: ${openErr}; nothing was performed.`,
-                    };
-                }
-                if ((0, computerOps_1.isFinderAppSpec)(a.app)) {
-                    return {
-                        code: 'APP_DENIED',
-                        text: 'APP_DENIED: com.apple.finder cannot be targeted by open_file; name the destination app explicitly.',
                     };
                 }
             }
@@ -2803,6 +4358,7 @@ class ComputerActuatorHandler {
     }
     /** Revokes all live confirmation carry-over leases when the host screen locks. */
     onScreenLocked() {
+        this.opts.fgStageSticky?.noteUserTakeover?.();
         this.revokeAllCarryOver();
     }
     /**
@@ -3026,6 +4582,8 @@ class ComputerActuatorHandler {
     }
     /** Fences the surface for `run`'s agent (the whole surface if single). */
     abortFor(run) {
+        run.actorAborted = true;
+        this.markPendingHeldStageTeardown(run.actor.id);
         if (this.multi) {
             this.driver.abort({ actorId: run.actor.id });
         }
@@ -3181,6 +4739,7 @@ class ComputerActuatorHandler {
         if (this.isPaused(run) ||
             this.isStopped(run) ||
             out.result.errorCode === 'USER_TAKEOVER') {
+            this.clearHeldStagePendingRestore(run.actor.id, run.rootConversationId || undefined);
             this.dropFgSession(run.actor.id);
         }
         else if (this.isAbandoned(run) ||
@@ -3190,7 +4749,13 @@ class ComputerActuatorHandler {
                 TERMINAL_FG_ERROR_CODES.has(out.result.errorCode))) {
             if (this.isFgStageHeld()) {
                 this.revokeActorCarryOver(run.actor.id);
-                this.takeFgSessionsForTeardown(run.actor.id);
+                const heldSessions = this.takeFgSessionsForTeardown(run.actor.id);
+                for (const hs of heldSessions) {
+                    this.stashHeldStagePendingRestore({
+                        ...hs,
+                        ...(run.actorAborted ? { teardown: true } : {}),
+                    });
+                }
                 this.syncArm();
                 this.pushState();
             }
@@ -3232,6 +4797,7 @@ class ComputerActuatorHandler {
         // `heldOnly: true` and cannot re-tile an untiled Hub window during a
         // `USER_TAKEOVER`.
         if (this.shouldTriggerTakeover(run, out)) {
+            this.opts.fgStageSticky?.noteUserTakeover?.(run.rootConversationId);
             run.deferredFgPush = false;
             void this.userStop(actuator_pb_1.ActuatorStatus.USER_TAKEOVER, 'the surface reported a takeover during the batch');
         }
@@ -3809,8 +5375,7 @@ class ComputerActuatorHandler {
         const hardOnly = Boolean(req.hardConfirmationOnly &&
             req.confirmationSupported &&
             !req.readOnly &&
-            !req.parkedOp &&
-            !req.requireApproval);
+            !req.parkedOp);
         const result = (0, protobuf_1.create)(computer_payload_pb_1.ComputerResultSchema, { ok: true });
         const out = { result };
         const fail = (code, text) => {
@@ -4215,14 +5780,36 @@ class ComputerActuatorHandler {
                 !this.isPaused(run) &&
                 !stopped() &&
                 !this.isAbandoned(run)) {
-                this.followMode(req, run);
-                if (foreground && run && !this.runInactiveOnStream(run)) {
-                    activeFg.actorId = run.actor.id;
-                    this.enterActiveForeground(activeFg.actorId);
+                if (foreground &&
+                    run &&
+                    this.pendingFgRestores.size > 0 &&
+                    !this.runInactiveOnStream(run)) {
+                    await this.awaitPendingFgRestores();
+                }
+                if (!this.isPaused(run) &&
+                    !stopped() &&
+                    !this.isAbandoned(run) &&
+                    !script?.ended?.()) {
+                    this.followMode(req, run);
+                    if (foreground && run && !this.runInactiveOnStream(run)) {
+                        if (!script && !approved?.stickyForeground && req.foreground) {
+                            this.opts.fgStageSticky?.noteExplicitForeground?.({
+                                rootConversationId: run.rootConversationId,
+                                ...(req.lockedBundleIds.length === 1
+                                    ? { bundleId: req.lockedBundleIds[0] }
+                                    : {}),
+                            });
+                        }
+                        activeFg.actorId = run.actor.id;
+                        this.enterActiveForeground(activeFg.actorId);
+                    }
                 }
             }
             /** P0-1B Layer 2: the model asked for approval of the first gated op. */
             let approvalPending = !!req.requireApproval;
+            const normalizedApprovalCat = req.requireApproval
+                ? (0, parkedOps_1.normalizeLayer2ApprovalCategory)(req.requireApproval.category)
+                : undefined;
             for (let i = 0; i < req.actions.length; i++) {
                 if (this.isPaused(run)) {
                     failPaused();
@@ -4262,6 +5849,7 @@ class ComputerActuatorHandler {
                 /** Live global point/target metadata returned by a pointer op. */
                 let mouseOut;
                 let mouseBgOnly = false;
+                let carriedBgUnverified = false;
                 const winShot = a.windowId > 0 && run
                     ? this.windowShotById(run.actor.id, a.app || lastApp, a.windowId)
                     : undefined;
@@ -4339,18 +5927,25 @@ class ComputerActuatorHandler {
                         // P0-1B: gated calls are classified by the surface first (or,
                         // approved, run only if their live fingerprint still matches).
                         let gate;
-                        const explicitLayer2 = Boolean(approvalPending && req.requireApproval);
+                        const explicitLayer2 = Boolean(approvalPending &&
+                            req.requireApproval &&
+                            !(hardOnly && normalizedApprovalCat !== 'foreground'));
                         if (approved) {
-                            gate = { expectFingerprint: approved.expectFingerprint };
+                            gate = {
+                                expectFingerprint: approved.expectFingerprint,
+                                ...(approved.replayApproval ?? {}),
+                            };
                         }
                         else if (this.confirmationOn() && isGatedCall(call)) {
                             gate = {
                                 classify: true,
                                 ...(hardOnly ? { hardOnly: true } : {}),
                             };
-                            if (explicitLayer2 && req.requireApproval) {
+                            if (explicitLayer2 && normalizedApprovalCat !== undefined) {
                                 gate.force = {
-                                    category: (0, parkedOps_1.confirmCategory)(req.requireApproval.category),
+                                    category: hardOnly
+                                        ? normalizedApprovalCat
+                                        : (0, parkedOps_1.confirmCategory)(normalizedApprovalCat),
                                 };
                             }
                             approvalPending = false;
@@ -4367,44 +5962,134 @@ class ComputerActuatorHandler {
                             run &&
                             this.fgRestoreOn &&
                             !approved?.restoreFront &&
-                            req.requireApproval?.category !== 'foreground'
+                            normalizedApprovalCat !== 'foreground'
                             ? (approved?.fgSession ??
                                 existingFg?.session ??
                                 run.fgSession ??
                                 run.requestId)
                             : undefined;
-                        const markFgUsed = (targetAppId) => {
-                            if (fgSession && run) {
-                                const prev = this.fgSessions.get(run.actor.id);
-                                const nextBundle = targetAppId?.trim().toLowerCase() || prev?.bundleId;
-                                run.fgUsed = true;
-                                run.fgSession = fgSession;
-                                if (!this.runInactiveOnStream(run)) {
-                                    const addedFg = !this.foregroundActors.has(run.actor.id);
-                                    this.foregroundActors.add(run.actor.id);
-                                    if (run.activeFg && !run.activeFg.actorId) {
-                                        run.activeFg.actorId = run.actor.id;
-                                        const row = this.agents.get(run.actor.id);
-                                        if (row) {
-                                            row.mode = 'foreground';
-                                        }
-                                        this.syncArm();
-                                        this.enterActiveForeground(run.actor.id);
+                        const prepareActiveFg = async () => {
+                            if (!fgSession || !run || this.runInactiveOnStream(run)) {
+                                return;
+                            }
+                            const needsEnter = Boolean(run.activeFg && !run.activeFg.actorId);
+                            if (needsEnter && this.pendingFgRestores.size > 0) {
+                                await this.awaitPendingFgRestores();
+                                if (this.isPaused(run)) {
+                                    throw new driver_1.ComputerDriverError('USER_TAKEOVER', this.pausedResult(run).text);
+                                }
+                                if (stopped()) {
+                                    throw new driver_1.ComputerDriverError('USER_TAKEOVER', this.agentFenceResult(run).text);
+                                }
+                                if (this.isAbandoned(run)) {
+                                    throw new driver_1.ComputerDriverError('ACTION_FAILED', computerOps_1.ERR_TEXT.ABANDONED);
+                                }
+                                if (script?.ended?.()) {
+                                    throw new driver_1.ComputerDriverError('ACTION_FAILED', 'INTERRUPTED: the script ended');
+                                }
+                                if (this.runInactiveOnStream(run)) {
+                                    return;
+                                }
+                            }
+                            const addedFg = !this.foregroundActors.has(run.actor.id);
+                            this.foregroundActors.add(run.actor.id);
+                            if (run.activeFg && !run.activeFg.actorId) {
+                                if (!script && !approved?.stickyForeground && req.foreground) {
+                                    this.opts.fgStageSticky?.noteExplicitForeground?.({
+                                        rootConversationId: run.rootConversationId,
+                                        ...(req.lockedBundleIds.length === 1
+                                            ? { bundleId: req.lockedBundleIds[0] }
+                                            : {}),
+                                    });
+                                }
+                                run.activeFg.actorId = run.actor.id;
+                                const row = this.agents.get(run.actor.id);
+                                if (row) {
+                                    row.mode = 'foreground';
+                                }
+                                this.syncArm();
+                                this.enterActiveForeground(run.actor.id);
+                            }
+                            else if (addedFg) {
+                                this.syncArm();
+                            }
+                        };
+                        const runFgSessionOp = async (targetAppId, fn, shouldCommit) => {
+                            if (!fgSession || !run) {
+                                return fn();
+                            }
+                            await prepareActiveFg();
+                            const sessionTok = fgSession;
+                            const prevEntry = this.fgSessions.get(run.actor.id);
+                            const prevFgUsed = run.fgUsed;
+                            const prevFgSession = run.fgSession;
+                            const prevSeq = this.fgSessionSeq;
+                            const nextBundle = targetAppId?.trim().toLowerCase() || prevEntry?.bundleId;
+                            const seq = prevEntry?.session === sessionTok &&
+                                prevEntry.seq !== undefined &&
+                                prevEntry.seq === this.fgSessionSeq
+                                ? prevEntry.seq
+                                : this.nextFgSessionSeq();
+                            const tentative = {
+                                session: sessionTok,
+                                actor: run.actor,
+                                ...(run.rootConversationId
+                                    ? { rootConversationId: run.rootConversationId }
+                                    : {}),
+                                ...(nextBundle ? { bundleId: nextBundle } : {}),
+                                parked: false,
+                                seq,
+                            };
+                            run.fgUsed = true;
+                            run.fgSession = sessionTok;
+                            this.fgSessions.set(run.actor.id, tentative);
+                            existingFg = tentative;
+                            const rollbackTentative = () => {
+                                if (this.fgSessions.get(run.actor.id) === tentative) {
+                                    if (prevEntry) {
+                                        this.fgSessions.set(run.actor.id, prevEntry);
                                     }
-                                    else if (addedFg) {
-                                        this.syncArm();
+                                    else {
+                                        this.fgSessions.delete(run.actor.id);
+                                    }
+                                    if (this.fgSessionSeq === seq && seq !== prevSeq) {
+                                        this.fgSessionSeq = prevSeq;
                                     }
                                 }
-                                this.fgSessions.set(run.actor.id, {
-                                    session: fgSession,
-                                    actor: run.actor,
-                                    ...(run.rootConversationId
-                                        ? { rootConversationId: run.rootConversationId }
-                                        : {}),
-                                    ...(nextBundle ? { bundleId: nextBundle } : {}),
-                                    parked: false,
-                                });
+                                if (run.fgSession === sessionTok) {
+                                    run.fgUsed = prevFgUsed;
+                                    run.fgSession = prevFgSession;
+                                }
                                 existingFg = this.fgSessions.get(run.actor.id);
+                            };
+                            const confirmCommit = () => {
+                                if (this.fgSessions.get(run.actor.id)?.session === sessionTok) {
+                                    this.supersedeHeldStagePendingRestore(run.rootConversationId, seq);
+                                }
+                                existingFg = this.fgSessions.get(run.actor.id);
+                            };
+                            try {
+                                const res = await fn();
+                                if (!shouldCommit || shouldCommit(res)) {
+                                    confirmCommit();
+                                }
+                                else {
+                                    rollbackTentative();
+                                }
+                                return res;
+                            }
+                            catch (err) {
+                                const opened = err instanceof driver_1.ComputerDriverError
+                                    ? err.fgSessionOpened
+                                    : undefined;
+                                if ((err instanceof driver_1.ComputerGatedError && opened !== true) ||
+                                    opened === false) {
+                                    rollbackTentative();
+                                }
+                                else {
+                                    confirmCommit();
+                                }
+                                throw err;
                             }
                         };
                         const switchFgAppIfNeeded = async (nextAppRaw) => {
@@ -4440,7 +6125,7 @@ class ComputerActuatorHandler {
                             }
                             if (foreground &&
                                 this.fgRestoreOn &&
-                                req.requireApproval?.category !== 'foreground') {
+                                normalizedApprovalCat !== 'foreground') {
                                 fgSession = `${run.requestId}:${i}`;
                                 this.foregroundActors.add(run.actor.id);
                                 this.syncArm();
@@ -4465,6 +6150,81 @@ class ComputerActuatorHandler {
                         /** Foreground input: also confined to the batch's locks. */
                         const io = { ...o, policy: inputPolicy() };
                         let carried = false;
+                        let directFrozenWindowId = 0;
+                        const isTargetAlreadyFg = (candidateApp, forceBg = false) => {
+                            if (forceBg) {
+                                return false;
+                            }
+                            if (req.foreground || clickRef) {
+                                return true;
+                            }
+                            const lower = candidateApp.trim().toLowerCase();
+                            if (!lower) {
+                                return false;
+                            }
+                            if (existingFg &&
+                                !existingFg.parked &&
+                                existingFg.bundleId === lower) {
+                                return true;
+                            }
+                            return this.isFgStageActiveForBundle(candidateApp);
+                        };
+                        const checkDirectOccludedFreeze = (op, candidateApp, windowId, opts) => {
+                            const trimmed = candidateApp.trim();
+                            if (!trimmed) {
+                                return;
+                            }
+                            const explicitWid = typeof windowId === 'number' &&
+                                Number.isFinite(windowId) &&
+                                windowId > 0
+                                ? Math.trunc(windowId)
+                                : undefined;
+                            const alreadyFg = isTargetAlreadyFg(trimmed, opts?.forceBg === true);
+                            if (!alreadyFg) {
+                                const preLatch = this.opts.occludedFreezePolicy?.activeDirectLatch(trimmed, explicitWid, {
+                                    allowSingleWindowFallback: opts?.allowSingleWindowFallback === true,
+                                    alreadyForeground: false,
+                                });
+                                directFrozenWindowId =
+                                    explicitWid ??
+                                        (preLatch && preLatch.windowId > 0 ? preLatch.windowId : 0);
+                            }
+                            this.throwIfDirectOccludedFrozen({
+                                op,
+                                appId: trimmed,
+                                windowId: explicitWid,
+                                ref: opts?.ref,
+                                allowSingleWindowFallback: opts?.allowSingleWindowFallback,
+                                alreadyForeground: alreadyFg,
+                                allowedAppIds: o.policy.allowedAppIds,
+                                blockedAppIds: sets.blocked,
+                                shotFreeze: opts?.shotFreeze,
+                            });
+                        };
+                        const checkRefDirectOccludedFreeze = (op, ref, explicitApp, explicitWindowId) => {
+                            const snapTarget = this.lookupActorSnapTarget(run?.actor.id, ref);
+                            const explicit = explicitApp?.trim() || '';
+                            const singleAllowed = allowed.size === 1 ? [...allowed][0] : '';
+                            const refApp = ref ? appOfRef(ref, snapApps, allowed) : '';
+                            const resolvedApp = (explicit.includes('.') ? explicit : '') ||
+                                snapTarget?.appId ||
+                                (refApp.includes('.') ? refApp : '') ||
+                                (singleAllowed.includes('.') ? singleAllowed : '') ||
+                                explicit ||
+                                refApp ||
+                                singleAllowed;
+                            const wid = typeof explicitWindowId === 'number' && explicitWindowId > 0
+                                ? explicitWindowId
+                                : a.windowId > 0
+                                    ? a.windowId
+                                    : snapTarget && snapTarget.windowId > 0
+                                        ? snapTarget.windowId
+                                        : undefined;
+                            checkDirectOccludedFreeze(op, resolvedApp, wid, {
+                                ref,
+                                allowSingleWindowFallback: wid === undefined,
+                            });
+                        };
                         try {
                             // Clicking Approve requires the Hub window to be focused, which
                             // moves focus off a parked foreground op's target app. Re-focus
@@ -4481,18 +6241,16 @@ class ComputerActuatorHandler {
                                     throw new driver_1.ComputerDriverError('SCREEN_CHANGED', `SCREEN_CHANGED: could not return ${label} to the front for the approved action; nothing was performed. Look at the screen again before deciding what to do.`);
                                 }
                                 await policyGate(targetApp, true);
-                                markFgUsed();
+                                const refocusWinId = approved.refocus.windowId;
                                 let focused;
                                 try {
-                                    focused = await this.driver.focusApp(targetApp, {
+                                    focused = await runFgSessionOp(targetApp, () => this.driver.focusApp(targetApp, {
                                         signal: o.signal,
                                         ...actorOpt,
                                         ...(fgSession ? { fgSession } : {}),
                                         noLaunch: true,
-                                        ...(approved.refocus.windowId > 0
-                                            ? { windowId: approved.refocus.windowId }
-                                            : {}),
-                                    });
+                                        ...(refocusWinId > 0 ? { windowId: refocusWinId } : {}),
+                                    }));
                                 }
                                 catch (err) {
                                     noScreenshot = true;
@@ -4620,6 +6378,22 @@ class ComputerActuatorHandler {
                                                     },
                                                 });
                                             }
+                                            // Pre-op direct escalation on active 100%-occluded render-frozen
+                                            // dynamic windows (fires before background pointer dispatch even
+                                            // when low-rate bg_first pixel-diff checks would report diff_px > 0).
+                                            const singleAllowed = allowed.size === 1 ? [...allowed][0] : '';
+                                            const shotApp = winShot?.app?.trim() || '';
+                                            const bgMouseApp = (moveTargetApp.includes('.') ? moveTargetApp : '') ||
+                                                (shotApp.includes('.') ? shotApp : '') ||
+                                                (singleAllowed.includes('.') ? singleAllowed : '') ||
+                                                moveTargetApp ||
+                                                shotApp ||
+                                                singleAllowed;
+                                            const bgMouseWid = a.windowId > 0 ? a.windowId : winShot?.windowId;
+                                            checkDirectOccludedFreeze((0, computerOps_1.actionKind)(a), bgMouseApp, bgMouseWid, {
+                                                allowSingleWindowFallback: !(typeof bgMouseWid === 'number' && bgMouseWid > 0),
+                                                forceBg: script?.forceForeground === false,
+                                            });
                                             // Background-only window pointer op: use `o` (keeps
                                             // always_admitted_bundle_ids) and forbid foreground fallback.
                                             mouseOut =
@@ -4640,13 +6414,11 @@ class ComputerActuatorHandler {
                                                 await policyGate(moveTargetApp, true);
                                                 await switchFgAppIfNeeded(moveTargetApp);
                                             }
-                                            markFgUsed(moveTargetApp);
-                                            mouseOut =
-                                                (await this.driver.mouse(mouseAction, {
-                                                    ...io,
-                                                    ...(fgSession ? { fgSession } : {}),
-                                                    forceForeground: true,
-                                                })) ?? undefined;
+                                            mouseOut = await runFgSessionOp(moveTargetApp, async () => (await this.driver.mouse(mouseAction, {
+                                                ...io,
+                                                ...(fgSession ? { fgSession } : {}),
+                                                forceForeground: true,
+                                            })) ?? undefined, (m) => m?.background !== true);
                                             if (mouseOut?.appId) {
                                                 policyGateResolved(mouseOut.appId, true);
                                             }
@@ -4655,19 +6427,22 @@ class ComputerActuatorHandler {
                                             if (a.windowId > 0 && moveTargetApp) {
                                                 await switchFgAppIfNeeded(moveTargetApp);
                                             }
-                                            // The pointer goes back where the user had it.
-                                            markFgUsed(a.windowId > 0 ? moveTargetApp : undefined);
-                                            mouseOut =
-                                                (await this.driver.mouse(mouseAction, {
-                                                    ...io,
-                                                    ...(fgSession ? { fgSession } : {}),
-                                                })) ?? undefined;
+                                            // The pointer goes back where the user had it (only when
+                                            // the op actually ran on the foreground route).
+                                            mouseOut = await runFgSessionOp(a.windowId > 0 ? moveTargetApp : undefined, async () => (await this.driver.mouse(mouseAction, {
+                                                ...io,
+                                                ...(fgSession ? { fgSession } : {}),
+                                                ...(approved?.foregroundDirect && req.foreground
+                                                    ? { forceForeground: true }
+                                                    : {}),
+                                            })) ?? undefined, (m) => m?.background !== true);
                                         }
                                         if (run &&
                                             !bgOnly &&
                                             mouseOut?.background !== true &&
                                             (mouseOut?.appId || (a.windowId > 0 && moveTargetApp))) {
                                             this.setFgSessionBundle(run.actor.id, mouseOut?.appId || moveTargetApp);
+                                            this.opts.occludedFreezePolicy?.clearBundle(mouseOut?.appId || moveTargetApp);
                                         }
                                         if (run &&
                                             !bgOnly &&
@@ -4713,13 +6488,14 @@ class ComputerActuatorHandler {
                                     }
                                     case 'key':
                                     case 'text':
-                                        markFgUsed();
-                                        if (call.kind === 'key') {
-                                            await this.driver.key(call.keys, io);
-                                        }
-                                        else {
-                                            await this.driver.text(call.text, io);
-                                        }
+                                        await runFgSessionOp(undefined, async () => {
+                                            if (call.kind === 'key') {
+                                                await this.driver.key(call.keys, io);
+                                            }
+                                            else {
+                                                await this.driver.text(call.text, io);
+                                            }
+                                        });
                                         if (run &&
                                             fgSession &&
                                             !existingFg?.bundleId &&
@@ -4731,12 +6507,67 @@ class ComputerActuatorHandler {
                                         // P0-1A: never focus a "Never" app, nor an always-admitted
                                         // one ("Always" is background only).
                                         await policyGate(call.app, true);
-                                        await switchFgAppIfNeeded(call.app);
-                                        markFgUsed(call.app.includes('.') ? call.app : undefined);
-                                        const { appId } = await this.driver.focusApp(call.app, {
-                                            signal: o.signal,
-                                            ...actorOpt,
-                                            ...(fgSession ? { fgSession } : {}),
+                                        const isExplicitFocus = req.foreground &&
+                                            script?.stickyForeground !== true &&
+                                            approved?.stickyForeground !== true;
+                                        let stickyFocusSwapped = false;
+                                        let focusCandidate = call.app.trim();
+                                        if (run && this.opts.fgStageSticky) {
+                                            if (focusCandidate &&
+                                                !focusCandidate.includes('.') &&
+                                                bg?.resolveApp) {
+                                                try {
+                                                    const rid = await bg.resolveApp(focusCandidate);
+                                                    if (rid) {
+                                                        focusCandidate = rid.trim();
+                                                    }
+                                                }
+                                                catch {
+                                                    // Fall through with original candidate.
+                                                }
+                                            }
+                                            if (isExplicitFocus &&
+                                                !this.isPaused(run) &&
+                                                !stopped() &&
+                                                !this.isAbandoned(run) &&
+                                                !script?.ended?.() &&
+                                                !this.runInactiveOnStream(run)) {
+                                                this.opts.fgStageSticky.noteExplicitForeground?.({
+                                                    rootConversationId: run.rootConversationId,
+                                                    ...(focusCandidate.includes('.')
+                                                        ? { bundleId: focusCandidate }
+                                                        : {}),
+                                                });
+                                            }
+                                            const held = this.stickyFgHeldFor(run);
+                                            if (!isExplicitFocus &&
+                                                held &&
+                                                focusCandidate.includes('.') &&
+                                                this.isStickyFgPromotable(focusCandidate, req, run)) {
+                                                const swap = await this.opts.fgStageSticky.swapBundle({
+                                                    rootConversationId: held.rootConversationId,
+                                                    bundleId: focusCandidate,
+                                                    actorId: run.actor.id,
+                                                    signal: o.signal,
+                                                });
+                                                stickyFocusSwapped = swap.tiled && !swap.aborted;
+                                            }
+                                        }
+                                        const focusBundleHint = focusCandidate.includes('.')
+                                            ? focusCandidate
+                                            : call.app.includes('.')
+                                                ? call.app
+                                                : undefined;
+                                        await switchFgAppIfNeeded(focusBundleHint ?? call.app);
+                                        const { appId } = await runFgSessionOp(focusBundleHint, () => {
+                                            if (stickyFocusSwapped || isExplicitFocus) {
+                                                this.pushState();
+                                            }
+                                            return this.driver.focusApp(call.app, {
+                                                signal: o.signal,
+                                                ...actorOpt,
+                                                ...(fgSession ? { fgSession } : {}),
+                                            });
                                         });
                                         if (appId || call.app) {
                                             this.opts.occludedFreezePolicy?.clearBundle(appId || call.app);
@@ -4748,12 +6579,34 @@ class ComputerActuatorHandler {
                                             policyGateResolved(appId, true);
                                             if (run) {
                                                 this.setFgSessionBundle(run.actor.id, appId);
+                                                if (isExplicitFocus &&
+                                                    !this.isPaused(run) &&
+                                                    !stopped() &&
+                                                    !this.isAbandoned(run) &&
+                                                    !script?.ended?.() &&
+                                                    !this.runInactiveOnStream(run)) {
+                                                    this.opts.fgStageSticky?.noteExplicitForeground?.({
+                                                        rootConversationId: run.rootConversationId,
+                                                        bundleId: appId,
+                                                        preserveTakeoverPaused: true,
+                                                    });
+                                                }
                                             }
                                             allowed.add(appId);
                                             // The LS locked the app it named; input to it stays
                                             // inside this batch's locks.
                                             locked.add(appId.toLowerCase());
                                             r1.resolvedBundleId = appId;
+                                            if (bg?.notePreviewTarget &&
+                                                (stickyFocusSwapped ||
+                                                    (isExplicitFocus &&
+                                                        Boolean(run &&
+                                                            this.isFgStageHeldForRoot(run.rootConversationId))))) {
+                                                bg.notePreviewTarget(appId, {
+                                                    policy: policy(),
+                                                    ...actorOpt,
+                                                });
+                                            }
                                         }
                                         this.setAppName(appId || call.app);
                                         break;
@@ -4787,14 +6640,23 @@ class ComputerActuatorHandler {
                                         break;
                                     }
                                     case 'openFile': {
+                                        policyGateResolved(call.app, false); // P0-1A: never a "Never" app
                                         const b = background();
                                         if (!b.openFile || !this.backgroundOpenFileOn(info)) {
+                                            const preResolved = !call.app.includes('.') ||
+                                                (0, computerOps_1.isFinderAppSpec)(call.app) ||
+                                                sets.blocked.size > 0
+                                                ? await b.resolveApp(call.app)
+                                                : undefined;
+                                            if (preResolved) {
+                                                policyGateResolved(preResolved, false);
+                                            }
                                             if (this.backgroundOpenFileOn(info) !==
                                                 this.backgroundOpenFileAdvertised) {
                                                 void this.refreshHello();
                                             }
                                             throw new driver_1.ComputerDriverError('ACTION_FAILED', 'ACTION_FAILED: open_file is not available on this computer; nothing was performed.', {
-                                                appId: call.app || undefined,
+                                                appId: preResolved || call.app || undefined,
                                                 reason: 'ACTION_NOT_SUPPORTED',
                                                 unsupported: {
                                                     reason: 'NO_AX_ACTION',
@@ -4804,24 +6666,30 @@ class ComputerActuatorHandler {
                                                 },
                                             });
                                         }
-                                        if ((0, computerOps_1.isFinderAppSpec)(call.app)) {
-                                            throw new driver_1.ComputerDriverError('APP_DENIED', 'APP_DENIED: com.apple.finder cannot be targeted by open_file; name the destination app explicitly.', { appId: 'com.apple.finder' });
-                                        }
-                                        policyGateResolved(call.app, false); // P0-1A: never a "Never" app
                                         const openPolicy = policy();
                                         const alreadyAllowed = openPolicy.allowedAppIds.some((id) => id.toLowerCase() === call.app.toLowerCase());
                                         const resolvedId = alreadyAllowed && sets.blocked.size === 0
-                                            ? call.app
-                                            : b.resolveApp
+                                            ? (0, computerOps_1.isFinderAppSpec)(call.app)
+                                                ? computerOps_1.FINDER_BUNDLE_ID
+                                                : call.app
+                                            : ((b.resolveApp
                                                 ? await b.resolveApp(call.app)
-                                                : call.app.includes('.') && !/\.app$/i.test(call.app)
+                                                : call.app.includes('.') &&
+                                                    !/\.app$/i.test(call.app)
                                                     ? call.app
-                                                    : undefined;
-                                        if (resolvedId && (0, computerOps_1.isFinderAppSpec)(resolvedId)) {
-                                            throw new driver_1.ComputerDriverError('APP_DENIED', 'APP_DENIED: com.apple.finder cannot be targeted by open_file; name the destination app explicitly.', { appId: 'com.apple.finder' });
-                                        }
+                                                    : undefined) ??
+                                                ((0, computerOps_1.isFinderAppSpec)(call.app)
+                                                    ? computerOps_1.FINDER_BUNDLE_ID
+                                                    : undefined));
                                         if (resolvedId) {
                                             policyGateResolved(resolvedId, false);
+                                            if (call.filePath.endsWith('/') &&
+                                                !(0, computerOps_1.isFinderAppSpec)(resolvedId)) {
+                                                const strictErr = (0, computerOps_1.openFilePathError)(call.filePath, false);
+                                                if (strictErr) {
+                                                    throw new driver_1.ComputerDriverError('ACTION_FAILED', `INVALID_ARGS: ${strictErr}; nothing was performed.`, { appId: resolvedId });
+                                                }
+                                            }
                                         }
                                         // Like bind_app, an action-mode OPEN_FILE is only dispatched
                                         // after its control_app consent was approved (or Always /
@@ -4851,8 +6719,9 @@ class ComputerActuatorHandler {
                                             ...actorOpt,
                                         });
                                         if (opened.appId) {
-                                            if ((0, computerOps_1.isFinderAppSpec)(opened.appId)) {
-                                                throw new driver_1.ComputerDriverError('APP_DENIED', 'APP_DENIED: com.apple.finder cannot be targeted by open_file; name the destination app explicitly.', { appId: 'com.apple.finder' });
+                                            if ((0, computerOps_1.isFinderAppSpec)(opened.appId) &&
+                                                !(0, computerOps_1.isFinderAppSpec)(targetApp)) {
+                                                throw new driver_1.ComputerDriverError('APP_DENIED', 'APP_DENIED: unexpected Finder redirection on open_file; nothing was admitted.', { appId: 'com.apple.finder' });
                                             }
                                             policyGateResolved(opened.appId, false);
                                             allowed.add(opened.appId);
@@ -4862,6 +6731,52 @@ class ComputerActuatorHandler {
                                             const openedWindowId = Number.isFinite(opened.windowId) && opened.windowId > 0
                                                 ? Math.trunc(opened.windowId)
                                                 : 0;
+                                            // When an FG or sticky-FG-promoted `openFile` creates or
+                                            // reveals a window (including Finder folders or secondary
+                                            // display documents), swap/tile it into the right 70% slot.
+                                            if (req.foreground &&
+                                                run &&
+                                                !this.isPaused(run) &&
+                                                !(0, computerOps_1.isSystemSettingsOpenFileSpec)(opened.appId, call.filePath)) {
+                                                const openedLower = opened.appId.trim().toLowerCase();
+                                                const held = this.stickyFgHeldFor(run);
+                                                const skipColdFinderReveal = (0, computerOps_1.isFinderAppSpec)(openedLower) &&
+                                                    !call.filePath.endsWith('/') &&
+                                                    held?.bundleId.toLowerCase() !== openedLower;
+                                                if (held &&
+                                                    !skipColdFinderReveal &&
+                                                    (held.bundleId.toLowerCase() === openedLower ||
+                                                        this.isStickyFgPromotable(opened.appId, req, run))) {
+                                                    if (held.bundleId.toLowerCase() !== openedLower) {
+                                                        await this.opts.fgStageSticky?.swapBundle({
+                                                            rootConversationId: held.rootConversationId,
+                                                            bundleId: opened.appId,
+                                                            actorId: run.actor.id,
+                                                            windowId: openedWindowId,
+                                                            signal: o.signal,
+                                                        });
+                                                        this.pushState();
+                                                    }
+                                                    try {
+                                                        await runFgSessionOp(opened.appId, () => this.driver.focusApp(opened.appId, {
+                                                            signal: o.signal,
+                                                            ...actorOpt,
+                                                            ...(fgSession ? { fgSession } : {}),
+                                                            ...(openedWindowId > 0
+                                                                ? { windowId: openedWindowId }
+                                                                : {}),
+                                                            noLaunch: true,
+                                                        }));
+                                                    }
+                                                    catch (focusErr) {
+                                                        if (focusErr instanceof driver_1.ComputerDriverError &&
+                                                            focusErr.code === 'USER_TAKEOVER') {
+                                                            this.opts.fgStageSticky?.noteUserTakeover?.(run.rootConversationId);
+                                                            throw focusErr;
+                                                        }
+                                                    }
+                                                }
+                                            }
                                             b.notePreviewTarget?.(opened.appId, {
                                                 policy: policy(),
                                                 ...(openedWindowId > 0
@@ -4883,13 +6798,30 @@ class ComputerActuatorHandler {
                                         break;
                                     }
                                     case 'axMenu': {
+                                        const directDenied = (0, computerOps_1.deniedMenuBundleId)(call.app);
+                                        if (directDenied) {
+                                            throw new driver_1.ComputerDriverError('APP_DENIED', `APP_DENIED: ${directDenied} cannot be targeted by ax_menu; nothing was performed.`, { appId: directDenied });
+                                        }
                                         const b = background();
                                         if (!b.axMenu || !this.axMenuOn(info)) {
+                                            await policyGate(call.app, false);
+                                            let preApp = call.app;
+                                            if (b.resolveApp && !call.app.includes('.')) {
+                                                const resolvedId = await b.resolveApp(call.app);
+                                                if (resolvedId) {
+                                                    const resolvedDenied = (0, computerOps_1.deniedMenuBundleId)(resolvedId);
+                                                    if (resolvedDenied) {
+                                                        throw new driver_1.ComputerDriverError('APP_DENIED', `APP_DENIED: ${resolvedDenied} cannot be targeted by ax_menu; nothing was performed.`, { appId: resolvedDenied });
+                                                    }
+                                                    policyGateResolved(resolvedId, false);
+                                                    preApp = resolvedId;
+                                                }
+                                            }
                                             if (this.axMenuOn(info) !== this.axMenuAdvertised) {
                                                 void this.refreshHello();
                                             }
                                             throw new driver_1.ComputerDriverError('ACTION_FAILED', 'ACTION_FAILED: ax_menu is not available on this computer; nothing was performed.', {
-                                                appId: call.app || undefined,
+                                                appId: preApp || undefined,
                                                 reason: 'ACTION_NOT_SUPPORTED',
                                                 unsupported: {
                                                     reason: 'NO_AX_ACTION',
@@ -4898,10 +6830,6 @@ class ComputerActuatorHandler {
                                                     ref: '',
                                                 },
                                             });
-                                        }
-                                        const directDenied = (0, computerOps_1.deniedMenuBundleId)(call.app);
-                                        if (directDenied) {
-                                            throw new driver_1.ComputerDriverError('APP_DENIED', `APP_DENIED: ${directDenied} cannot be targeted by ax_menu; nothing was performed.`, { appId: directDenied });
                                         }
                                         // Strictly background (foreground=false): never activates,
                                         // never marks fgSession, enforces "Never" and Always policy.
@@ -4923,6 +6851,12 @@ class ComputerActuatorHandler {
                                             !menuPolicy.allowedAppIds.some((id) => id.toLowerCase() === targetApp.toLowerCase())) {
                                             throw new driver_1.ComputerDriverError('APP_NOT_ALLOWED', `APP_NOT_ALLOWED: ${targetApp} is not in allowed_bundle_ids; nothing was performed.`, { appId: targetApp });
                                         }
+                                        const menuFreezeApp = targetApp.includes('.') || allowed.size !== 1
+                                            ? targetApp
+                                            : [...allowed][0];
+                                        checkDirectOccludedFreeze('axMenu', menuFreezeApp, undefined, {
+                                            allowSingleWindowFallback: true,
+                                        });
                                         const menuRes = await b.axMenu(targetApp, call.menuPath, {
                                             policy: menuPolicy,
                                             ...(gate ? { gate } : {}),
@@ -5028,10 +6962,12 @@ class ComputerActuatorHandler {
                                         }
                                         lastApp = snap.appId || call.appId;
                                         snapApps.set(snap.epoch, lastApp);
+                                        this.noteActorSnapTarget(run?.actor.id, snap.epoch, lastApp, axWinId);
                                         break;
                                     }
                                     case 'axPress': {
                                         if (!clickRef && !call.clickRef) {
+                                            checkRefDirectOccludedFreeze('axPress', call.ref, a.app);
                                             lastApp = reached(await background().axPress(call.ref, o));
                                             break;
                                         }
@@ -5041,10 +6977,10 @@ class ComputerActuatorHandler {
                                         if (!b.clickRef) {
                                             throw new driver_1.ComputerDriverError('ACTION_FAILED', 'ACTION_FAILED: this surface has no clickRef; use axPress', { reason: 'ACTION_NOT_SUPPORTED' });
                                         }
-                                        markFgUsed();
-                                        const t = await b.clickRef(call.ref, approved?.restoreFront && call.clickRef
+                                        const useRestoreFront = Boolean(approved?.restoreFront && call.clickRef);
+                                        const t = await runFgSessionOp(undefined, () => b.clickRef(call.ref, useRestoreFront
                                             ? { ...io, restoreFront: true }
-                                            : { ...io, ...(fgSession ? { fgSession } : {}) });
+                                            : { ...io, ...(fgSession ? { fgSession } : {}) }), () => !useRestoreFront);
                                         if (run && fgSession && t.appId) {
                                             this.setFgSessionBundle(run.actor.id, t.appId);
                                         }
@@ -5056,15 +6992,20 @@ class ComputerActuatorHandler {
                                             };
                                         }
                                         lastApp = reached(t);
+                                        if (lastApp) {
+                                            this.opts.occludedFreezePolicy?.clearBundle(lastApp);
+                                        }
                                         break;
                                     }
                                     case 'axSetValue':
+                                        checkRefDirectOccludedFreeze('axSetValue', call.ref, a.app);
                                         lastApp = reached(await background().axSetValue(call.ref, call.text, {
                                             ...o,
                                             confirm: call.confirm,
                                         }));
                                         break;
                                     case 'axSelect':
+                                        checkRefDirectOccludedFreeze('axSelect', call.ref, a.app);
                                         lastApp = reached(await background().axSelect(call.ref, o));
                                         break;
                                     case 'axKey': {
@@ -5072,8 +7013,18 @@ class ComputerActuatorHandler {
                                         // that has them; the helper re-checks its own key path.
                                         const b = background();
                                         if (!b.axKey) {
-                                            throw new driver_1.ComputerDriverError('ACTION_FAILED', 'ACTION_FAILED: this surface has no background keys', { reason: 'ACTION_NOT_SUPPORTED' });
+                                            throw new driver_1.ComputerDriverError('ACTION_FAILED', 'ACTION_FAILED: this surface has no background keys', {
+                                                appId: call.appId || lastApp || undefined,
+                                                reason: 'ACTION_NOT_SUPPORTED',
+                                                unsupported: {
+                                                    reason: 'NO_AX_ACTION',
+                                                    fallback: 'NONE',
+                                                    code: 'bg_key_unavailable',
+                                                    ref: call.ref ?? '',
+                                                },
+                                            });
                                         }
+                                        checkRefDirectOccludedFreeze('axKey', call.ref, call.appId || a.app, call.windowId);
                                         const keyTarget = await b.axKey(call.ref, call.keys, call.appId || call.windowId
                                             ? {
                                                 ...o,
@@ -5104,6 +7055,7 @@ class ComputerActuatorHandler {
                                                 },
                                             });
                                         }
+                                        checkRefDirectOccludedFreeze('axType', call.ref, call.appId || a.app, call.windowId);
                                         const typedTarget = await b.axType(call.text, {
                                             ...o,
                                             ...(call.ref ? { ref: call.ref } : {}),
@@ -5114,12 +7066,21 @@ class ComputerActuatorHandler {
                                         break;
                                     }
                                     case 'axScroll':
+                                        checkRefDirectOccludedFreeze('axScroll', call.ref, a.app);
                                         lastApp = reached(await background().axScroll(call.ref, {
                                             deltaXLines: call.deltaXLines,
                                             deltaYLines: call.deltaYLines,
                                         }, o));
                                         break;
                                     case 'windowScreenshot': {
+                                        if (script?.trailing !== true &&
+                                            call.windowId !== undefined &&
+                                            call.windowId > 0) {
+                                            const preShotApp = call.appId.includes('.') || allowed.size !== 1
+                                                ? call.appId
+                                                : [...allowed][0];
+                                            checkDirectOccludedFreeze('windowScreenshot', preShotApp, call.windowId);
+                                        }
                                         const wo = {
                                             appId: call.appId,
                                             maxLongEdgePx: (0, computerOps_1.clamp)(req.maxScreenshotLongEdgePx || computerOps_1.DEFAULT_LONG_EDGE_PX, computerOps_1.MIN_LONG_EDGE_PX, computerOps_1.MAX_LONG_EDGE_PX),
@@ -5129,6 +7090,15 @@ class ComputerActuatorHandler {
                                             wo.windowId = call.windowId;
                                         }
                                         const shot = await background().windowScreenshot(wo);
+                                        const capturedApp = shot.appId || call.appId;
+                                        const capturedWid = sanitizeWindowId(shot.targetWindow.windowId);
+                                        if (script?.trailing !== true) {
+                                            checkDirectOccludedFreeze('windowScreenshot', capturedApp, capturedWid > 0 ? capturedWid : call.windowId, {
+                                                allowSingleWindowFallback: capturedWid <= 0 &&
+                                                    !(call.windowId !== undefined && call.windowId > 0),
+                                                shotFreeze: shot.occludedFreeze,
+                                            });
+                                        }
                                         out.blob = {
                                             name: 'window_screenshot',
                                             mimeType: 'image/png',
@@ -5237,11 +7207,14 @@ class ComputerActuatorHandler {
                                         if (rr?.repeatSuppressed) {
                                             r1.repeatSuppressed = true;
                                         }
+                                        if (rep.bgMutationUnverified) {
+                                            carriedBgUnverified = true;
+                                        }
                                         lastApp = g.bundleId || lastApp;
                                         noScreenshot = !r1.ok;
                                     }
                                     else {
-                                        const op = this.parkGated(run, req, a, g, source, clickRef, [...allowed], [...locked], dragRefs, explicitLayer2, hardOnly);
+                                        const op = this.parkGated(run, req, a, g, source, clickRef, [...allowed], [...locked], dragRefs, explicitLayer2, hardOnly, Boolean(script?.stickyForeground));
                                         result.confirmation = this.confirmationProto(op);
                                         r1.errorCode = 'NEEDS_CONFIRMATION';
                                         r1.error =
@@ -5285,11 +7258,50 @@ class ComputerActuatorHandler {
                                     if (err.blockedHost) {
                                         r1.blockedHost = (0, computerOps_1.truncateUtf8)(err.blockedHost, 253);
                                     }
-                                    // F2: the app an attempted action reached, also on failure.
-                                    if (err.appId && !r1.resolvedBundleId) {
+                                    // Foreground focus bounce onto the running Hub's own process
+                                    // (e.g. an admitted target app crashed, quit, or dismissed a
+                                    // modal and macOS returned frontmost to self Hub — both dev
+                                    // `com.github.Electron` and packaged `com.google.antigravity*`):
+                                    // no input was sent to self Hub; surface recoverable
+                                    // `TARGET_CHANGED` instead of poisoning the consecutive
+                                    // `APP_DENIED` stopper or attributing the op to self Hub.
+                                    // Reuse `io.policy.allowedAppIds` from `inputPolicy()` so
+                                    // user-blocked Never apps (`sets.blocked`), background-only
+                                    // Always apps (`sets.admitted`), and non-locked apps are
+                                    // excluded and filtered-to-empty lists fail closed.
+                                    const mouseTargetApp = call.kind === 'mouse'
+                                        ? call.action.window?.appId || winShot?.app || ''
+                                        : '';
+                                    const activeFgBundle = run
+                                        ? this.fgSessions.get(run.actor.id)?.bundleId
+                                        : undefined;
+                                    const selfHubBounce = !cref &&
+                                        (call.kind === 'key' ||
+                                            call.kind === 'text' ||
+                                            call.kind === 'mouse')
+                                        ? (0, computerOps_1.remapFgSelfHubBounce)({
+                                            errorCode: err.code,
+                                            errorAppId: err.appId,
+                                            errorPid: err.pid,
+                                            errorIsSelfHub: err.isSelfHub,
+                                            selfHubBounce: err.selfHubBounce,
+                                            hubSelfPid: this.hubSelfPid,
+                                            foreground: req.foreground && actionIsFg(a),
+                                            action: a,
+                                            mouseBgOnly,
+                                            mouseTargetApp,
+                                            isConfirmationReplay: Boolean(approved),
+                                            allowedBundleIds: io.policy.allowedAppIds,
+                                            preferredTargetApp: activeFgBundle || lastApp || undefined,
+                                        })
+                                        : undefined;
+                                    // F2: the app an attempted action reached, also on failure
+                                    // (never stamp self Hub's bundle ID on a focus-bounce miss).
+                                    if (!selfHubBounce && err.appId && !r1.resolvedBundleId) {
                                         r1.resolvedBundleId = (0, computerOps_1.truncateUtf8)(err.appId, 256);
                                     }
-                                    if (err.appId &&
+                                    if (!selfHubBounce &&
+                                        err.appId &&
                                         (cref ||
                                             call.kind === 'axType' ||
                                             call.kind === 'axKey' ||
@@ -5300,7 +7312,12 @@ class ComputerActuatorHandler {
                                     // An allowed app the batch holds no lock on: another agent's.
                                     const app = err.appId?.toLowerCase() ?? '';
                                     let lockRemapped = false;
-                                    if (confineToLocks &&
+                                    if (selfHubBounce) {
+                                        r1.errorCode = selfHubBounce.code;
+                                        r1.error = selfHubBounce.text;
+                                        lockRemapped = true;
+                                    }
+                                    else if (confineToLocks &&
                                         err.code === 'APP_NOT_ALLOWED' &&
                                         actionIsFg(a) &&
                                         app &&
@@ -5311,148 +7328,175 @@ class ComputerActuatorHandler {
                                         lockRemapped = true;
                                     }
                                     // P0-1A: a "Never" app, or foreground on an Always one.
-                                    const m = (0, appAdmission_1.remapRefusal)(err.code, err.appId, sets);
+                                    const m = selfHubBounce
+                                        ? undefined
+                                        : (0, appAdmission_1.remapRefusal)(err.code, err.appId, sets);
                                     if (m) {
                                         r1.errorCode = m.code;
                                         r1.error = m.text;
                                     }
-                                    // The ladder: why the surface refused, and what may do it
-                                    // instead (not after a policy or lock remap: those win). A
-                                    // surface TARGET_CHANGED keeps its `unsupported` (e.g. a
-                                    // window click still covered after the raise: ASK_USER).
-                                    const u = err.unsupported;
-                                    const codeBase = (u?.code ?? '').split(':')[0].toLowerCase();
-                                    const isHoverOccluded = codeBase === 'hover_occluded' ||
-                                        err.reason === 'HOVER_OCCLUDED';
-                                    if (isHoverOccluded && err.reason === 'HOVER_OCCLUDED') {
-                                        r1.errorCode = 'HOVER_OCCLUDED';
-                                    }
-                                    const isHelperOccludedFrozen = !m &&
-                                        !lockRemapped &&
-                                        err.code === 'ACTION_FAILED' &&
-                                        codeBase === 'occluded_source_frozen';
-                                    if (isHelperOccludedFrozen &&
-                                        err.reason === 'ACTION_NOT_SUPPORTED') {
-                                        r1.errorCode = 'ACTION_NOT_SUPPORTED';
-                                    }
-                                    const isCoveredOrNotFocused = !isHoverOccluded &&
-                                        !isHelperOccludedFrozen &&
-                                        (codeBase === 'not_focused' ||
-                                            codeBase.startsWith('covered_') ||
-                                            (u?.reason === 'NOT_FOCUSED' && codeBase === ''));
-                                    const isSingleBgAmbiguous = codeBase === 'bg_ambiguous';
-                                    const streakApp = err.appId || r1.resolvedBundleId || a.app || lastApp || '';
-                                    const fgStepEligible = this.foregroundStepAdvertised && req.confirmationSupported;
-                                    const alreadyFg = Boolean(req.foreground && (actionIsFg(a) || clickRef));
-                                    // Scope cached-latch 1st-attempt promotion to non-pointer
-                                    // covered/not-focused failures with an explicit `windowId > 0`:
-                                    // pointer ops already evaluate live helper guards
-                                    // (`bgWindowEligibleForE1FreezeEscalation`) and stamp
-                                    // `occluded_source_frozen` directly, and `windowId === 0`
-                                    // ref actions must not match a sibling window's latch.
-                                    const e1PolicyEscalated = !m &&
-                                        !lockRemapped &&
-                                        err.code === 'ACTION_FAILED' &&
-                                        call.kind !== 'mouse' &&
-                                        !isHoverOccluded &&
-                                        !isHelperOccludedFrozen &&
-                                        Boolean(streakApp) &&
-                                        a.windowId > 0 &&
-                                        isCoveredOrNotFocused &&
-                                        this.opts.occludedFreezePolicy?.evaluate({
-                                            bundleId: streakApp,
-                                            windowId: a.windowId,
-                                            pureSemanticAxSuccess: false,
-                                            foregroundAllowed: fgStepEligible,
-                                            alreadyForeground: alreadyFg,
-                                        }).escalate === true;
-                                    const isOccludedFrozenEscalate = isHelperOccludedFrozen || e1PolicyEscalated;
-                                    let coveredStreak = 0;
-                                    if (run && !m && !lockRemapped) {
-                                        if (isCoveredOrNotFocused &&
-                                            (!req.foreground ||
-                                                (!actionIsFg(a) && !clickRef) ||
-                                                (a.type === computer_payload_pb_1.ComputerActionType.MOVE &&
-                                                    script?.forceForeground !== true))) {
-                                            coveredStreak = this.noteBgEscalationFailure(run.actor.id, streakApp);
+                                    // The ladder: enforce `Background -> Foreground -> ASK_USER`
+                                    // (not after a policy or lock remap: those win).
+                                    if (!m && !lockRemapped) {
+                                        const u = err.unsupported;
+                                        const codeBase = (0, errors_1.unsupportedCodeBase)(u?.code);
+                                        const mouseTargetApp = call.kind === 'mouse'
+                                            ? call.action.window?.appId || winShot?.app || ''
+                                            : '';
+                                        const streakApp = err.appId ||
+                                            r1.resolvedBundleId ||
+                                            a.app ||
+                                            mouseTargetApp ||
+                                            (call.kind === 'mouse' ? '' : lastApp) ||
+                                            '';
+                                        const executedInBg = !actionIsFg(a) || mouseBgOnly;
+                                        const isHoverOccluded = codeBase === 'hover_occluded' ||
+                                            err.reason === 'HOVER_OCCLUDED';
+                                        const isHelperOccludedFrozen = err.code === 'ACTION_FAILED' &&
+                                            codeBase === 'occluded_source_frozen';
+                                        const isOffViewport = codeBase === 'element_out_of_viewport' ||
+                                            u?.reason === 'ELEMENT_OFF_VIEWPORT';
+                                        const isSkyLightHead = (0, driver_1.hasSkyLightFallbackCodeHead)(u?.code);
+                                        const isCoveredOrNotFocused = !isHoverOccluded &&
+                                            !isHelperOccludedFrozen &&
+                                            !isOffViewport &&
+                                            !isSkyLightHead &&
+                                            (codeBase === 'not_focused' ||
+                                                codeBase.startsWith('covered_') ||
+                                                (u?.reason === 'NOT_FOCUSED' && codeBase === ''));
+                                        const fgStepEligible = this.foregroundStepAdvertised &&
+                                            req.confirmationSupported;
+                                        const alreadyFg = Boolean(req.foreground && (actionIsFg(a) || clickRef));
+                                        // Scope cached-latch 1st-attempt promotion to non-pointer
+                                        // covered/not-focused failures with an explicit `windowId > 0`:
+                                        // pointer ops already evaluate live helper guards
+                                        // (`bgWindowEligibleForE1FreezeEscalation`) and stamp
+                                        // `occluded_source_frozen` directly, and `windowId === 0`
+                                        // ref actions must not match a sibling window's latch.
+                                        const e1PolicyEscalated = err.code === 'ACTION_FAILED' &&
+                                            call.kind !== 'mouse' &&
+                                            !isHoverOccluded &&
+                                            !isHelperOccludedFrozen &&
+                                            Boolean(streakApp) &&
+                                            a.windowId > 0 &&
+                                            isCoveredOrNotFocused &&
+                                            this.opts.occludedFreezePolicy?.evaluate({
+                                                bundleId: streakApp,
+                                                windowId: a.windowId,
+                                                pureSemanticAxSuccess: false,
+                                                foregroundAllowed: fgStepEligible,
+                                                alreadyForeground: alreadyFg,
+                                            }).escalate === true;
+                                        const isOccludedFrozenEscalate = isHelperOccludedFrozen || e1PolicyEscalated;
+                                        let handledOccludedFrozen = false;
+                                        if (isOccludedFrozenEscalate) {
+                                            const frozenDecision = this.occludedFreezeFallback(streakApp, req, this.currentAdmissionSets(req), locked, allowed);
+                                            if (frozenDecision === 'blocked') {
+                                                handledOccludedFrozen = true;
+                                                if (run && streakApp) {
+                                                    this.clearBgEscalationStreaks(run.actor.id, streakApp);
+                                                }
+                                                r1.errorCode = 'APP_BLOCKED_BY_USER';
+                                                r1.error = appAdmission_1.ADMISSION_TEXT.blocked(streakApp);
+                                                noScreenshot = true;
+                                            }
+                                            else if (u?.fallback !== 'ASK_USER' &&
+                                                u?.fallback !== 'WAIT_FOR_USER' &&
+                                                !(0, errors_1.hasNonFgPolicyToken)(err.code) &&
+                                                !(0, errors_1.hasNonFgPolicyToken)(err.reason) &&
+                                                !(0, errors_1.hasNonFgPolicyToken)(u?.reason) &&
+                                                !(0, errors_1.hasNonFgPolicyToken)(u?.code) &&
+                                                !(0, errors_1.isFgPostRaiseCoverCode)(u?.code)) {
+                                                handledOccludedFrozen = true;
+                                                if (run && streakApp) {
+                                                    if (isHelperOccludedFrozen) {
+                                                        this.clearBgEscalationStreaks(run.actor.id, streakApp);
+                                                    }
+                                                    else {
+                                                        this.noteBgEscalationFailure(run.actor.id, streakApp);
+                                                    }
+                                                }
+                                                if (isHelperOccludedFrozen &&
+                                                    err.reason === 'ACTION_NOT_SUPPORTED') {
+                                                    r1.errorCode = 'ACTION_NOT_SUPPORTED';
+                                                }
+                                                const frozenFb = frozenDecision === 'foreground' && executedInBg
+                                                    ? 'FOREGROUND_STEP'
+                                                    : 'ASK_USER';
+                                                if (frozenFb === 'ASK_USER' &&
+                                                    executedInBg &&
+                                                    !(this.foregroundStepAdvertised &&
+                                                        req.confirmationSupported)) {
+                                                    out.fgFallbackDowngraded = true;
+                                                }
+                                                if (frozenFb === 'FOREGROUND_STEP' && streakApp) {
+                                                    const clearWid = a.windowId > 0 ? a.windowId : directFrozenWindowId;
+                                                    if (clearWid > 0) {
+                                                        this.opts.occludedFreezePolicy?.clearWindow(streakApp, clearWid);
+                                                    }
+                                                    else {
+                                                        this.opts.occludedFreezePolicy?.clearBundle(streakApp);
+                                                    }
+                                                }
+                                                const preserveE1Reason = e1PolicyEscalated && frozenFb === 'FOREGROUND_STEP';
+                                                const outFrozenReasonStr = preserveE1Reason && u?.reason
+                                                    ? u.reason
+                                                    : 'TARGET_COVERED';
+                                                const outFrozenCode = preserveE1Reason && u?.code
+                                                    ? u.code
+                                                    : 'occluded_source_frozen';
+                                                r1.unsupported = {
+                                                    reason: computer_payload_pb_1.ComputerUnsupported_Reason[outFrozenReasonStr] ?? computer_payload_pb_1.ComputerUnsupported_Reason.TARGET_COVERED,
+                                                    fallback: computer_payload_pb_1.ComputerUnsupported_Fallback[frozenFb] ??
+                                                        computer_payload_pb_1.ComputerUnsupported_Fallback.UNSPECIFIED,
+                                                    code: (0, computerOps_1.truncateUtf8)(outFrozenCode, 64),
+                                                    ref: (0, computerOps_1.truncateUtf8)(u ? u.ref : cref || '', 64),
+                                                };
+                                                this.log(`[ComputerUse] ${(0, computerOps_1.actionKind)(a)} unsupported reason=${outFrozenReasonStr} fallback=${frozenFb} code=${outFrozenCode}`);
+                                            }
                                         }
-                                        else if (streakApp) {
-                                            this.clearBgEscalationStreaks(run.actor.id, streakApp);
-                                        }
-                                    }
-                                    const effectiveU = u ??
-                                        (isHoverOccluded
-                                            ? {
-                                                reason: 'TARGET_COVERED',
-                                                fallback: 'FOREGROUND_STEP',
-                                                code: 'hover_occluded',
-                                                ref: '',
+                                        if (!handledOccludedFrozen && !m && !lockRemapped) {
+                                            const currentSets = this.currentAdmissionSets(req);
+                                            const resolved = this.resolveEscalationUnsupported({
+                                                err,
+                                                actorId: run?.actor.id,
+                                                appId: streakApp,
+                                                executedInBg,
+                                                isReadOnly: isReadOnlyBatchActionType(a.type),
+                                                isScript: Boolean(script),
+                                                confirmationSupported: req.confirmationSupported,
+                                                blockedApps: currentSets.blocked,
+                                                admissionSets: currentSets,
+                                                req,
+                                                fallbackRef: cref || '',
+                                            });
+                                            if (resolved.appBlocked) {
+                                                r1.errorCode = 'APP_BLOCKED_BY_USER';
+                                                r1.error = appAdmission_1.ADMISSION_TEXT.blocked(streakApp);
+                                                noScreenshot = true;
                                             }
-                                            : isOccludedFrozenEscalate
-                                                ? {
-                                                    reason: 'TARGET_COVERED',
-                                                    fallback: 'FOREGROUND_STEP',
-                                                    code: 'occluded_source_frozen',
-                                                    ref: '',
+                                            else {
+                                                if (resolved.errorCodeOverride) {
+                                                    r1.errorCode = resolved.errorCodeOverride;
                                                 }
-                                                : undefined);
-                                    if (effectiveU && !m && !lockRemapped) {
-                                        const frozenDecision = isOccludedFrozenEscalate
-                                            ? this.occludedFreezeFallback(streakApp, req, this.currentAdmissionSets(req), locked, allowed)
-                                            : undefined;
-                                        if (frozenDecision === 'blocked') {
-                                            r1.errorCode = 'APP_BLOCKED_BY_USER';
-                                            r1.error = appAdmission_1.ADMISSION_TEXT.blocked(streakApp);
-                                            noScreenshot = true;
-                                        }
-                                        else {
-                                            let candidateFb = effectiveU.fallback;
-                                            const preserveUserFb = candidateFb === 'ASK_USER' ||
-                                                candidateFb === 'WAIT_FOR_USER';
-                                            if (!preserveUserFb) {
-                                                if (isOccludedFrozenEscalate) {
-                                                    candidateFb =
-                                                        frozenDecision === 'foreground'
-                                                            ? 'FOREGROUND_STEP'
-                                                            : 'ASK_USER';
+                                                if (resolved.fgFallbackDowngraded) {
+                                                    out.fgFallbackDowngraded = true;
                                                 }
-                                                else if (isHoverOccluded) {
-                                                    candidateFb = 'FOREGROUND_STEP';
-                                                }
-                                                else if (isSingleBgAmbiguous) {
-                                                    candidateFb = 'RESNAPSHOT';
-                                                }
-                                                else if (isCoveredOrNotFocused && coveredStreak > 0) {
-                                                    candidateFb =
-                                                        coveredStreak >= 2
-                                                            ? 'FOREGROUND_STEP'
-                                                            : 'RESNAPSHOT';
+                                                if (resolved.unsupported) {
+                                                    const eu = resolved.unsupported;
+                                                    r1.unsupported = {
+                                                        reason: computer_payload_pb_1.ComputerUnsupported_Reason[eu.reason] ??
+                                                            computer_payload_pb_1.ComputerUnsupported_Reason.REASON_UNSPECIFIED,
+                                                        fallback: computer_payload_pb_1.ComputerUnsupported_Fallback[eu.fallback] ?? computer_payload_pb_1.ComputerUnsupported_Fallback.UNSPECIFIED,
+                                                        code: (0, computerOps_1.truncateUtf8)(eu.code, 64),
+                                                        ref: (0, computerOps_1.truncateUtf8)(eu.ref, 64),
+                                                    };
+                                                    const routesSuffix = eu.attemptedRoutes?.length
+                                                        ? ` routes=${eu.attemptedRoutes.join(',')}`
+                                                        : '';
+                                                    this.log(`[ComputerUse] ${(0, computerOps_1.actionKind)(a)} unsupported reason=${eu.reason} fallback=${eu.fallback} code=${eu.code || '-'}${routesSuffix}`);
                                                 }
                                             }
-                                            const fgDowngraded = candidateFb === 'FOREGROUND_STEP' &&
-                                                !(this.foregroundStepAdvertised &&
-                                                    req.confirmationSupported);
-                                            const fb = fgDowngraded ? 'ASK_USER' : candidateFb;
-                                            if (fgDowngraded) {
-                                                out.fgFallbackDowngraded = true;
-                                            }
-                                            if (isOccludedFrozenEscalate &&
-                                                fb === 'FOREGROUND_STEP' &&
-                                                streakApp) {
-                                                if (a.windowId > 0) {
-                                                    this.opts.occludedFreezePolicy?.clearWindow(streakApp, a.windowId);
-                                                }
-                                                else {
-                                                    this.opts.occludedFreezePolicy?.clearBundle(streakApp);
-                                                }
-                                            }
-                                            r1.unsupported = {
-                                                reason: computer_payload_pb_1.ComputerUnsupported_Reason[effectiveU.reason] ?? computer_payload_pb_1.ComputerUnsupported_Reason.REASON_UNSPECIFIED,
-                                                fallback: computer_payload_pb_1.ComputerUnsupported_Fallback[fb] ?? computer_payload_pb_1.ComputerUnsupported_Fallback.UNSPECIFIED,
-                                                code: (0, computerOps_1.truncateUtf8)(effectiveU.code, 64),
-                                                ref: (0, computerOps_1.truncateUtf8)(u ? effectiveU.ref : cref || '', 64),
-                                            };
-                                            this.log(`[ComputerUse] ${(0, computerOps_1.actionKind)(a)} unsupported reason=${effectiveU.reason} fallback=${fb} code=${effectiveU.code || '-'}`);
                                         }
                                     }
                                 }
@@ -5476,8 +7520,11 @@ class ComputerActuatorHandler {
                                 ? call.windowId
                                 : a.windowId;
                             const ro = READ_ONLY_CALLS.has(call.kind);
+                            const sameAppFocusPrep = call.kind === 'focusApp' &&
+                                r1.ok &&
+                                isCarryRevokeBundleId(verifiedCallApp);
                             if (!approved && !carried) {
-                                if (!ro || !r1.ok) {
+                                if ((!ro && !sameAppFocusPrep) || !r1.ok) {
                                     this.revokeActorCarryOver(run.actor.id);
                                 }
                                 else {
@@ -5486,8 +7533,9 @@ class ComputerActuatorHandler {
                                             call.kind === 'windowScreenshot') &&
                                             Boolean(a.app.trim()));
                                     this.carryOver.clearOnShift(run.actor.id, {
-                                        bundleId: callApp,
-                                        windowId: callWin,
+                                        bundleId: sameAppFocusPrep ? verifiedCallApp : callApp,
+                                        windowId: sameAppFocusPrep ? 0 : callWin,
+                                        readOnly: true,
                                         ...(expectsAppLock ? { locked: [...locked] } : {}),
                                     });
                                 }
@@ -5655,15 +7703,31 @@ class ComputerActuatorHandler {
                     }
                     break;
                 }
+                const isDeferredBgDrag = mouseOut?.bgBatchDeferred === true ||
+                    (mouseBgOnly &&
+                        Boolean(script?.deferBgVerify) &&
+                        a.type === computer_payload_pb_1.ComputerActionType.DRAG);
+                const isUnverifiedBgOutcome = isDeferredBgDrag ||
+                    carriedBgUnverified ||
+                    Boolean(r1.bgAmbiguous) ||
+                    Boolean(r1.repeatSuppressed) ||
+                    mouseOut?.bgAmbiguous === true ||
+                    mouseOut?.repeatSuppressed === true ||
+                    mouseOut?.bgLanded === false;
+                if (isUnverifiedBgOutcome) {
+                    out.bgMutationUnverified = true;
+                }
                 if (run &&
-                    a.type !== computer_payload_pb_1.ComputerActionType.AX_SNAPSHOT &&
-                    a.type !== computer_payload_pb_1.ComputerActionType.WINDOW_SCREENSHOT &&
-                    a.type !== computer_payload_pb_1.ComputerActionType.SCREENSHOT &&
-                    a.type !== computer_payload_pb_1.ComputerActionType.WAIT &&
-                    a.type !== computer_payload_pb_1.ComputerActionType.BIND_APP) {
-                    const okApp = r1.resolvedBundleId || a.app || lastApp || '';
-                    this.clearBgEscalationStreaks(run.actor.id, okApp || undefined);
-                    this.clearBgEscalationStreaks(run.actor.id, '*');
+                    !isReadOnlyBatchActionType(a.type) &&
+                    !isUnverifiedBgOutcome) {
+                    const ptrAction = (0, computerOps_1.isPointerAction)(a) && !clickRef;
+                    const okApps = [
+                        r1.resolvedBundleId,
+                        mouseOut?.appId,
+                        a.app,
+                        ptrAction ? winShot?.app : lastApp,
+                    ].filter((x) => Boolean(x));
+                    this.clearBgEscalationStreaks(run.actor.id, okApps);
                 }
                 result.completedActions++;
             }
@@ -5702,6 +7766,7 @@ class ComputerActuatorHandler {
                         ...(selectedBase?.entry ? { baseEntry: selectedBase.entry } : {}),
                         ...(selectedBase ? { baseId: selectedBase.baseId } : {}),
                     };
+                    this.noteActorSnapTarget(run?.actor.id, snap.epoch, snap.appId || lastApp, snap.targetWindow?.windowId ?? 0);
                 }
             }
             catch (err) {
@@ -5968,6 +8033,14 @@ class ComputerActuatorHandler {
      */
     async tryCarryReplay(run, req, a, g, source, hardOnly, explicitLayer2, clickRef, blocked, allowed, locked, dragRefs, script) {
         const low = g.bundleId.trim().toLowerCase();
+        const priorLease = this.carryOver.of(run.actor.id);
+        const priorLeaseExpiry = priorLease?.expiresAtMs;
+        const priorLeaseRetryOnly = priorLease?.retryOnly === true;
+        const isLockedForLow = [...locked].some((x) => x.toLowerCase() === low);
+        const canApproveGated = !g.secureField;
+        const explicitL2Cat = explicitLayer2 && req.requireApproval
+            ? (0, parkedOps_1.normalizeLayer2ApprovalCategory)(req.requireApproval.category)
+            : undefined;
         const ok = this.enabled &&
             this.confirmationOn() &&
             run.streamGen === this.streamGen &&
@@ -5977,11 +8050,12 @@ class ComputerActuatorHandler {
             !blocked.has(low) &&
             this.carryOver.consumeIfCovered(run.actor.id, this.streamGen, {
                 ...g,
-                canApprove: !g.secureField && !!g.crop,
+                canApprove: canApproveGated,
                 foreground: !!(req.foreground || clickRef || run.fgUsed),
                 hardOnly,
-                locked: [...locked].some((x) => x.toLowerCase() === low),
+                locked: isLockedForLow,
                 explicitLayer2,
+                ...(explicitL2Cat ? { explicitLayer2Category: explicitL2Cat } : {}),
             }, source);
         if (!ok) {
             return undefined;
@@ -6002,12 +8076,65 @@ class ComputerActuatorHandler {
         if (req.lockedBundleIds.length && locked.size) {
             sub.lockedBundleIds = [...locked];
         }
-        return this.execute(sub, run, script, {
-            expectFingerprint: g.fingerprint,
-            carriedReplay: true,
-            ...(clickRef ? { clickRef: true } : {}),
-            ...(dragRefs ? { dragRefs } : {}),
-        });
+        const carryInFlight = {
+            actorId: run.actor.id,
+            bundleId: low,
+            revoked: false,
+        };
+        this.inFlightCarryReplays.add(carryInFlight);
+        let rep;
+        try {
+            rep = await this.execute(sub, run, script, {
+                expectFingerprint: g.fingerprint,
+                carriedReplay: true,
+                replayApproval: {
+                    approvedRuleId: source === 'layer2' ? '' : g.ruleId,
+                    approvedCategory: (0, parkedOps_1.confirmCategory)(g.category),
+                    approvedSource: source,
+                    approvedTier: (0, driver_1.normalizeConfirmTier)(g.tier),
+                    ...(hardOnly && !explicitLayer2 ? { replayHardOnly: true } : {}),
+                },
+                ...(clickRef ? { clickRef: true } : {}),
+                ...(dragRefs ? { dragRefs } : {}),
+            });
+        }
+        finally {
+            this.inFlightCarryReplays.delete(carryInFlight);
+        }
+        const rr0 = rep.result.results[0];
+        const u0 = rr0?.unsupported ?? rep.result.unsupported;
+        if (source === 'layer1' &&
+            !priorLeaseRetryOnly &&
+            (0, parkedOps_1.isDialogConfirmRule)(g.ruleId) &&
+            !carryInFlight.revoked &&
+            this.enabled &&
+            this.confirmationOn() &&
+            !blocked.has(low) &&
+            !this.appPolicies().some((e) => e.policy === 'never' && e.bundleId.toLowerCase() === low) &&
+            run.streamGen === this.streamGen &&
+            !this.isStopped(run) &&
+            !this.isPaused(run) &&
+            !this.isAbandoned(run) &&
+            (0, parkedOps_1.isZeroActuationDialogRetryFailure)({
+                ok: rep.result.ok,
+                anyResultOk: rep.result.results.some((r) => r.ok),
+                errorCode: rr0?.errorCode || rep.result.errorCode,
+                error: rr0?.error || rep.result.error,
+                hasForegroundStepFallback: u0?.fallback === computer_payload_pb_1.ComputerUnsupported_Fallback.FOREGROUND_STEP,
+                unsupportedCode: u0?.code,
+            })) {
+            this.carryOver.recordDialogRetry(run.actor.id, this.streamGen, { ...g, source: 'layer1' }, {
+                canApprove: canApproveGated,
+                hardOnly,
+                locked: isLockedForLow,
+                explicitLayer2,
+                ...(explicitL2Cat ? { explicitLayer2Category: explicitL2Cat } : {}),
+                ...(priorLeaseExpiry !== undefined
+                    ? { expiresAtMs: priorLeaseExpiry }
+                    : {}),
+            });
+        }
+        return rep;
     }
     /**
      * P0-1B: parks a gated op for its agent (one per agent) and stops the
@@ -6015,8 +8142,11 @@ class ComputerActuatorHandler {
      * this actuator's foregroundActors; the user answering the card is no
      * takeover).
      */
-    parkGated(run, req, a, g, source, clickRef = false, resolvedAllowed, resolvedLocked, dragRefs, explicitLayer2 = false, hardOnly = false) {
+    parkGated(run, req, a, g, source, clickRef = false, resolvedAllowed, resolvedLocked, dragRefs, explicitLayer2 = false, hardOnly = false, stickyForeground = false) {
         this.revokeActorCarryOver(run.actor.id);
+        const explicitLayer2Category = explicitLayer2 && req.requireApproval
+            ? (0, parkedOps_1.normalizeLayer2ApprovalCategory)(req.requireApproval.category)
+            : undefined;
         const sub = (0, protobuf_1.clone)(computer_payload_pb_1.ComputerRequestSchema, req);
         sub.actions = [a];
         sub.script = '';
@@ -6024,7 +8154,9 @@ class ComputerActuatorHandler {
         sub.parkedOp = undefined;
         sub.axBaseSnapshotId = '';
         sub.axBaseSnapshots = [];
-        const fgStep = req.requireApproval?.category === 'foreground' &&
+        const fgStep = Boolean(req.requireApproval) &&
+            (0, parkedOps_1.normalizeLayer2ApprovalCategory)(req.requireApproval?.category) ===
+                'foreground' &&
             a.type === computer_payload_pb_1.ComputerActionType.CLICK_REF;
         if (resolvedAllowed && resolvedAllowed.length > 0) {
             sub.allowedBundleIds = resolvedAllowed;
@@ -6057,18 +8189,24 @@ class ComputerActuatorHandler {
                 tier: (0, driver_1.normalizeConfirmTier)(g.tier),
                 ...(g.pid ? { pid: g.pid } : {}),
                 ...(g.ownerWindowId ? { ownerWindowId: g.ownerWindowId } : {}),
+                ...(g.windowSubrole ? { windowSubrole: g.windowSubrole } : {}),
                 ...(g.alwaysConfirmBundle ? { alwaysConfirmBundle: true } : {}),
                 ...(g.hostUnreadable ? { hostUnreadable: true } : {}),
                 ...(g.webOrigin ? { webOrigin: g.webOrigin } : {}),
+                ...(g.dialogContextHash
+                    ? { dialogContextHash: g.dialogContextHash }
+                    : {}),
             },
             fingerprint: g.fingerprint,
-            ...(g.crop ? { crop: g.crop } : {}),
             payload: {
                 sub,
                 ...(fgStep ? { fgStep: true } : {}),
                 ...(explicitLayer2 ? { explicitLayer2: true } : {}),
+                ...(explicitLayer2Category ? { explicitLayer2Category } : {}),
                 ...(hardOnly ? { hardOnly: true } : {}),
                 ...(clickRef ? { clickRef: true } : {}),
+                ...(g.foregroundDirect ? { foregroundDirect: true } : {}),
+                ...(stickyForeground ? { stickyForeground: true } : {}),
                 ...(dragRefs?.fromRef || dragRefs?.toRef ? { dragRefs } : {}),
             },
         });
@@ -6081,14 +8219,14 @@ class ComputerActuatorHandler {
                 ...(rootId ? { rootConversationId: rootId } : {}),
                 ...(cur?.bundleId ? { bundleId: cur.bundleId } : {}),
                 parked: true,
+                seq: cur?.seq ?? this.nextFgSessionSeq(),
             });
         }
         this.foregroundActors.delete(run.actor.id);
         this.activeForegroundRuns.delete(run.actor.id);
         this.syncArm();
         this.pushState();
-        this.log(`[ComputerActuator] parked ${run.actor.id}'s ${g.method} (${source} ${g.ruleId || '-'}, ${(0, parkedOps_1.confirmCategory)(g.category)}) for the user's confirmation` +
-            (g.crop ? '' : ` (no crop: ${g.cropReason || 'unreported'})`));
+        this.log(`[ComputerActuator] parked ${run.actor.id}'s ${g.method} (${source} ${g.ruleId || '-'}, ${(0, parkedOps_1.confirmCategory)(g.category)}) for the user's confirmation`);
         return op;
     }
     /** P0-1B: ComputerResult.confirmation of a parked op. */
@@ -6249,6 +8387,14 @@ class ComputerActuatorHandler {
                     return out;
                 }
                 const sub = (0, protobuf_1.clone)(computer_payload_pb_1.ComputerRequestSchema, op.payload.sub);
+                // If a sticky-promoted op parked before `Exit split`, takeover, or
+                // screen lock, drop the synthetic `sub.foreground` flag so approving it
+                // does not silently re-enter Stage Mode.
+                if (op.payload.stickyForeground === true &&
+                    sub.foreground &&
+                    this.stickyFgHeldFor(run) === undefined) {
+                    sub.foreground = false;
+                }
                 // The ladder's consented foreground step: tracked explicitly on the
                 // parked payload so a Layer-1 category override (e.g. delete/send) on
                 // the target element never skips restoreFront or teardown.
@@ -6273,9 +8419,25 @@ class ComputerActuatorHandler {
                 try {
                     o = await this.execute(sub, run, undefined, {
                         expectFingerprint: op.fingerprint,
+                        replayApproval: {
+                            approvedRuleId: op.receipt.source === 'layer2' ? '' : op.receipt.ruleId,
+                            approvedCategory: (0, parkedOps_1.confirmCategory)(op.receipt.category),
+                            approvedSource: op.receipt.source,
+                            approvedTier: (0, driver_1.normalizeConfirmTier)(op.receipt.tier),
+                            ...(op.payload.hardOnly === true &&
+                                op.payload.explicitLayer2 !== true
+                                ? { replayHardOnly: true }
+                                : {}),
+                        },
                         ...(fgStep ? { restoreFront: true } : {}),
-                        ...(cur ? { fgSession: cur.session } : {}),
+                        ...(cur && sub.foreground ? { fgSession: cur.session } : {}),
                         ...(op.payload.clickRef ? { clickRef: true } : {}),
+                        ...(op.payload.foregroundDirect && sub.foreground
+                            ? { foregroundDirect: true }
+                            : {}),
+                        ...(op.payload.stickyForeground && sub.foreground
+                            ? { stickyForeground: true }
+                            : {}),
                         ...(op.payload.dragRefs ? { dragRefs: op.payload.dragRefs } : {}),
                         ...(needsFgRefocus
                             ? {
@@ -6296,8 +8458,7 @@ class ComputerActuatorHandler {
                     o.result.results.length > 0 &&
                     o.result.results.every((r) => r.ok);
                 const policyBlocked = this.appPolicies().some((e) => e.policy === 'never' && e.bundleId.toLowerCase() === rLow);
-                if (allResultsOk &&
-                    this.enabled &&
+                const canRecordCarry = this.enabled &&
                     this.confirmationOn() &&
                     !policyBlocked &&
                     carryUnrevoked &&
@@ -6305,17 +8466,50 @@ class ComputerActuatorHandler {
                     op.streamGen === this.streamGen &&
                     !this.isStopped(run) &&
                     !this.isPaused(run) &&
-                    !this.isAbandoned(run)) {
+                    !this.isAbandoned(run);
+                const wasLockedForReceipt = op.payload.sub.lockedBundleIds.some((x) => x.trim().toLowerCase() === rLow);
+                if (allResultsOk && canRecordCarry) {
                     this.carryOver.record(actorId, run.streamGen, op.receipt, {
-                        canApprove: !op.receipt.secureField && Boolean(op.crop),
+                        canApprove: !op.receipt.secureField && op.canApprove,
                         foreground: Boolean(fgStep ||
                             op.payload.clickRef ||
                             op.payload.sub.foreground ||
                             run.fgUsed),
                         hardOnly: Boolean(op.payload.hardOnly),
-                        locked: op.payload.sub.lockedBundleIds.some((x) => x.trim().toLowerCase() === rLow),
+                        locked: wasLockedForReceipt,
                         explicitLayer2: Boolean(op.payload.explicitLayer2),
+                        ...(op.payload.explicitLayer2Category
+                            ? { explicitLayer2Category: op.payload.explicitLayer2Category }
+                            : {}),
                     });
+                }
+                else if (!allResultsOk &&
+                    canRecordCarry &&
+                    op.receipt.source === 'layer1' &&
+                    (0, parkedOps_1.isDialogConfirmRule)(op.receipt.ruleId)) {
+                    const rr0 = o.result.results[0];
+                    const u0 = rr0?.unsupported ?? o.result.unsupported;
+                    if ((0, parkedOps_1.isZeroActuationDialogRetryFailure)({
+                        ok: o.result.ok,
+                        anyResultOk: o.result.results.some((r) => r.ok),
+                        errorCode: rr0?.errorCode || o.result.errorCode,
+                        error: rr0?.error || o.result.error,
+                        hasForegroundStepFallback: u0?.fallback === computer_payload_pb_1.ComputerUnsupported_Fallback.FOREGROUND_STEP,
+                        unsupportedCode: u0?.code,
+                    })) {
+                        this.carryOver.recordDialogRetry(actorId, run.streamGen, op.receipt, {
+                            canApprove: !op.receipt.secureField && op.canApprove,
+                            hardOnly: Boolean(op.payload.hardOnly),
+                            locked: wasLockedForReceipt,
+                            explicitLayer2: Boolean(op.payload.explicitLayer2),
+                            ...(op.payload.explicitLayer2Category
+                                ? { explicitLayer2Category: op.payload.explicitLayer2Category }
+                                : {}),
+                        });
+                    }
+                    else {
+                        this.carryOver.clear(actorId);
+                    }
                 }
                 else {
                     this.carryOver.clear(actorId);
@@ -6681,10 +8875,36 @@ class ComputerActuatorHandler {
                 }
             }
         }
+        if (req.foreground &&
+            run &&
+            this.pendingFgRestores.size > 0 &&
+            !this.runInactiveOnStream(run)) {
+            await this.awaitPendingFgRestores();
+            if (this.isPaused(run)) {
+                const { code, text } = this.pausedResult(run);
+                fail(code, text);
+                return out;
+            }
+            if (this.isStopped(run)) {
+                const { code, text } = this.agentFenceResult(run);
+                fail(code, text);
+                return out;
+            }
+            if (this.isAbandoned(run)) {
+                fail('ACTION_FAILED', computerOps_1.ERR_TEXT.ABANDONED);
+                return out;
+            }
+        }
         // Accepted: the agent's mode (and takeover detection) follows it.
         this.followMode(req, run);
         this.noteAlwaysAppsUsed(sets);
         if (req.foreground && run && !this.runInactiveOnStream(run)) {
+            this.opts.fgStageSticky?.noteExplicitForeground?.({
+                rootConversationId: run.rootConversationId,
+                ...(req.lockedBundleIds.length === 1
+                    ? { bundleId: req.lockedBundleIds[0] }
+                    : {}),
+            });
             activeFg.actorId = run.actor.id;
             this.enterActiveForeground(activeFg.actorId);
         }
@@ -6733,11 +8953,26 @@ class ComputerActuatorHandler {
          * The ladder: the last op the surface refused with a structured
          * `unsupported`. It goes on the script's result however the script
          * ended (failed on it, caught it and went on, or failed on something
-         * else), except after a fence: the LS decides on it, and an op the
-         * script caught would otherwise vanish.
+         * else), except after a fence or when a caught `FOREGROUND_STEP`
+         * `gate_bg_unresolvable` is recovered/superseded: the LS decides on it,
+         * and a sticky refusal the script caught would otherwise vanish.
          */
         let lastRefusal;
         let lastRefusalFgDowngraded = false;
+        /** Terminal failed op code observed inside `mediator`'s `execute` hook. */
+        let lastOpErrorCode = '';
+        /** Last host-sent RPC reply error code (cleared on every new or ok RPC). */
+        let lastHostFailedCode = '';
+        let rpcSeq = 0;
+        let lastRefusalRpcSeq = 0;
+        let lastRefusalApp = '';
+        let lastOkApp = '';
+        const clearLastRefusal = () => {
+            lastRefusal = undefined;
+            lastRefusalFgDowngraded = false;
+            lastRefusalRpcSeq = 0;
+            lastRefusalApp = '';
+        };
         /**
          * Input since the script's last screenshot: settle before the next
          * capture (the script's own or the final frame).
@@ -6772,6 +9007,10 @@ class ComputerActuatorHandler {
                 return undefined;
             }
             bgBatch = undefined;
+            if (!discard) {
+                stickyPromotedAppLower = '';
+                stickyPromotedWindowId = 0;
+            }
             if (!bg?.flushBgPointerBatch) {
                 return undefined;
             }
@@ -6795,6 +9034,20 @@ class ComputerActuatorHandler {
                     // cached 15s Hub latch on plain `bgAmbiguous`.
                     const e1BatchFrozen = flushRes?.flushed === true &&
                         flushRes.occludedSourceFrozen === true;
+                    const verifiedCleanFlush = !e1BatchFrozen &&
+                        flushRes?.flushed !== false &&
+                        !flushRes?.bgAmbiguous &&
+                        !flushRes?.repeatSuppressed &&
+                        flushRes?.bgLanded !== false;
+                    if (verifiedCleanFlush) {
+                        if (run) {
+                            const okFlushApps = [cur.appId, cur.requestedApp].filter((x) => Boolean(x));
+                            this.clearBgEscalationStreaks(run.actor.id, okFlushApps);
+                        }
+                        if (isEscalatingGateBgUnsupported(lastRefusal)) {
+                            lastRefusal = undefined;
+                        }
+                    }
                     if (e1BatchFrozen ||
                         flushRes?.bgAmbiguous ||
                         flushRes?.repeatSuppressed) {
@@ -6810,8 +9063,7 @@ class ComputerActuatorHandler {
                         const decision = this.occludedFreezeFallback(frozenApp, req, flushSets, flushLocked, req.allowedBundleIds);
                         this.log(`[ComputerUse] bg_batch_flush occluded_source_frozen app=${frozenApp || '-'} win=${cur.windowId} decision=${decision}`);
                         if (decision === 'blocked') {
-                            lastRefusal = undefined;
-                            lastRefusalFgDowngraded = false;
+                            clearLastRefusal();
                             return {
                                 result: (0, protobuf_1.create)(computer_payload_pb_1.ComputerResultSchema, {
                                     ok: false,
@@ -6858,27 +9110,47 @@ class ComputerActuatorHandler {
                         flushResult.error = remapped.text;
                     }
                     else {
-                        flushResult.errorCode = exports.SCRIPT_NO_FRAME.has(err.code)
-                            ? err.code
-                            : err.reason || err.code;
-                        flushResult.error = (0, scriptMediator_1.stripInternalFreezeTags)(err.message);
-                        if (err.unsupported) {
-                            const fb = err.unsupported.fallback === 'FOREGROUND_STEP' &&
-                                !(this.foregroundStepAdvertised && req.confirmationSupported)
-                                ? 'ASK_USER'
-                                : err.unsupported.fallback;
+                        const flushApp = err.appId || cur.appId || cur.requestedApp || lastApp || '';
+                        const resolved = this.resolveEscalationUnsupported({
+                            err,
+                            actorId: run?.actor.id,
+                            appId: flushApp,
+                            executedInBg: !req.foreground,
+                            isReadOnly: false,
+                            isScript: true,
+                            confirmationSupported: req.confirmationSupported,
+                            blockedApps: sets.blocked,
+                            admissionSets: sets,
+                            req,
+                            trackStreak: !discard,
+                        });
+                        if (resolved.appBlocked) {
+                            flushResult.errorCode = 'APP_BLOCKED_BY_USER';
+                            flushResult.error = appAdmission_1.ADMISSION_TEXT.blocked(flushApp);
+                        }
+                        else {
+                            flushResult.errorCode = exports.SCRIPT_NO_FRAME.has(err.code)
+                                ? err.code
+                                : (resolved.errorCodeOverride ?? (err.reason || err.code));
+                            flushResult.error = (0, scriptMediator_1.stripInternalFreezeTags)(err.message);
+                        }
+                        if (resolved.unsupported) {
+                            const eu = resolved.unsupported;
                             flushResult.unsupported = (0, protobuf_1.create)(computer_payload_pb_1.ComputerUnsupportedSchema, {
-                                reason: computer_payload_pb_1.ComputerUnsupported_Reason[err.unsupported
-                                    .reason] ?? computer_payload_pb_1.ComputerUnsupported_Reason.REASON_UNSPECIFIED,
-                                fallback: computer_payload_pb_1.ComputerUnsupported_Fallback[fb] ?? computer_payload_pb_1.ComputerUnsupported_Fallback.UNSPECIFIED,
-                                code: (0, computerOps_1.truncateUtf8)(err.unsupported.code, 64),
-                                ref: (0, computerOps_1.truncateUtf8)(err.unsupported.ref, 64),
+                                reason: computer_payload_pb_1.ComputerUnsupported_Reason[eu.reason] ?? computer_payload_pb_1.ComputerUnsupported_Reason.REASON_UNSPECIFIED,
+                                fallback: computer_payload_pb_1.ComputerUnsupported_Fallback[eu.fallback] ?? computer_payload_pb_1.ComputerUnsupported_Fallback.UNSPECIFIED,
+                                code: (0, computerOps_1.truncateUtf8)(eu.code, 64),
+                                ref: (0, computerOps_1.truncateUtf8)(eu.ref, 64),
                             });
                             if (!discard) {
                                 lastRefusal = flushResult.unsupported;
                                 lastRefusalFgDowngraded = false;
+                                lastRefusalRpcSeq = rpcSeq;
+                                lastRefusalApp = (cur.appId || cur.requestedApp || lastApp)
+                                    .trim()
+                                    .toLowerCase();
                             }
-                            this.log(`[ComputerUse] bg_batch_flush unsupported reason=${err.unsupported.reason} fallback=${fb} code=${err.unsupported.code || '-'}`);
+                            this.log(`[ComputerUse] bg_batch_flush unsupported reason=${eu.reason} fallback=${eu.fallback} code=${eu.code || '-'}`);
                         }
                     }
                 }
@@ -6967,8 +9239,13 @@ class ComputerActuatorHandler {
         const one = async (a, meta, tailOpts) => {
             // If a `foreground: false` script preserved an active same-app FG lease
             // across read-only `axSnapshot` / `windowScreenshot`, flush it at 0ms
-            // before any mutating op or cross-app inspection runs.
-            if (run && !req.foreground && this.fgSessions.has(run.actor.id)) {
+            // before any unpromoted mutating op or cross-app inspection runs, while
+            // keeping active Sticky FG leases live across promoted sub-calls.
+            const isStickyFgSub = meta?.stickyForeground === true && !req.foreground;
+            if (run &&
+                !req.foreground &&
+                !isStickyFgSub &&
+                this.fgSessions.has(run.actor.id)) {
                 const curFg = this.fgSessions.get(run.actor.id);
                 let checkAction = a;
                 if (curFg?.bundleId &&
@@ -6995,11 +9272,24 @@ class ComputerActuatorHandler {
                     (a.type === computer_payload_pb_1.ComputerActionType.WAIT ||
                         this.isSameAppReadOnlyInspect([checkAction], curFg.bundleId, true));
                 if (!keepLease) {
+                    stickyPromotedAppLower = '';
+                    stickyPromotedWindowId = 0;
+                    const flushedSession = curFg?.session;
                     await this.flushFgSession(run.actor.id, true);
+                    if (flushedSession &&
+                        run.fgSession === flushedSession &&
+                        !this.fgSessions.has(run.actor.id)) {
+                        run.fgSession = undefined;
+                        run.fgUsed = false;
+                    }
                 }
             }
             const seqBefore = mediator.totalOps();
             const sub = (0, protobuf_1.clone)(computer_payload_pb_1.ComputerRequestSchema, req);
+            if (isStickyFgSub) {
+                sub.foreground = true;
+            }
+            sub.allowedBundleIds = [...scriptAllowed];
             sub.script = '';
             sub.actions = [a];
             sub.captureAfter = false;
@@ -7026,12 +9316,14 @@ class ComputerActuatorHandler {
                 ...(meta?.forceForeground !== undefined
                     ? { forceForeground: meta.forceForeground }
                     : {}),
+                ...(isStickyFgSub ? { stickyForeground: true } : {}),
                 ended: () => ended,
                 deferBgVerify: defer,
                 ...(tailOpts?.deliverAxDiff ? { deliverAxDiff: true } : {}),
                 ...(tailOpts?.axBaseWindowHint && tailOpts.axBaseWindowHint > 0
                     ? { axBaseWindowHint: tailOpts.axBaseWindowHint }
                     : {}),
+                ...(tailOpts?.trailing ? { trailing: true } : {}),
                 ...(meta?.fromRef || meta?.toRef
                     ? {
                         dragRefs: {
@@ -7063,9 +9355,21 @@ class ComputerActuatorHandler {
             }
             return o;
         };
+        const scriptAllowed = [...req.allowedBundleIds];
+        let stickyPromotedAppLower = '';
+        let stickyPromotedWindowId = 0;
+        const stickyFgEnabled = Boolean(run) &&
+            !req.readOnly &&
+            level >= computerOps_1.FOREGROUND_CONFINEMENT_VERSION &&
+            Boolean(this.opts.fgStageSticky);
         const mediator = new scriptMediator_1.ScriptRpcMediator({
-            allowedAppIds: req.allowedBundleIds,
+            allowedAppIds: scriptAllowed,
             foreground: req.foreground,
+            hardOnly: () => Boolean(req.hardConfirmationOnly &&
+                req.confirmationSupported &&
+                !req.readOnly &&
+                !req.parkedOp &&
+                this.confirmationOn()),
             contractVersion,
             hostOs: (0, intentMediator_1.hostOsFromVersion)(info.osVersion),
             backgroundKeys: () => bgKeysAllowed,
@@ -7077,9 +9381,137 @@ class ComputerActuatorHandler {
             backgroundOpenFile: () => bgOpenFileAllowed,
             axMenu: () => axMenuAllowed,
             resolveApp: bg?.resolveApp ? (app) => bg.resolveApp(app) : undefined,
+            ...(run
+                ? {
+                    lookupRefTarget: (ref) => this.lookupActorSnapTarget(run.actor.id, ref),
+                }
+                : {}),
             releaseForeground: run
-                ? () => this.releaseForeground(run.actor.id)
+                ? async () => {
+                    stickyPromotedAppLower = '';
+                    stickyPromotedWindowId = 0;
+                    return await this.releaseForeground(run.actor.id);
+                }
                 : undefined,
+            ...(stickyFgEnabled && run
+                ? {
+                    stickyFgCurrentBundle: () => this.stickyFgHeldFor(run)?.bundleId,
+                    stickyFgEligible: (appId) => !ended &&
+                        !this.isPaused(run) &&
+                        this.isStickyFgPromotable(appId, req, run),
+                    ensureStickyFgApp: async (appId, windowId) => {
+                        const fence = this.stickyFgFenceFor(run);
+                        if (fence) {
+                            return { promoted: false, fence };
+                        }
+                        if (ended || !this.isStickyFgPromotable(appId, req, run)) {
+                            return { promoted: false };
+                        }
+                        const normApp = appId.trim().toLowerCase();
+                        const normWin = typeof windowId === 'number' &&
+                            Number.isInteger(windowId) &&
+                            windowId > 0
+                            ? windowId
+                            : 0;
+                        const held = this.stickyFgHeldFor(run);
+                        if (!held) {
+                            return { promoted: false };
+                        }
+                        const curFg = this.fgSessions.get(run.actor.id);
+                        const hasLiveSameAppSession = !this.fgRestoreOn ||
+                            (curFg?.bundleId === normApp && !curFg.parked);
+                        const alreadyFocusedSameApp = held.activeTiled !== false &&
+                            held.bundleId.toLowerCase() === normApp &&
+                            hasLiveSameAppSession &&
+                            (stickyPromotedAppLower === normApp ||
+                                (curFg?.bundleId === normApp && !curFg.parked)) &&
+                            (normWin === 0 || normWin === stickyPromotedWindowId);
+                        if (alreadyFocusedSameApp) {
+                            if (!this.runInactiveOnStream(run)) {
+                                if (!activeFg.actorId && this.pendingFgRestores.size > 0) {
+                                    await this.awaitPendingFgRestores();
+                                    const postWaitFence = this.stickyFgFenceFor(run);
+                                    if (postWaitFence) {
+                                        stickyPromotedAppLower = '';
+                                        stickyPromotedWindowId = 0;
+                                        return { promoted: false, fence: postWaitFence };
+                                    }
+                                    const postWaitFg = this.fgSessions.get(run.actor.id);
+                                    const postWaitHeld = this.stickyFgHeldFor(run);
+                                    if (ended ||
+                                        !postWaitHeld ||
+                                        postWaitHeld.activeTiled === false ||
+                                        postWaitHeld.bundleId.toLowerCase() !== normApp ||
+                                        (this.fgRestoreOn &&
+                                            !(postWaitFg?.bundleId === normApp && !postWaitFg.parked)) ||
+                                        !this.isStickyFgPromotable(appId, req, run)) {
+                                        stickyPromotedAppLower = '';
+                                        stickyPromotedWindowId = 0;
+                                        return { promoted: false };
+                                    }
+                                }
+                                if (!this.runInactiveOnStream(run)) {
+                                    stickyPromotedAppLower = normApp;
+                                    this.foregroundActors.add(run.actor.id);
+                                    const row = this.agents.get(run.actor.id);
+                                    if (row && row.mode !== 'foreground') {
+                                        row.mode = 'foreground';
+                                    }
+                                    if (!activeFg.actorId) {
+                                        activeFg.actorId = run.actor.id;
+                                        this.syncArm();
+                                        this.enterActiveForeground(run.actor.id);
+                                    }
+                                }
+                            }
+                            else {
+                                stickyPromotedAppLower = normApp;
+                            }
+                            return { promoted: true, swapped: false, resolvedAppId: appId };
+                        }
+                        if (bgBatch) {
+                            const fl = await flushScriptBgBatch(false);
+                            if (fl && !fl.result.ok) {
+                                stickyPromotedAppLower = '';
+                                stickyPromotedWindowId = 0;
+                                return {
+                                    promoted: false,
+                                    fence: {
+                                        code: fl.result.errorCode || 'ACTION_FAILED',
+                                        message: fl.result.error || 'ACTION_FAILED',
+                                    },
+                                };
+                            }
+                        }
+                        const res = await this.swapAndFocusStickyStageApp({
+                            req,
+                            run,
+                            appId,
+                            ...(normWin > 0 ? { windowId: normWin } : {}),
+                            activeFg,
+                        });
+                        if (res.promoted) {
+                            stickyPromotedAppLower = res.resolvedAppId.trim().toLowerCase();
+                            stickyPromotedWindowId = normWin;
+                            if (!scriptAllowed.some((b) => b.toLowerCase() === stickyPromotedAppLower)) {
+                                scriptAllowed.push(res.resolvedAppId.trim());
+                            }
+                        }
+                        else {
+                            stickyPromotedAppLower = '';
+                            stickyPromotedWindowId = 0;
+                        }
+                        return {
+                            promoted: res.promoted,
+                            ...(res.swapped ? { swapped: true } : {}),
+                            ...(res.resolvedAppId
+                                ? { resolvedAppId: res.resolvedAppId }
+                                : {}),
+                            ...(res.fence ? { fence: res.fence } : {}),
+                        };
+                    },
+                }
+                : {}),
             windowShot: (app, windowId) => run ? this.windowShotOf(run.actor.id, app, windowId) : undefined,
             exec: async (a, meta) => {
                 const pendingBatch = bgBatch;
@@ -7147,6 +9579,9 @@ class ComputerActuatorHandler {
                         const appChanged = lastApp !== '' &&
                             candidateApp.toLowerCase() !== lastApp.toLowerCase();
                         lastApp = candidateApp;
+                        if (o.result.ok) {
+                            lastOkApp = candidateApp.trim().toLowerCase();
+                        }
                         if (appChanged) {
                             lastWindowId = 0;
                         }
@@ -7172,15 +9607,37 @@ class ComputerActuatorHandler {
                         lastWindowId = 0;
                     }
                 }
-                if (!o.result.ok && o.result.unsupported) {
-                    lastRefusal = o.result.unsupported;
-                    lastRefusalFgDowngraded = o.fgFallbackDowngraded === true;
+                if (!o.result.ok) {
+                    lastOpErrorCode = errCode;
+                    if (o.result.unsupported) {
+                        lastRefusal = o.result.unsupported;
+                        lastRefusalFgDowngraded = o.fgFallbackDowngraded === true;
+                        lastRefusalRpcSeq = rpcSeq;
+                        lastRefusalApp = (r0?.resolvedBundleId || a.app || lastApp)
+                            .trim()
+                            .toLowerCase();
+                    }
+                    else if (contractVersion === 2 ||
+                        isEscalatingGateBgUnsupported(lastRefusal) ||
+                        isScriptPolicyRefusalFence(o.result.errorCode) ||
+                        isScriptPolicyRefusalFence(rawErrCode) ||
+                        isScriptPolicyRefusalFence(errCode)) {
+                        // In v2, clear stale refusal when a later fallback step fails without
+                        // a structured refusal; in v1, clear caught escalating gate_bg and
+                        // policy/security/takeover refusal fences.
+                        clearLastRefusal();
+                    }
                 }
-                else if (contractVersion === 2) {
-                    // Clear stale refusal when a later fallback step succeeds or fails
-                    // without a structured refusal (legacy v1 preserves caught refusals).
-                    lastRefusal = undefined;
-                    lastRefusalFgDowngraded = false;
+                else {
+                    lastOpErrorCode = '';
+                    if (contractVersion === 2 ||
+                        (isEscalatingGateBgUnsupported(lastRefusal) &&
+                            !isReadOnlyBatchActionType(a.type) &&
+                            !o.bgMutationUnverified &&
+                            !o.result.results[0]?.bgAmbiguous &&
+                            !o.result.results[0]?.repeatSuppressed)) {
+                        clearLastRefusal();
+                    }
                 }
                 return o;
             },
@@ -7221,9 +9678,11 @@ class ComputerActuatorHandler {
                     }
                     : {}),
                 onRpc: async (method, params) => {
+                    rpcSeq += 1;
+                    lastHostFailedCode = '';
+                    lastOpErrorCode = '';
                     if (contractVersion === 2) {
-                        lastRefusal = undefined;
-                        lastRefusalFgDowngraded = false;
+                        clearLastRefusal();
                     }
                     if (fenced()) {
                         hostKillCode = 'USER_STOP';
@@ -7237,26 +9696,42 @@ class ComputerActuatorHandler {
                         };
                     }
                     const ans = await mediator.onRpc(method, params);
+                    if ('result' in ans) {
+                        lastOpErrorCode = '';
+                    }
+                    else {
+                        const rpcErrCode = 'kill' in ans ? ans.kill.code : ans.error.code;
+                        lastHostFailedCode = rpcErrCode;
+                        if (!lastOpErrorCode || !('kill' in ans)) {
+                            lastOpErrorCode = rpcErrCode;
+                        }
+                    }
                     if (contractVersion === 2) {
                         if ('result' in ans) {
-                            lastRefusal = undefined;
-                            lastRefusalFgDowngraded = false;
+                            clearLastRefusal();
                         }
                         else {
                             const ansCode = 'kill' in ans ? ans.kill.code : ans.error.code;
                             const nonFgKill = 'kill' in ans && ansCode !== 'NEEDS_FOREGROUND';
                             const suppressedFg = 'error' in ans &&
+                                !(0, driver_1.isCleanSkyLightFallbackCode)(lastRefusal?.code) &&
                                 (lastRefusal?.fallback ===
                                     computer_payload_pb_1.ComputerUnsupported_Fallback.FOREGROUND_STEP ||
                                     (lastRefusalFgDowngraded &&
                                         (mediator.lastFgSuppressed() ||
                                             ansCode === 'INVALID_ARGUMENT' ||
                                             ansCode === 'NO_WINDOW_SCREENSHOT')));
+                            const preserveSkyLightTerminalKill = (ansCode === 'TOO_MANY_CONSECUTIVE_ERRORS' ||
+                                ansCode === 'TARGET_CHANGED' ||
+                                ansCode === 'ACTION_FAILED') &&
+                                rpcSeq > 0 &&
+                                lastRefusalRpcSeq === rpcSeq &&
+                                (0, driver_1.isCleanSkyLightFallbackCode)(lastRefusal?.code);
                             if (suppressedFg ||
                                 ((nonFgKill || (0, intentMediator_1.isIntentHardStopCode)(ansCode)) &&
-                                    !keepSecureRefusal(ansCode))) {
-                                lastRefusal = undefined;
-                                lastRefusalFgDowngraded = false;
+                                    !keepSecureRefusal(ansCode) &&
+                                    !preserveSkyLightTerminalKill)) {
+                                clearLastRefusal();
                             }
                         }
                     }
@@ -7448,7 +9923,11 @@ class ComputerActuatorHandler {
             fail(flushCode, flushFail.result.error || 'ACTION_FAILED');
             result.unsupported =
                 flushFail.result.unsupported ??
-                    (exports.SCRIPT_NO_FRAME.has(flushCode) ? undefined : lastRefusal);
+                    (shouldSuppressScriptLastRefusal(flushCode) ||
+                        isEscalatingGateBgUnsupported(lastRefusal) ||
+                        (0, driver_1.hasSkyLightFallbackCodeHead)(lastRefusal?.code)
+                        ? undefined
+                        : lastRefusal);
             if (failedFlushBatch) {
                 let lastDrag;
                 for (let i = result.completedOps.length - 1; i >= 0; i--) {
@@ -7477,24 +9956,110 @@ class ComputerActuatorHandler {
             const n = Buffer.byteLength(outcome.valueJson, 'utf8');
             if (n > scriptMediator_1.SCRIPT_LIMITS.maxValueBytes) {
                 fail('SCRIPT_ERROR', `SCRIPT_ERROR: the return value is ${n} bytes as JSON (max ${scriptMediator_1.SCRIPT_LIMITS.maxValueBytes}); return less`);
+                result.unsupported =
+                    isEscalatingGateBgUnsupported(lastRefusal) ||
+                        (0, driver_1.hasSkyLightFallbackCodeHead)(lastRefusal?.code)
+                        ? undefined
+                        : lastRefusal;
             }
             else {
                 result.scriptValueJson = outcome.valueJson;
+                const staleOkSkyLightRefusal = (0, driver_1.hasSkyLightFallbackCodeHead)(lastRefusal?.code) &&
+                    (contractVersion === 2 ||
+                        rpcSeq === 0 ||
+                        lastRefusalRpcSeq !== rpcSeq ||
+                        !lastOpErrorCode ||
+                        (Boolean(lastRefusalApp) &&
+                            ((Boolean(lastApp) &&
+                                lastApp.trim().toLowerCase() !== lastRefusalApp) ||
+                                (Boolean(lastOkApp) && lastOkApp !== lastRefusalApp))));
+                result.unsupported =
+                    staleOkSkyLightRefusal || isEscalatingGateBgUnsupported(lastRefusal)
+                        ? undefined
+                        : lastRefusal;
             }
-            result.unsupported = lastRefusal;
         }
         else {
             const stack = outcome.stack
                 ? `\n${(0, computerOps_1.truncateUtf8)(outcome.stack, 2048)}`
                 : '';
             fail(outcomeCode, `${outcome.message}${stack}`);
+            const preserveSecureRefusal = keepSecureRefusal(outcomeCode) ||
+                (outcomeCode === 'SECURE_FIELD_REFUSED' &&
+                    lastRefusal?.reason === computer_payload_pb_1.ComputerUnsupported_Reason.SECURE_FIELD &&
+                    lastRefusal.fallback !==
+                        computer_payload_pb_1.ComputerUnsupported_Fallback.FOREGROUND_STEP);
+            const isTerminalUncaughtHostFailure = Boolean(lastOpErrorCode) &&
+                rpcSeq > 0 &&
+                lastRefusalRpcSeq === rpcSeq &&
+                (lastOpErrorCode === lastHostFailedCode ||
+                    (outcome.killed &&
+                        lastHostFailedCode === 'TOO_MANY_CONSECUTIVE_ERRORS')) &&
+                (outcomeCode === lastOpErrorCode ||
+                    (outcome.killed && outcomeCode === lastHostFailedCode)) &&
+                (outcome.killed || outcome.desktopCode === lastOpErrorCode);
+            const suppressStaleSkyLightRefusal = (0, driver_1.hasSkyLightFallbackCodeHead)(lastRefusal?.code) &&
+                !isTerminalUncaughtHostFailure;
             const suppressHardStopRefusal = contractVersion === 2 &&
                 (exports.SCRIPT_NO_FRAME.has(outcomeCode) ||
+                    outcomeCode === 'APP_NOT_ALLOWED' ||
                     (!keepSecureRefusal(outcomeCode) &&
-                        ((0, intentMediator_1.isIntentHardStopCode)(outcomeCode) ||
+                        (((0, intentMediator_1.isIntentHardStopCode)(outcomeCode) &&
+                            !((outcomeCode === 'TOO_MANY_CONSECUTIVE_ERRORS' ||
+                                outcomeCode === 'TARGET_CHANGED' ||
+                                outcomeCode === 'ACTION_FAILED') &&
+                                isTerminalUncaughtHostFailure &&
+                                (0, driver_1.isCleanSkyLightFallbackCode)(lastRefusal?.code))) ||
                             (outcomeCode !== 'NEEDS_FOREGROUND' &&
+                                !(isTerminalUncaughtHostFailure &&
+                                    (0, driver_1.isCleanSkyLightFallbackCode)(lastRefusal?.code)) &&
                                 (outcome.killed || !scriptMediator_1.CATCHABLE_CODES.has(outcomeCode))))));
-            result.unsupported = suppressHardStopRefusal ? undefined : lastRefusal;
+            const suppressCaughtGateBgRefusal = isEscalatingGateBgUnsupported(lastRefusal) &&
+                contractVersion !== 2 &&
+                (outcomeSpoofed ||
+                    !isUncaughtGateBgOutcome(outcome, lastHostFailedCode, lastOpErrorCode));
+            const preserveUncaughtGateBgRefusal = isEscalatingGateBgUnsupported(lastRefusal) &&
+                !outcomeSpoofed &&
+                isUncaughtGateBgOutcome(outcome, lastHostFailedCode, lastOpErrorCode);
+            const preserveTerminalAskRefusal = rpcSeq > 0 &&
+                lastRefusalRpcSeq === rpcSeq &&
+                !(0, driver_1.hasSkyLightFallbackCodeHead)(lastRefusal?.code) &&
+                (lastRefusal?.fallback === computer_payload_pb_1.ComputerUnsupported_Fallback.ASK_USER ||
+                    lastRefusal?.fallback ===
+                        computer_payload_pb_1.ComputerUnsupported_Fallback.WAIT_FOR_USER ||
+                    lastRefusal?.fallback === computer_payload_pb_1.ComputerUnsupported_Fallback.ALTERNATIVE) &&
+                (!isScriptPolicyRefusalFence(outcomeCode) ||
+                    (!outcomeSpoofed &&
+                        Boolean(lastOpErrorCode) &&
+                        outcomeCode === lastOpErrorCode &&
+                        lastOpErrorCode === lastHostFailedCode)) &&
+                outcomeCode !== 'SCRIPT_ERROR' &&
+                outcomeCode !== 'SCRIPT_TIMEOUT' &&
+                outcomeCode !== 'OP_BUDGET_EXCEEDED' &&
+                outcomeCode !== 'SCREENSHOT_BUDGET_EXCEEDED' &&
+                outcomeCode !== 'PROTOCOL_VIOLATION';
+            const preserveTerminalHostDesktopRefusal = outcomeCode === 'SCRIPT_ERROR' &&
+                !outcomeSpoofed &&
+                rpcSeq > 0 &&
+                lastRefusalRpcSeq === rpcSeq &&
+                !(0, driver_1.hasSkyLightFallbackCodeHead)(lastRefusal?.code) &&
+                Boolean(lastOpErrorCode) &&
+                lastOpErrorCode === lastHostFailedCode &&
+                outcome.desktopCode === lastOpErrorCode &&
+                (!isScriptPolicyRefusalFence(lastOpErrorCode) ||
+                    lastRefusal?.fallback === computer_payload_pb_1.ComputerUnsupported_Fallback.ASK_USER ||
+                    lastRefusal?.fallback === computer_payload_pb_1.ComputerUnsupported_Fallback.WAIT_FOR_USER);
+            result.unsupported =
+                suppressHardStopRefusal ||
+                    suppressStaleSkyLightRefusal ||
+                    suppressCaughtGateBgRefusal ||
+                    (!preserveSecureRefusal &&
+                        !preserveTerminalAskRefusal &&
+                        !preserveTerminalHostDesktopRefusal &&
+                        !preserveUncaughtGateBgRefusal &&
+                        shouldSuppressScriptLastRefusal(outcomeCode))
+                    ? undefined
+                    : lastRefusal;
         }
         // On BG scripts that ran zero app-targeted ops (e.g. pre-op JS errors),
         // seed the trailing target only when a single non-blocked, non-denied app
@@ -7544,7 +10109,7 @@ class ComputerActuatorHandler {
             ended = false; // the host's own final calls (not the script's)
             const runTrailing = async (action, tailOpts) => {
                 try {
-                    return await one(action, undefined, tailOpts);
+                    return await one(action, undefined, { ...tailOpts, trailing: true });
                 }
                 catch (err) {
                     const code = err instanceof driver_1.ComputerDriverError
@@ -7857,6 +10422,10 @@ class ComputerActuatorHandler {
     }
     /** The helper fence for `run`'s agent (all agents on a single surface). */
     fenceScript(run) {
+        if (run) {
+            run.actorAborted = true;
+        }
+        this.markPendingHeldStageTeardown(run?.actor.id);
         if (run && this.multi) {
             this.driver.abort({ actorId: run.actor.id });
         }
