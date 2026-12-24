@@ -24,11 +24,11 @@ Antigravity 深度汉化与高性能本地化补丁程序
 
 ---
 
-专为 **Google Antigravity v2.43.0+** 打造的高性能、非破坏性深度中文汉化补丁，由 **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)** 社区联合维护：
+专为 **Google Antigravity v2.43.1+** 打造的高性能、非破坏性深度中文汉化补丁，由 **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)** 社区联合维护：
 
 - **全链路深度覆盖**：`7,067` 条零重复词典 + `821` 组首词分桶动态规则（`736` 首词索引 + `85` 通配）+ 原生主进程补丁，完整适配 `v2.43.0` 重写版首次启动引导页、原生记忆、回复语言、通知角标配色、自定义扩展市场、本机桥接与配对设备、媒体/CSV/PDF 查看器、剪贴板权限弹窗、计算机操作、远程控制配对、原生音频听写、插件组合包自动更新、Token 费用摘要、`Add to Chat` 划词引用、MCP 商店组织白名单徽章及 `Settings Search` 中文联想；同步兼容官方 `chrome.i18n`（`enable-i18n`）`7,418` 条中文零误改共存。
 - **绝对物理免疫**：仅改写叶子 `TextNode`（`168 万次/秒` 基准吞吐、未命中长文 `4.24x` 加速、设置切页单周期 O(1) 祖先位图剪枝 `24.7x` 提速至 `5.88 ms`），对代码编辑器、10 类文件/目录选择器、CSV 表格视口、PDF 可选文本层、行内产物评论引用与正文、全屏设置项目/工作区面包屑、MCP 上下文胶囊、自定义扩展市场、音视频文件名/字幕、用户输入、AI 回复 Markdown 正文（精准放行内嵌官方控件）、侧栏与上下文提供方悬浮卡、协调器、命令/URL/Webview/LSP、模型原名与思考链零侵入。
-- **官方瘦身与强校验**：严格对齐官方瘦身打包规格（`v2.43.0` 正式包 `10.77 MiB` / `11,288,863` 字节，SHA-256 `0c76f60e9f4c237fe500024a6e91b2b664a15b08cf3f7ab7db9e1dd0ce31ac8a`，`212/212` `dist/*.js` 与 `378/378` 解包文件精确对齐），内置 `--auto-restore --fetch-remote` 显式云端拉取与 Windows/JS 双端原包防误判守卫、系统/环境变量代理 HTTP `CONNECT` 隧道、流式局部 ASAR 检测、补丁与脚本更新解耦、版本匹配防白屏门禁、双轨备份还原与 `94/94` 组三端 CI 回归守护。
+- **官方瘦身与强校验**：严格对齐官方瘦身打包规格（`v2.43.1` 正式包 `10.77 MiB` / `11,288,863` 字节，SHA-256 `6f9e6c9d64048d78cf6edfe68c66d2cc9d2f248bce48d08c0b5518efee603b4f`，`212/212` `dist/*.js` 与 `378/378` 解包文件精确对齐），内置 `--auto-restore --fetch-remote` 显式云端拉取与 Windows/JS 双端原包防误判守卫、系统/环境变量代理 HTTP `CONNECT` 隧道、流式局部 ASAR 检测、补丁与脚本更新解耦、版本匹配防白屏门禁、双轨备份还原与 `94/94` 组三端 CI 回归守护。
 
 > [下载最新 Release](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/releases/latest) · [快速安装](#快速安装指南) · [核心特性](#核心特性一览) · [社区讨论 (Discussions)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions) · [问题反馈 (Issues)](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues)
 
@@ -209,6 +209,7 @@ node localize.js --apply-only
 
 以下仅展示近期主要版本摘要；`v2.34.0` 及更早历史版本的完整更新记录与底层演进细节，请参阅 [CHANGELOG.md](CHANGELOG.md)（英文版见 [CHANGELOG.en.md](CHANGELOG.en.md)）：
 
+- **[v2.43.1](CHANGELOG.md#v2431-2026-12-24)** (2026-12-24)：零差异快速适配官方 `v2.43.1` 热修版（核验官方通过 `v7e`/`t7e` 修复了 #203 定位的老用户冷启动中文菜单竞态死锁，但 `enable-i18n` 仍处于服务端 Mendel 灰度阶段，未命中灰度的账户仍需社区补丁；除 `package.json` 升至 `2.43.1` 外，全部 `212/212` `dist/*.js`、`378/378` unpacked 与 `7,577` 条官方词库零差异，Fuses `101100011` 保持放行；`7,067` 词条、`821` 规则、`10.77 MiB`、94/94 ALL GREEN）。
 - **[v2.43.0](CHANGELOG.md#v2430-2026-12-23)** (2026-12-23)：全面适配官方 `v2.43.0`（核验官方 `zh-CN.json` 达 `97.90%` / `7,418/7,577` 但 `enable-i18n` 仍受服务端灰度门控，同步 `1,204` 条目含 `212/212` `dist/*.js`、`+1` `hubWindowSpace.js` 与 `378/378` unpacked，Fuses `101100011` 保持放行），整合 PR #194（`@mojingjing-git`）、PR #195（`@renayorha`）、PR #196（`@Violet-Evergarden1041`）与 PR #198/#199（`@zzj2004`），补齐重写版引导弹窗、原生记忆、回复语言、通知角标配色、自定义扩展市场、本机桥接、媒体/CSV/PDF 查看器与剪贴板授权弹窗，修复 4 类半译碰撞与 7 项媒体 `aria-label` 陷阱并全面加固 P0/P1 DOM 用户内容护盾及 Windows `.bat` 原包防误判校验（`7,067` 词条、`821` 规则、`10.77 MiB`、94/94 ALL GREEN）。
 - **[v2.42.0](CHANGELOG.md#v2420-2026-12-18)** (2026-12-18)：全面适配官方 `v2.42.0`（核验官方 30 语言包 / `zh-CN.json` 95.79% 但 `enable-i18n` 仍受门控，同步 `211/211` `dist/*.js` 与 `378/378` unpacked，0 跳过），覆盖计算机操作、远程控制配对、原生音频听写、插件组合包自动更新、暂停环境恢复与 Token 费用摘要，新增 9 项用户内容护盾并清零 5 类半译碰撞，整合 PR #183（`@jchen0102` 内置中文复测指南）、PR #186 & PR #187（`@zzj2004` 自动恢复原包拦截、空属性代码区/WSL 发行版保护与无障碍补全）及 PR #192（`@renayorha` 自动化日期/Command-ID 原生菜单与用户命名保护）（`6,887` 词条、`815` 规则、`10.25 MiB`、92/92 ALL GREEN）。
 - **[v2.41.2](CHANGELOG.md#v2412-2026-12-17)** (2026-12-17)：同步适配官方 `v2.41.2`（核验官方 `enable-i18n` 仍未开放语言切换入口，主进程 `202/202` 与 `378/378` unpacked 精确对齐、0 跳过），整合 PR #176（`@renayorha`，侧栏相对时间/表格弹窗/自动化文案与自定义名称保护）、Issue #178 设置页切换 `24.7x` 性能优化（单周期 O(1) 祖先位图剪枝、零 `querySelector`、`requestIdleCallback` 路由防抖，增量切换 `144.97 -> 5.88 ms`）、PR #179 & PR #180（`@jchen0102`，macOS 免改包失败防误杀会话 + 可选原生一键中文启动器 `Antigravity 中文版.app`），并补齐侧栏 `· This computer -> · 本机` 放行、顶栏内置 `Apps -> 应用` 及剩余原生 UI 词条（`6,742` 词条、`808` 规则、`9.59 MiB`、92/92 全绿）。
@@ -245,7 +246,7 @@ node localize.js --now
 > 覆盖前请确认 Antigravity 已完全退出，否则文件可能被占用而复制失败；同时建议保留一份 `app.asar.bak`，以便下次重新汉化。
 
 ### Q4: 源码包中自带的 app.asar.ready 会导致仓库体积无限膨胀吗？
-不会。终端用户下载的 Release 资产包或网页 "Download ZIP" 仅包含单版本快照（`v2.43.0` 约 `10.77 MiB`），零历史冗余包。对于通过 `git clone` 参与贡献的开发者，推荐使用浅克隆（Shallow Clone）：
+不会。终端用户下载的 Release 资产包或网页 "Download ZIP" 仅包含单版本快照（`v2.43.1` 约 `10.77 MiB`），零历史冗余包。对于通过 `git clone` 参与贡献的开发者，推荐使用浅克隆（Shallow Clone）：
 ```bash
 git clone --depth=1 https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization.git
 ```

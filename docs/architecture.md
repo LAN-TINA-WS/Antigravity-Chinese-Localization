@@ -184,13 +184,13 @@ npm test
 
 构建命令从仓库的 `extracted/` 重新应用汉化，使用与控制中心相同的固定版本 ASAR 工具和外置目录规则，在版本校验通过后替换 `app.asar.ready`。提交时将变更的 `extracted/` 文件和 `app.asar.ready` 一并提交。此流程只操作仓库目录。
 
-### 1. 官方基准瘦身原理（v2.12.0 基线 4.53 MB / v2.33.0 约 6.23 MB / v2.34.0 约 7.40 MiB / v2.35.0 约 7.56 MiB / v2.35.1 约 7.60 MiB / v2.35.2 约 7.61 MiB / v2.36.0 约 7.75 MiB / v2.37.0 约 7.89 MiB / v2.38.0 约 8.51 MiB / v2.38.0.1 约 8.56 MiB / v2.39.0 约 8.84 MiB / v2.40.0 约 9.28 MiB / v2.41.1 & v2.41.2 约 9.59 MiB / v2.42.0 约 10.25 MiB / v2.43.0 约 10.77 MiB）
+### 1. 官方基准瘦身原理（v2.12.0 基线 4.53 MB / v2.33.0 约 6.23 MB / v2.34.0 约 7.40 MiB / v2.35.0 约 7.56 MiB / v2.35.1 约 7.60 MiB / v2.35.2 约 7.61 MiB / v2.36.0 约 7.75 MiB / v2.37.0 约 7.89 MiB / v2.38.0 约 8.51 MiB / v2.38.0.1 约 8.56 MiB / v2.39.0 约 8.84 MiB / v2.40.0 约 9.28 MiB / v2.41.1 & v2.41.2 约 9.59 MiB / v2.42.0 约 10.25 MiB / v2.43.0 & v2.43.1 约 10.77 MiB）
 官方 Antigravity 在打包时将 `chrome-devtools-mcp` 等原生依赖模块及 Windows 多分辨率 `icon.ico` 存放在 `resources/app.asar.unpacked/` 中。若重新打包时不加过滤，打包工具会将外置文件冗余压缩进 `app.asar` 导致体积大幅膨胀至 21MB+。  
 本项目在重打包命令中严谨注入（PR #170 补齐 `chrome-devtools-mcp` 根目录 `LICENSE` 与 `package.json`，达成 `378/378` 精确对齐）：
 ```bash
 npx --yes @electron/asar@3.2.18 pack "<extract_dir>" "<output_asar>" --unpack-dir "**/chrome-devtools-mcp{,/**}" --unpack "icon.ico"
 ```
-保持外置目录解耦，使输出的 `app.asar` 物理体积严格对齐各版本的官方原生轻量基准（v2.12.0 基线 4.53 MB，v2.33.0 约 6.23 MB，v2.34.0 约 7.40 MiB，v2.35.0 约 7.56 MiB，v2.35.1 约 7.60 MiB，v2.35.2 约 7.61 MiB，v2.36.0 约 7.75 MiB，v2.37.0 约 7.89 MiB，v2.38.0 约 8.51 MiB，v2.38.0.1 约 8.56 MiB，v2.39.0 约 `8.84 MiB`，v2.40.0 约 `9.28 MiB`，v2.41.1 / v2.41.2 约 `9.59 MiB`，v2.42.0 约 `10.25 MiB`，v2.43.0 约 `10.77 MiB` / `11,288,863` 字节，含 `212/212` `dist/*.js` 与 `378/378` unpacked）。同时前端词典与运行时引擎已解耦为 `src/dictionary.js`、`src/dom-translator.js` 与 `src/build-injection.js` 模块化架构，杜绝单文件模板字符串转义腐蚀。
+保持外置目录解耦，使输出的 `app.asar` 物理体积严格对齐各版本的官方原生轻量基准（v2.12.0 基线 4.53 MB，v2.33.0 约 6.23 MB，v2.34.0 约 7.40 MiB，v2.35.0 约 7.56 MiB，v2.35.1 约 7.60 MiB，v2.35.2 约 7.61 MiB，v2.36.0 约 7.75 MiB，v2.37.0 约 7.89 MiB，v2.38.0 约 8.51 MiB，v2.38.0.1 约 8.56 MiB，v2.39.0 约 `8.84 MiB`，v2.40.0 约 `9.28 MiB`，v2.41.1 / v2.41.2 约 `9.59 MiB`，v2.42.0 约 `10.25 MiB`，v2.43.0 / v2.43.1 约 `10.77 MiB` / `11,288,863` 字节，含 `212/212` `dist/*.js` 与 `378/378` unpacked）。同时前端词典与运行时引擎已解耦为 `src/dictionary.js`、`src/dom-translator.js` 与 `src/build-injection.js` 模块化架构，杜绝单文件模板字符串转义腐蚀。
 
 ### 2. `injectOrUpdate` 平滑升级与按文件批处理 I/O (PR #139)
 - **无损截断更新**：摒弃检测到标记即跳过的旧版逻辑，采用正确定位与截断技术，确保全新安装或跨版本热升级均能无损刷入最新引擎与词库规则：
@@ -213,7 +213,7 @@ npx --yes @electron/asar@3.2.18 pack "<extract_dir>" "<output_asar>" --unpack-di
 
 ### 2. 影响范围清晰界定
 - **终端用户（完全不受影响）**：
-  1. 通过 GitHub Releases 页面下载 `app.asar` 或 `default.zip` 的用户：仅包含当前版本纯净文件，不含 Git 历史，体积恒定为单版本快照（`v2.43.0` 约 `10.77 MiB`）；
+  1. 通过 GitHub Releases 页面下载 `app.asar` 或 `default.zip` 的用户：仅包含当前版本纯净文件，不含 Git 历史，体积恒定为单版本快照（`v2.43.1` 约 `10.77 MiB`）；
   2. 通过 GitHub 网页点击 "Download ZIP" 下载源码的用户：GitHub 动态打包当前分支的快照（Snapshot），不含 `.git` 目录，体积恒定为单版本快照大小；
   3. 本地安装与更新目录：工作区始终只保留最新一份物理文件，不产生历史冗余。
 - **开发者与源码克隆者（受历史累加影响）**：

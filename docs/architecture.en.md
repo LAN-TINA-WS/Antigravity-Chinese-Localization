@@ -182,12 +182,12 @@ npm test
 
 This rebuild script reapplies translations to `extracted/`, packs with the pinned `@electron/asar` version and `--unpack-dir` exclusion rules, validates the resulting archive version, and atomically replaces `app.asar.ready`. Commit the updated `extracted/` files together with `app.asar.ready`. This workflow touches only the repository workspace.
 
-### 1. Official Slim Size Guarantee (4.53 MB on v2.12.0 / ~6.23 MB on v2.33.0 / ~7.40 MiB on v2.34.0 / ~7.56 MiB on v2.35.0 / ~7.60 MiB on v2.35.1 / ~7.61 MiB on v2.35.2 / ~7.75 MiB on v2.36.0 / ~7.89 MiB on v2.37.0 / ~8.51 MiB on v2.38.0 / ~8.56 MiB on v2.38.0.1 / 8.84 MiB on v2.39.0 / ~9.28 MiB on v2.40.0 / ~9.59 MiB on v2.41.1 & v2.41.2 / ~10.25 MiB on v2.42.0 / ~10.77 MiB on v2.43.0)
+### 1. Official Slim Size Guarantee (4.53 MB on v2.12.0 / ~6.23 MB on v2.33.0 / ~7.40 MiB on v2.34.0 / ~7.56 MiB on v2.35.0 / ~7.60 MiB on v2.35.1 / ~7.61 MiB on v2.35.2 / ~7.75 MiB on v2.36.0 / ~7.89 MiB on v2.37.0 / ~8.51 MiB on v2.38.0 / ~8.56 MiB on v2.38.0.1 / 8.84 MiB on v2.39.0 / ~9.28 MiB on v2.40.0 / ~9.59 MiB on v2.41.1 & v2.41.2 / ~10.25 MiB on v2.42.0 / ~10.77 MiB on v2.43.0 & v2.43.1)
 Native modules like `chrome-devtools-mcp` and Windows multi-DPI `icon.ico` reside in `resources/app.asar.unpacked/`. Packing rules must explicitly decouple them (PR #170 preserves root `LICENSE` and `package.json` for exact `378/378` unpacked parity):
 ```bash
 npx --yes @electron/asar@3.2.18 pack "<extract_dir>" "<output_asar>" --unpack-dir "**/chrome-devtools-mcp{,/**}" --unpack "icon.ico"
 ```
-This prevents 21MB+ bundle bloat and keeps `app.asar` strictly aligned with each upstream version's official distribution size (4.53 MB on v2.12.0, ~6.23 MB on v2.33.0, ~7.40 MiB on v2.34.0, ~7.56 MiB on v2.35.0, ~7.60 MiB on v2.35.1, ~7.61 MiB on v2.35.2, ~7.75 MiB on v2.36.0, ~7.89 MiB on v2.37.0, ~8.51 MiB on v2.38.0, ~8.56 MiB on v2.38.0.1, `8.84 MiB` on `v2.39.0`, `~9.28 MiB` on `v2.40.0`, `~9.59 MiB` on `v2.41.1` / `v2.41.2`, `~10.25 MiB` on `v2.42.0`, and `~10.77 MiB` / `11,288,863` bytes on `v2.43.0` with `212/212` `dist/*.js` and `378/378` unpacked parity). In addition, the dictionary and DOM runtime engine are modularized under `src/dictionary.js`, `src/dom-translator.js`, and `src/build-injection.js` to eliminate backtick template-escaping bugs.
+This prevents 21MB+ bundle bloat and keeps `app.asar` strictly aligned with each upstream version's official distribution size (4.53 MB on v2.12.0, ~6.23 MB on v2.33.0, ~7.40 MiB on v2.34.0, ~7.56 MiB on v2.35.0, ~7.60 MiB on v2.35.1, ~7.61 MiB on v2.35.2, ~7.75 MiB on v2.36.0, ~7.89 MiB on v2.37.0, ~8.51 MiB on v2.38.0, ~8.56 MiB on v2.38.0.1, `8.84 MiB` on `v2.39.0`, `~9.28 MiB` on `v2.40.0`, `~9.59 MiB` on `v2.41.1` / `v2.41.2`, `~10.25 MiB` on `v2.42.0`, and `~10.77 MiB` / `11,288,863` bytes on `v2.43.0` / `v2.43.1` with `212/212` `dist/*.js` and `378/378` unpacked parity). In addition, the dictionary and DOM runtime engine are modularized under `src/dictionary.js`, `src/dom-translator.js`, and `src/build-injection.js` to eliminate backtick template-escaping bugs.
 
 ### 2. `injectOrUpdate` Seamless Upgrades & Batched Injection I/O (PR #139)
 - **Clean Payload Replacement**: Truncates legacy injection blocks cleanly and writes the updated engine payload, ensuring smooth upgrades without manual cleanups.
@@ -204,7 +204,7 @@ To give end users a seamless out-of-the-box experience without build toolchain p
 
 ### 2. Scope of Impact
 - **End Users (Completely Unaffected)**:
-  1. Users downloading release assets (`app.asar` / `default.zip`) receive clean snapshots with zero Git history (`~10.77 MiB` on `v2.43.0`);
+  1. Users downloading release assets (`app.asar` / `default.zip`) receive clean snapshots with zero Git history (`~10.77 MiB` on `v2.43.1`);
   2. Users clicking "Download ZIP" on GitHub download branch snapshots with no `.git` metadata;
   3. Local installation directories maintain only the single active file.
 - **Developers & Full Clones (Historical Accumulation)**:

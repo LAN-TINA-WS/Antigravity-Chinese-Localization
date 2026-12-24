@@ -4,6 +4,20 @@
 
 ---
 
+<a id="v2431-2026-12-24"></a>
+## v2.43.1 (2026-12-24) — 零差异快速适配官方 2.43.1 热修版，核验官方冷启动语言菜单死锁修复（关联 #203/#204/#205）
+
+### 1. 官方 v2.43.1 拆包核验与冷启动竞态修复确认
+- **官方热修核验**：实测拆包官方 `v2.43.1` `language_server.exe` 内嵌前端 `main.js`（增量 `+1,189` 字节），确认 Google 官方已按发布说明（`Restores the Language setting in Appearance for returning signed-in users.`）将 `v2.43.0` 中的冷启动 `V6e` 死锁重写为 `v7e` / `t7e`（无论 `qa` 状态如何均放行 `setEnabled(true)`，仅抑制自动切语言闪烁），修复了 #203 所定位的竞态死锁。
+- **灰度状态核验**：`customFlag: "enable-i18n"` 仍受服务端 Mendel 灰度实验控制；已进入灰度的账户升级 `v2.43.1` 后现可正常显示官方语言菜单，但尚未进入灰度的账户升级后仍为默认英文界面，可直接使用本版社区汉化补丁无缝衔接。
+- **全量零差异同步**：逐文件比对官方 `v2.43.1` `app.asar` 全部 `1,204` 个条目（`826` 个打包文件 + `378/378` `app.asar.unpacked`）与内嵌 `i18n/`——除 `package.json` 版本号由 `2.43.0` 升至 `2.43.1` 外，全部 `212/212` `dist/*.js` 主进程模块、`7,577` 条 `en.json` / `zh-CN.json`、`1,830` 个 `data-testid` 与 Electron Fuses（`101100011`）均与 `v2.43.0` 完全一致（0 增删改）。
+
+### 2. 打包规格与全量回归验收
+- **版本元数据与预制包同步**：同步更新 `package.json`、`extracted/package.json`、`localize.js`（`CURRENT_VERSION` / `RELEASE_VERSION`）与控制中心 `index.html` 至 `2.43.1`；静态词典保持 **`7,067` 键（`0` 重复、`0` 大小写冲突）**，`coreWords` **`118` 词**，`DYNAMIC_RULES` **`821` 组（`736` 首词索引 + `85` 通配）**，对官方 `zh-CN.json` 全部 `7,418` 条中文持续保持 **0 误改**。
+- **精简包体与测试验收**：重打包 `app.asar.ready` 体积 **`11,288,863` 字节（`10.77 MiB`）**（SHA-256：`6f9e6c9d64048d78cf6edfe68c66d2cc9d2f248bce48d08c0b5518efee603b4f`，`212/212` `dist/*.js` + `378/378` unpacked 精确对齐），全工程 **94/94 组 TDD 测试套件 100% ALL GREEN**。
+
+---
+
 <a id="v2430-2026-12-23"></a>
 ## v2.43.0 (2026-12-23) — 全面适配官方 2.43.0 大版本：全新引导页、原生记忆、回复语言、自定义扩展市场、媒体/CSV/PDF 查看器与 P0/P1 用户内容护盾（整合 PR #194 `@mojingjing-git`、PR #195 `@renayorha`、PR #196 `@Violet-Evergarden1041`、PR #198 & PR #199 `@zzj2004`）
 

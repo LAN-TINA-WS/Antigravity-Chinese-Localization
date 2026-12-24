@@ -4,6 +4,20 @@ This document tracks all version releases, core architecture adaptations, and fe
 
 ---
 
+<a id="v2431-2026-12-24"></a>
+## v2.43.1 (2026-12-24) — Zero-Delta Official v2.43.1 Hotfix Adaptation & Upstream Cold-Start Language Deadlock Fix Verification (Refs #203/#204/#205)
+
+### 1. Official v2.43.1 Audit & Cold-Start Deadlock Fix Verification
+- **Upstream Hotfix Audit**: Inspected official `v2.43.1` `language_server.exe` embedded `main.js` (`+1,189` bytes): confirmed Google's single patch fix (`Restores the Language setting in Appearance for returning signed-in users.`) refactors `v2.43.0`'s deadlocking `V6e` callback into `v7e` / `t7e` so `setEnabled(true)` is no longer trapped behind signed-out/onboarding transitions (#203).
+- **Staged Rollout Status**: `customFlag: "enable-i18n"` remains behind server-side Mendel staged rollout — accounts already in the experiment cohort now see the official Language menu immediately on `v2.43.1`, while non-bucketed accounts still default to English and remain fully supported by this patch.
+- **Exact Zero-Delta Sync**: Verified all `1,204` entries in official `v2.43.1` (`826` packed + `378/378` `app.asar.unpacked`) and embedded `i18n/` — apart from `package.json` bumping `2.43.0 -> 2.43.1`, all `212/212` `dist/*.js` modules, `7,577` `en.json` / `zh-CN.json` strings, `1,830` `data-testid`s, and Electron Fuses (`101100011`) are byte-identical to `v2.43.0` (`+0/-0/~0`).
+
+### 2. Packaging & Full Regression Verification
+- **Version Parity & Ready Archive**: Bumped `package.json`, `extracted/package.json`, `localize.js` (`CURRENT_VERSION` / `RELEASE_VERSION`), and Control Center `index.html` to `2.43.1`; retains all **`7,067` static keys (`0` duplicates, `0` case conflicts)**, **`118` `coreWords`**, **`821` `DYNAMIC_RULES` (`736` prefix-indexed + `85` wildcards)**, and **0 regressions** across all `7,418` official `zh-CN.json` CJK entries.
+- **Slim Spec & TDD Gate**: Rebuilt `app.asar.ready` at **`11,288,863` bytes (`10.77 MiB`)** (SHA-256: `6f9e6c9d64048d78cf6edfe68c66d2cc9d2f248bce48d08c0b5518efee603b4f`, `212/212` `dist/*.js` + `378/378` unpacked aligned), with **94/94 TDD suites 100% ALL GREEN**.
+
+---
+
 <a id="v2430-2026-12-23"></a>
 ## v2.43.0 (2026-12-23) — Full Official v2.43.0 Adaptation: Rewritten Onboarding Modal, Native Memory, Response Language, Custom Marketplaces, Media/CSV/PDF Viewers & P0/P1 User-Content Shields (PR #194 `@mojingjing-git`, PR #195 `@renayorha`, PR #196 `@Violet-Evergarden1041`, PR #198 & PR #199 `@zzj2004`)
 
