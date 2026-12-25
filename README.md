@@ -276,11 +276,11 @@ git clone --depth=1 https://github.com/antigravity-cn-community/Antigravity-Chin
 
 ---
 
-## 6,000+ Stars 六千星里程碑与 Star 增长趋势
+## 8,000+ Stars 八千星毕业里程碑与 Star 增长趋势
 
-> **2026 年 12 月 10 日 16:52（北京时间）**：项目正式突破 **6,000 Stars**（当前 `6,200+` Stars / `318K+` 累计下载）新里程碑！自 2026-05-25 第 1 颗星起航、11 月 16 日突破千星并迁入开源社区组织 **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)** 联合运营后，先后跨越 2K（8.8 天）、3K（45.7 小时）、4K（3.25 天）、5K（5.82 天），随后仅用 **3.96 天（94.9 小时）** 再涨 +1,000 星正式站上 6K 新高度，累计下载同步突破 31.8 万次。感谢每一位点星、提 PR 与反馈问题的社区伙伴，欢迎前往 [Discussions 社区讨论区](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions) 参与交流。
+> **2026 年 12 月 23 日 21:16（北京时间）**：项目正式突破 **8,000 Stars**，并在两天后的 **2026 年 12 月 25 日圣诞节** 随着 Google Antigravity 官方 30 种原生界面语言全量上线，以 **`8,157` Stars / `551K+` 累计下载 / 47 个版本** 圆满完成历史使命！自 2026-05-25 第 1 颗星起航、11 月 16 日突破千星并迁入开源社区组织 **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)** 联合运营后，社区一路跨越 2K（8.67 天）、3K（46.5 小时）、4K（3.88 天）、5K（5.97 天）、6K（3.78 天）、7K（5.49 天），最终历时 **7.20 天（172.9 小时）** 站上 8K 毕业新高度。感谢每一位点星、提 PR 与反馈问题的社区伙伴，归档前欢迎前往 [#208 毕业打卡楼](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/208) 或 [Discussions 社区讨论区](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions) 留下纪念！
 
-![Antigravity-Chinese-Localization 6,000+ Stars 六千星里程碑历史增长曲线](docs/star_history_light.png)
+![Antigravity-Chinese-Localization 8,000+ Stars 八千星毕业里程碑历史增长曲线](docs/star_history_light.png)
 
 > 矢量图表存档：[docs/star_history_light.svg](docs/star_history_light.svg) · 全量时间戳数据：[docs/stargazers.json](docs/stargazers.json)
 
@@ -291,7 +291,7 @@ git clone --depth=1 https://github.com/antigravity-cn-community/Antigravity-Chin
 | 贡献者 | 角色与主要贡献 |
 | :--- | :--- |
 | [liominsb](https://github.com/liominsb) | 原项目创作者，搭建 Electron asar 注入与 Web 控制中心基础架构，推动社区组织联合运营，贡献 Material 3 控制中心重构、GitHub API 限流降级、二态跟随系统主题、10 类文件/目录名全界面防误译保护，以及控制中心补丁/脚本更新分离与 UI 状态一致性修复（PR #136/#137/#143/#144/#153） |
-| [LAN-TINA-WS](https://github.com/LAN-TINA-WS) | 组织化联合维护者，2.12.0+ 深度重构、算力与 DOM 调度飞跃优化（168万次/秒）、`src/` 模块化安全加固、全量词库扩充及 2.36.0+ 持续适配 |
+| [LAN-TINA-WS](https://github.com/LAN-TINA-WS) | 组织化联合维护者，主导 `v2.12.0`–`v2.43.1` 全部 45 个正式版本深度重构与持续适配发布、算力与 DOM 调度飞跃优化（168 万次/秒）、`src/` 模块化安全加固、全量词库扩充及 #203 官方冷启动竞态死锁技术通告 |
 | [Justin-Mai](https://github.com/Justin-Mai) | 2.0 汉化控制中心架构升级、多用户/自定义路径、心跳自愈与防劫持、`v2.35.1` / `v2.35.2` / `v2.36.0` / `v2.40.1` Web UI 漏译与半译规则补齐、AI 对话正文 Markdown 物理隔离、额度耗尽新句式规则，以及 ASAR 流式局部检测、批处理注入 I/O、翻译引擎动态规则首词分桶与控制中心增量日志轮询优化（PR #82/#90/#96/#107/#139/#169） |
 | [songxitao](https://github.com/songxitao) | 2.10.0+ 深度适配、三层 DOM 物理隔离防护、Markdown 与代码区防污染、全套 TDD 自动化测试套件构建 |
 | [angel12538](https://github.com/angel12538) | 首页动态问候语、第三方模型公告与下线日期规则、权限审批标题全家族、AI 点数/配额提示、智能体错误卡片组合句及首次启动引导与账户停用页补齐（PR #74/#77/#79/#86/#132） |

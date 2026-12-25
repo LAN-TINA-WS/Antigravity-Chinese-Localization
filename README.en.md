@@ -274,11 +274,11 @@ For complete architectural details on binary trade-offs, history pruning, and dy
 
 ---
 
-## 6,000+ Stars Milestone & Growth History
+## 8,000+ Stars Graduation Milestone & Growth History
 
-> **December 10, 2026 at 16:52 CST**: This project officially crossed **6,000 Stars** (`6,200+` Stars / `318K+` total downloads)! After reaching 1,000 Stars on Nov 16, 2026 and transitioning to **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)**, the community crossed 2K (8.8 days), 3K (45.7 hours), 4K (3.25 days), 5K (5.82 days), and then surged past 6,000 Stars in just **3.96 days (94.9 hours)** while surpassing 318K cumulative downloads. Huge thanks to every contributor and stargazer — join the conversation in [GitHub Discussions](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions).
+> **December 23, 2026 at 21:16 CST**: This project officially crossed **8,000 Stars**, and two days later on **Christmas Day (December 25, 2026)** gracefully graduated with **`8,157` Stars / `551K+` cumulative downloads / 47 releases** as Google Antigravity rolled out native support for 30 UI languages! After launching on May 25, 2026 and transitioning to **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)** at 1,000 Stars on Nov 16, the community crossed 2K (8.67 days), 3K (46.5 hours), 4K (3.88 days), 5K (5.97 days), 6K (3.78 days), 7K (5.49 days), and reached 8,000 Stars in **7.20 days (172.9 hours)**. Huge thanks to every contributor and stargazer — feel free to sign our graduation guestbook in [#208](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/208) or join [GitHub Discussions](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions) before archival on December 31, 2026.
 
-![Antigravity-Chinese-Localization 6,000+ Stars Milestone Growth Curve](docs/star_history_light.png)
+![Antigravity-Chinese-Localization 8,000+ Stars Graduation Milestone Growth Curve](docs/star_history_light.png)
 
 > Vector chart archive: [docs/star_history_light.svg](docs/star_history_light.svg) · Full timestamp dataset: [docs/stargazers.json](docs/stargazers.json)
 
@@ -289,7 +289,7 @@ For complete architectural details on binary trade-offs, history pruning, and dy
 | Contributor | Role & Contributions |
 | :--- | :--- |
 | [liominsb](https://github.com/liominsb) | Original project creator, built the Electron asar injection & Web dashboard architecture, initiated community governance, and delivered Material 3 Control Center, GitHub API fallback, non-persistent OS-following theme, 10-surface file/directory protection, plus patch/script update decoupling & Control Center UI state consistency fixes (PR #136/#137/#143/#144/#153) |
-| [LAN-TINA-WS](https://github.com/LAN-TINA-WS) | Community co-maintainer, v2.12.0+ deep refactoring, 1.68M QPS engine optimization, `src/` modular security hardening, comprehensive dictionary expansion, and ongoing v2.36.0+ maintenance |
+| [LAN-TINA-WS](https://github.com/LAN-TINA-WS) | Community co-maintainer, led deep refactoring and all 45 stable releases from `v2.12.0` through `v2.43.1`, 1.68M QPS engine optimization, `src/` modular security hardening, comprehensive dictionary expansion, and the #203 upstream cold-start i18n deadlock analysis |
 | [Justin-Mai](https://github.com/Justin-Mai) | 2.0 Web dashboard architecture upgrade, multi-user/custom path support, heartbeat self-healing, `v2.35.1` / `v2.35.2` / `v2.36.0` / `v2.40.1` Web UI gap & half-translation rule fixes, AI Markdown chat-body isolation, quota-limit rules, plus streaming ASAR detection, batched injection I/O, first-token dynamic rule bucketing & incremental log polling optimizations (PR #82/#90/#96/#107/#139/#169) |
 | [songxitao](https://github.com/songxitao) | v2.10.0+ deep adaptation, 3-layer DOM physical isolation defense, Markdown & code area anti-pollution, and full TDD automated test suite construction |
 | [angel12538](https://github.com/angel12538) | Dynamic home greeting, model deprecation & quota notices, full path/URL permission title family, AI Credits notices, agent error-card combined-sentence coverage, and onboarding/account-disabled pages (PR #74/#77/#79/#86/#132) |
