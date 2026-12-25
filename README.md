@@ -22,7 +22,7 @@ Antigravity 深度汉化与高性能本地化补丁程序
 >
 > *「一个汉化项目最好的结局，或许就是有一天，大家不再需要它了。」*
 >
-> 经维护者共同商议，本仓库现已停止新版本适配更新，并将于 **2026 年 12 月 31 日** 正式归档（Archived）为只读纪念馆永久留存。归档前欢迎大家前往 [#208 毕业打卡楼](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/208) 留下纪念寄语！
+> 经维护者共同商议，本仓库现已停止新版本适配更新，并将于 **2026 年 12 月 31 日** 正式归档（Archived）为只读纪念馆永久留存。归档前欢迎大家前往 [#209 毕业打卡楼](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/209) 留下纪念寄语！
 
 ## 迁移至官方原生中文（卸载旧补丁指引）
 
@@ -278,7 +278,7 @@ git clone --depth=1 https://github.com/antigravity-cn-community/Antigravity-Chin
 
 ## 8,000+ Stars 八千星毕业里程碑与 Star 增长趋势
 
-> **2026 年 12 月 23 日 21:16（北京时间）**：项目正式突破 **8,000 Stars**，并在两天后的 **2026 年 12 月 25 日圣诞节** 随着 Google Antigravity 官方 30 种原生界面语言全量上线，以 **`8,157` Stars / `551K+` 累计下载 / 47 个版本** 圆满完成历史使命！自 2026-05-25 第 1 颗星起航、11 月 16 日突破千星并迁入开源社区组织 **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)** 联合运营后，社区一路跨越 2K（8.67 天）、3K（46.5 小时）、4K（3.88 天）、5K（5.97 天）、6K（3.78 天）、7K（5.49 天），最终历时 **7.20 天（172.9 小时）** 站上 8K 毕业新高度。感谢每一位点星、提 PR 与反馈问题的社区伙伴，归档前欢迎前往 [#208 毕业打卡楼](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/208) 或 [Discussions 社区讨论区](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions) 留下纪念！
+> **2026 年 12 月 23 日 21:16（北京时间）**：项目正式突破 **8,000 Stars**，并在两天后的 **2026 年 12 月 25 日圣诞节** 随着 Google Antigravity 官方 30 种原生界面语言全量上线，以 **`8,157` Stars / `551K+` 累计下载 / 47 个版本** 圆满完成历史使命！自 2026-05-25 第 1 颗星起航、11 月 16 日突破千星并迁入开源社区组织 **[`antigravity-cn-community`](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization)** 联合运营后，社区一路跨越 2K（8.67 天）、3K（46.5 小时）、4K（3.88 天）、5K（5.97 天）、6K（3.78 天）、7K（5.49 天），最终历时 **7.20 天（172.9 小时）** 站上 8K 毕业新高度。感谢每一位点星、提 PR 与反馈问题的社区伙伴，归档前欢迎前往 [#209 毕业打卡楼](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/209) 或 [Discussions 社区讨论区](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions) 留下纪念！
 
 ![Antigravity-Chinese-Localization 8,000+ Stars 八千星毕业里程碑历史增长曲线](docs/star_history_light.png)
 
@@ -335,7 +335,7 @@ git clone --depth=1 https://github.com/antigravity-cn-community/Antigravity-Chin
 - 感谢 **Google Antigravity 团队**及 [lizzij](https://github.com/lizzij)（Eliza Huang / [@eliza_huang](https://x.com/eliza_huang)）倾听中文社区声音、快速修复 `v2.43.1` 冷启动语言菜单问题并在圣诞节正式推出 30 种原生界面语言，以及对中文开源社区工作的公开认可。
 - 感谢中文开源社区的同行伙伴（包括细致整理术语的社区项目）、在 Issue 与 Discussions 评论区热心参与讨论测包的每一位朋友，以及为本项目点下 **8,150+ Stars** 的所有用户！
 
-- **仓库状态**：本仓库将于 **2026 年 12 月 31 日** 正式归档（Archived）为只读纪念馆，不再受理新的翻译适配 PR；归档前欢迎前往 [#208](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/208) 打卡留念！
+- **仓库状态**：本仓库将于 **2026 年 12 月 31 日** 正式归档（Archived）为只读纪念馆，不再受理新的翻译适配 PR；归档前欢迎前往 [#209](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/209) 打卡留念！
 
 ---
 

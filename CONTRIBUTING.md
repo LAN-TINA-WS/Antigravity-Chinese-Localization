@@ -7,7 +7,7 @@
 >
 > *「一个汉化项目最好的结局，或许就是有一天，大家不再需要它了。」*
 >
-> 归档前欢迎每一位用过本补丁的朋友前往 [#208 毕业打卡楼](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/208) 留下纪念寄语；本页永久献给 7 个月来一路同行的 **90 位社区贡献者与反馈伙伴**。
+> 归档前欢迎每一位用过本补丁的朋友前往 [#209 毕业打卡楼](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/209) 留下纪念寄语；本页永久献给 7 个月来一路同行的 **90 位社区贡献者与反馈伙伴**。
 
 ---
 
