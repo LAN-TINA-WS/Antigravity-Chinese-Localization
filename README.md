@@ -318,15 +318,15 @@ git clone --depth=1 https://github.com/antigravity-cn-community/Antigravity-Chin
 | [501Ranger](https://github.com/501Ranger) | Linux / Ubuntu 平台适配及低版本 Node.js 兼容性支持 |
 | [shixiaogaoya](https://github.com/shixiaogaoya) | 早期词典扩充及重复注入崩溃问题修复 |
 
-### PR 建言与代码协作伙伴
+### 其他 PR 提案伙伴
 
-感谢同样为本项目提交 Pull Request、贡献思路与排查方案的社区伙伴（按提交与字母序排列）：
+感谢同样为本项目提交 Pull Request、分享实现思路与改进提案的社区伙伴（按提交与字母序排列）：
 
-[stevenrenOvO](https://github.com/stevenrenOvO) · [polang233](https://github.com/polang233) · [CJstate](https://github.com/CJstate) · [Dlinsheng](https://github.com/Dlinsheng) · [Liu8Can](https://github.com/Liu8Can) · [vision970904-ux](https://github.com/vision970904-ux) · [wyun100](https://github.com/wyun100) · [xxz007](https://github.com/xxz007) · [YUE546](https://github.com/YUE546)
+[polang233](https://github.com/polang233) · [Liu8Can](https://github.com/Liu8Can) · [CJstate](https://github.com/CJstate) · [Dlinsheng](https://github.com/Dlinsheng) · [vision970904-ux](https://github.com/vision970904-ux) · [wyun100](https://github.com/wyun100) · [xxz007](https://github.com/xxz007) · [YUE546](https://github.com/YUE546)
 
 ### Issue 反馈与排障贡献者
 
-感谢每一位在 7 个月迭代周期中第一时间发现问题、截图反馈、协助验证版本的社区伙伴（已与上方名单去重，总计 91 位社区贡献者与反馈者全部收录）：
+感谢每一位在 7 个月迭代周期中第一时间发现问题、截图反馈、协助验证版本的社区伙伴（已与上方名单去重，总计 90 位社区贡献者与反馈者全部收录）：
 
 [ocean-zhc](https://github.com/ocean-zhc) · [montsilvan](https://github.com/montsilvan) · [painkiller2049](https://github.com/painkiller2049) · [AoyeCC](https://github.com/AoyeCC) · [dafengyu](https://github.com/dafengyu) · [leesocool](https://github.com/leesocool) · [markx520](https://github.com/markx520) · [Sirliangs](https://github.com/Sirliangs) · [13363105376](https://github.com/13363105376) · [2580m](https://github.com/2580m) · [2751674866](https://github.com/2751674866) · [2770578984-ai](https://github.com/2770578984-ai) · [999222428](https://github.com/999222428) · [AltairShmily](https://github.com/AltairShmily) · [AomiRaku](https://github.com/AomiRaku) · [buhuishuajidexiaobai](https://github.com/buhuishuajidexiaobai) · [caijunzi](https://github.com/caijunzi) · [cooldevin](https://github.com/cooldevin) · [cvdevlion](https://github.com/cvdevlion) · [DuskLights](https://github.com/DuskLights) · [fpennedleinka91prc-gif](https://github.com/fpennedleinka91prc-gif) · [GengruiZhu](https://github.com/GengruiZhu) · [gide6597](https://github.com/gide6597) · [GoodWay0223](https://github.com/GoodWay0223) · [hhcongs](https://github.com/hhcongs) · [lpubcat](https://github.com/lpubcat) · [MakamakaO](https://github.com/MakamakaO) · [MediCloudHealthTeam](https://github.com/MediCloudHealthTeam) · [Miafetta](https://github.com/Miafetta) · [MIKA2233](https://github.com/MIKA2233) · [mingjack392-ux](https://github.com/mingjack392-ux) · [MmderRS](https://github.com/MmderRS) · [MoBenw](https://github.com/MoBenw) · [neowukong](https://github.com/neowukong) · [NightStreeetWalk](https://github.com/NightStreeetWalk) · [olo12119](https://github.com/olo12119) · [Ranco7](https://github.com/Ranco7) · [Respect08](https://github.com/Respect08) · [sakurakurohazero-commits](https://github.com/sakurakurohazero-commits) · [san780020-lab](https://github.com/san780020-lab) · [spdw666](https://github.com/spdw666) · [su6](https://github.com/su6) · [tianyuanwang989-prog](https://github.com/tianyuanwang989-prog) · [tomokamiyazaki311](https://github.com/tomokamiyazaki311) · [TQloveXue](https://github.com/TQloveXue) · [wii-me](https://github.com/wii-me) · [wjyxiaojiu-del](https://github.com/wjyxiaojiu-del) · [YangAns](https://github.com/YangAns) · [yeli008](https://github.com/yeli008) · [yvfubp](https://github.com/yvfubp) · [Z-W-Y](https://github.com/Z-W-Y) · [Zhanghy999](https://github.com/Zhanghy999) · [zmq2911-netizen](https://github.com/zmq2911-netizen) · [zoonx1n](https://github.com/zoonx1n) · [ZYar-er](https://github.com/ZYar-er)
 
