@@ -330,7 +330,7 @@ Thank you to every community member who reported issues, shared screenshots, and
 
 ### Special Thanks
 
-- Thank you to the **Google Antigravity team** and [lizzij](https://github.com/lizzij) (Eliza Huang / [@eliza_huang](https://x.com/eliza_huang)) for listening to community feedback, rapidly shipping the `v2.43.1` cold-start language-menu fix, rolling out 30 native UI languages for the holidays, and publicly recognizing the Chinese open-source community.
+- Thank you to the **Google Antigravity team** for listening to community feedback, rapidly shipping the `v2.43.1` cold-start language-menu fix, rolling out 30 native UI languages for the holidays, and publicly recognizing the Chinese open-source community.
 - Thank you to fellow Chinese open-source community projects, everyone who helped test and troubleshoot in Issues and Discussions, and all **8,150+ stargazers** who accompanied this journey!
 
 - **Repository Status**: This repository will be officially **archived (read-only)** on **December 31, 2026** and is no longer accepting new localization PRs. Before archiving, feel free to sign our graduation guestbook in [#209](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/209)!

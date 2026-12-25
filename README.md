@@ -332,7 +332,7 @@ git clone --depth=1 https://github.com/antigravity-cn-community/Antigravity-Chin
 
 ### 特别致谢
 
-- 感谢 **Google Antigravity 团队**及 [lizzij](https://github.com/lizzij)（Eliza Huang / [@eliza_huang](https://x.com/eliza_huang)）倾听中文社区声音、快速修复 `v2.43.1` 冷启动语言菜单问题并在圣诞节正式推出 30 种原生界面语言，以及对中文开源社区工作的公开认可。
+- 感谢 **Google Antigravity 官方团队**倾听中文社区声音、快速修复 `v2.43.1` 冷启动语言菜单问题并在圣诞节正式推出 30 种原生界面语言，以及对中文开源社区工作的公开认可。
 - 感谢中文开源社区的同行伙伴（包括细致整理术语的社区项目）、在 Issue 与 Discussions 评论区热心参与讨论测包的每一位朋友，以及为本项目点下 **8,150+ Stars** 的所有用户！
 
 - **仓库状态**：本仓库将于 **2026 年 12 月 31 日** 正式归档（Archived）为只读纪念馆，不再受理新的翻译适配 PR；归档前欢迎前往 [#209](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/209) 打卡留念！

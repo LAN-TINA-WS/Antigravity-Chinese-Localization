@@ -71,7 +71,7 @@
 
 ### 特别致谢
 
-- 感谢 **Google Antigravity 团队**及 [lizzij](https://github.com/lizzij)（Eliza Huang / [@eliza_huang](https://x.com/eliza_huang)）倾听中文社区声音、快速修复 `v2.43.1` 冷启动语言菜单问题并在圣诞节正式推出 30 种原生界面语言，以及在 [X 公告](https://x.com/eliza_huang/status/2136346966179401944) 与仓库 [#203](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/203#issuecomment-8052254820) / [#205](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/205#issuecomment-8052244226) 中对中文开源社区工作的公开认可。
+- 感谢 **Google Antigravity 官方团队**倾听中文社区声音、快速修复 `v2.43.1` 冷启动语言菜单问题并在圣诞节正式推出 30 种原生界面语言，以及在 [X 公告](https://x.com/eliza_huang/status/2136346966179401944) 与仓库 [#203](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/203#issuecomment-8052254820) / [#205](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/205#issuecomment-8052244226) 中对中文开源社区工作的公开认可。
 - 感谢中文开源社区同行伙伴、在 Issue 与 Discussions 评论区热心参与讨论测包的每一位朋友，以及为本项目点下 **8,150+ Stars** 的所有用户！
 
 ---
