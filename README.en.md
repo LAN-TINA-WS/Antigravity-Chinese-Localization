@@ -13,7 +13,29 @@ Deep Localization & High-Performance Chinese Patch for Google Antigravity
 [![Node Runtime](https://img.shields.io/badge/Node.js-%3E%3D%2018.18.0-informational)](https://nodejs.org/)
 [![license](https://img.shields.io/github/license/antigravity-cn-community/Antigravity-Chinese-Localization)](LICENSE)
 
-## Two localization options
+> [!IMPORTANT]
+> ### Mission Accomplished & Archive Notice (Archiving on December 31, 2026)
+>
+> **Google Antigravity officially rolled out native localization across 30 languages (including Simplified and Traditional Chinese) on December 25, 2026!** Update Antigravity to the latest official release and switch directly under **Settings -> Appearance -> Language** — third-party localization patches are no longer needed.
+>
+> From **May 25, 2026** to **December 25, 2026** — exactly **7 months** — this community project reached **8,150+ Stars**, shipped **47 official releases**, surpassed **550K+ downloads**, and was graciously acknowledged by the Google Antigravity team on [X](https://x.com/eliza_huang/status/2136346966179401944) and directly in [#203](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/203#issuecomment-8052254820) / [#205](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/205#issuecomment-8052244226).
+>
+> *"Perhaps the best possible ending for a localization project is the day nobody needs it anymore."*
+>
+> By joint agreement of the maintainers, feature updates have concluded and this repository will be officially **archived (read-only)** on **December 31, 2026** as a permanent community memorial. Until then, feel free to leave a graduation note in [#208](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/208)!
+
+## Migrating to Official Native Chinese (Uninstalling the Patch)
+
+1. **Recommended — Update or Reinstall Official Antigravity** (`v2.43.1+`): Installing or updating to the latest official build automatically restores the untouched `app.asar` (on macOS, reinstalling the official Google installer also restores Google's original code signature).
+2. **Optional — Restore Manually Right Now**:
+   - **Via Dashboard**: Open the local localization dashboard and click **还原英文原版** (in Windows zero-Node offline mode, press `R` inside `打开汉化控制中心.bat`).
+   - **From Backup**: Quit Antigravity and all background processes completely, then copy `app.asar.bak` over `app.asar` inside the `resources/` directory.
+   - **Standalone Copies**: If you previously created a separate copy (such as the Windows native-i18n copy or macOS `Antigravity 中文版.app`), simply remove that copy and launch the official app.
+3. **Enable Native Chinese**: Launch the latest Antigravity client and open **Settings -> Appearance -> Language** to choose **简体中文** (or leave it on **System Default** to follow your OS locale).
+
+---
+
+## Legacy Localization Options (Historical Archive Reference Only)
 
 | Method | Compatibility | Download and use |
 | --- | --- | --- |
@@ -281,6 +303,7 @@ For complete architectural details on binary trade-offs, history pruning, and dy
 | [yanhualengleng](https://github.com/yanhualengleng) | Legacy model name preservation, `default.zip` offline test docs completeness, and Windows `resources` path casing fix (PR #130) |
 | [jigongke](https://github.com/jigongke) | `v2.38.0` native tray menu and desktop notification localization (PR #122) |
 | [Sierror0908](https://github.com/Sierror0908) | `v2.38.0` main-process sync, `section-team-agents` drag exclusion, and extensive new UI string coverage (PR #123) |
+| [LeeAstra](https://github.com/LeeAstra) | Unified pure-LF line-ending rules across Windows checkout and injection pipelines (PR #114) |
 | [wpp8055-source](https://github.com/wpp8055-source) | `v2.37.0` MCP App view and UI coverage feedback (Issue #110) |
 | [Speechlessmanbilibili](https://github.com/Speechlessmanbilibili) | `v2.36.0` voice call summary copy fix and repository-wide terminology unification (`Artifacts` / `Account` / `Sandbox`) with regression guards (PR #101) |
 | [yangx378](https://github.com/yangx378) | Curated `v2.36.0` live-verified UI dictionary additions and `Turbo` high-risk permission preset wording alignment (PR #102/#103) |
@@ -293,7 +316,24 @@ For complete architectural details on binary trade-offs, history pruning, and dy
 | [501Ranger](https://github.com/501Ranger) | Linux/Ubuntu platform adaptation and legacy Node.js compatibility support |
 | [shixiaogaoya](https://github.com/shixiaogaoya) | Early dictionary expansion and duplicate-injection crash fix |
 
-- **Contributions**: Pull Requests, feedback in [Discussions](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions), and Issues reporting untranslated UI strings are welcome.
+### Pull Request Collaborators
+
+Thank you to everyone who submitted Pull Requests, ideas, and diagnostic improvements (ordered by PR count & alphabetically):
+
+[stevenrenOvO](https://github.com/stevenrenOvO) · [polang233](https://github.com/polang233) · [CJstate](https://github.com/CJstate) · [Dlinsheng](https://github.com/Dlinsheng) · [Liu8Can](https://github.com/Liu8Can) · [vision970904-ux](https://github.com/vision970904-ux) · [wyun100](https://github.com/wyun100) · [xxz007](https://github.com/xxz007) · [YUE546](https://github.com/YUE546)
+
+### Issue Reporters & QA Testers
+
+Thank you to every community member who reported issues, shared screenshots, and helped verify releases across 7 months (deduplicated against the lists above — all 91 maintainers, PR contributors, and issue reporters honored):
+
+[ocean-zhc](https://github.com/ocean-zhc) · [montsilvan](https://github.com/montsilvan) · [painkiller2049](https://github.com/painkiller2049) · [AoyeCC](https://github.com/AoyeCC) · [dafengyu](https://github.com/dafengyu) · [leesocool](https://github.com/leesocool) · [markx520](https://github.com/markx520) · [Sirliangs](https://github.com/Sirliangs) · [13363105376](https://github.com/13363105376) · [2580m](https://github.com/2580m) · [2751674866](https://github.com/2751674866) · [2770578984-ai](https://github.com/2770578984-ai) · [999222428](https://github.com/999222428) · [AltairShmily](https://github.com/AltairShmily) · [AomiRaku](https://github.com/AomiRaku) · [buhuishuajidexiaobai](https://github.com/buhuishuajidexiaobai) · [caijunzi](https://github.com/caijunzi) · [cooldevin](https://github.com/cooldevin) · [cvdevlion](https://github.com/cvdevlion) · [DuskLights](https://github.com/DuskLights) · [fpennedleinka91prc-gif](https://github.com/fpennedleinka91prc-gif) · [GengruiZhu](https://github.com/GengruiZhu) · [gide6597](https://github.com/gide6597) · [GoodWay0223](https://github.com/GoodWay0223) · [hhcongs](https://github.com/hhcongs) · [lpubcat](https://github.com/lpubcat) · [MakamakaO](https://github.com/MakamakaO) · [MediCloudHealthTeam](https://github.com/MediCloudHealthTeam) · [Miafetta](https://github.com/Miafetta) · [MIKA2233](https://github.com/MIKA2233) · [mingjack392-ux](https://github.com/mingjack392-ux) · [MmderRS](https://github.com/MmderRS) · [MoBenw](https://github.com/MoBenw) · [neowukong](https://github.com/neowukong) · [NightStreeetWalk](https://github.com/NightStreeetWalk) · [olo12119](https://github.com/olo12119) · [Ranco7](https://github.com/Ranco7) · [Respect08](https://github.com/Respect08) · [sakurakurohazero-commits](https://github.com/sakurakurohazero-commits) · [san780020-lab](https://github.com/san780020-lab) · [spdw666](https://github.com/spdw666) · [su6](https://github.com/su6) · [tianyuanwang989-prog](https://github.com/tianyuanwang989-prog) · [tomokamiyazaki311](https://github.com/tomokamiyazaki311) · [TQloveXue](https://github.com/TQloveXue) · [wii-me](https://github.com/wii-me) · [wjyxiaojiu-del](https://github.com/wjyxiaojiu-del) · [YangAns](https://github.com/YangAns) · [yeli008](https://github.com/yeli008) · [yvfubp](https://github.com/yvfubp) · [Z-W-Y](https://github.com/Z-W-Y) · [Zhanghy999](https://github.com/Zhanghy999) · [zmq2911-netizen](https://github.com/zmq2911-netizen) · [zoonx1n](https://github.com/zoonx1n) · [ZYar-er](https://github.com/ZYar-er)
+
+### Special Thanks
+
+- Thank you to the **Google Antigravity team** and [lizzij](https://github.com/lizzij) (Eliza Huang / [@eliza_huang](https://x.com/eliza_huang)) for listening to community feedback, rapidly shipping the `v2.43.1` cold-start language-menu fix, rolling out 30 native UI languages for the holidays, and publicly recognizing the Chinese open-source community.
+- Thank you to fellow Chinese open-source community projects, everyone who helped test and troubleshoot in Issues and Discussions, and all **8,150+ stargazers** who accompanied this journey!
+
+- **Repository Status**: This repository will be officially **archived (read-only)** on **December 31, 2026** and is no longer accepting new localization PRs. Before archiving, feel free to sign our graduation guestbook in [#208](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/208)!
 
 ---
 

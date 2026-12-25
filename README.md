@@ -13,7 +13,29 @@ Antigravity 深度汉化与高性能本地化补丁程序
 [![Node Runtime](https://img.shields.io/badge/Node.js-%3E%3D%2018.18.0-informational)](https://nodejs.org/)
 [![license](https://img.shields.io/github/license/antigravity-cn-community/Antigravity-Chinese-Localization)](LICENSE)
 
-## 两种汉化方式，按需选择
+> [!IMPORTANT]
+> ### 圆满毕业与归档预告（2026 年 12 月 31 日正式归档）
+>
+> **Google Antigravity 官方已于 2026 年 12 月 25 日正式全量推送 30 种原生界面语言（含简体中文、繁體中文等）！** 现在只需将客户端升级至最新版本，并在 **设置 -> 外观 -> 语言** 中选择「简体中文」即可原生使用，无需再安装第三方汉化补丁。
+>
+> 自 **2026 年 5 月 25 日** 建仓至 **2026 年 12 月 25 日**，刚好整整 **7 个月**。项目累计收获 **8,150+ Stars**、发布 **47 个正式版本**、累计 **55 万+ 次下载**，并有幸获得 Google Antigravity 官方团队在 [X 公告](https://x.com/eliza_huang/status/2136346966179401944) 与仓库 [#203](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/203#issuecomment-8052254820) / [#205](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/205#issuecomment-8052244226) 中的公开致谢。
+>
+> *「一个汉化项目最好的结局，或许就是有一天，大家不再需要它了。」*
+>
+> 经维护者共同商议，本仓库现已停止新版本适配更新，并将于 **2026 年 12 月 31 日** 正式归档（Archived）为只读纪念馆永久留存。归档前欢迎大家前往 [#208 毕业打卡楼](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/208) 留下纪念寄语！
+
+## 迁移至官方原生中文（卸载旧补丁指引）
+
+1. **推荐：直接更新或覆盖安装官方最新版**（`v2.43.1+`）：官方更新会自动覆盖回纯净原版 `app.asar`；macOS 用户使用 Google 官方最新完整安装包覆盖安装，即可同时恢复官方原生代码签名。
+2. **可选：立即手动还原官方原版**：
+   - **控制中心还原**：打开本地汉化控制中心，点击「还原英文原版」即可（Windows 无 Node.js 离线模式中按 `R` 键一键还原）。
+   - **手动备份还原**：完全退出 Antigravity 及其后台进程后，将 `resources/` 目录下备份的 `app.asar.bak` 复制并改名为 `app.asar` 覆盖即可。
+   - **独立副本清理**：曾使用独立副本（如 Windows 原生多语言解锁副本或 macOS `Antigravity 中文版.app`）的用户，直接删除副本并打开官方原版客户端即可。
+3. **切换官方原生简体中文**：启动最新版 Antigravity，进入 **设置 -> 外观 -> 语言**，选择 **简体中文**（或保持「系统默认」自动跟随系统语言）。
+
+---
+
+## 历史汉化方案（仅供旧版本离线留档参考）
 
 | 汉化方式 | 适用范围 | 下载与使用 |
 | --- | --- | --- |
@@ -283,6 +305,7 @@ git clone --depth=1 https://github.com/antigravity-cn-community/Antigravity-Chin
 | [yanhualengleng](https://github.com/yanhualengleng) | 历史模型原名保护、`default.zip` 离线测试依赖补全及 Windows `resources` 目录大小写修复（PR #130） |
 | [jigongke](https://github.com/jigongke) | `v2.38.0` 原生托盘菜单与系统通知补译（PR #122） |
 | [Sierror0908](https://github.com/Sierror0908) | `v2.38.0` 主进程适配、`section-team-agents` 拖拽排除及大量新界面文案补齐（PR #123） |
+| [LeeAstra](https://github.com/LeeAstra) | 统一 Windows 检出与注入链路的纯 LF 行尾规范（PR #114） |
 | [wpp8055-source](https://github.com/wpp8055-source) | `v2.37.0` MCP App 视图与界面漏译排查反馈（Issue #110） |
 | [Speechlessmanbilibili](https://github.com/Speechlessmanbilibili) | `v2.36.0` 语音通话摘要误译修正及全库「产物 / 账户 / 沙盒」术语口径统一与回归守卫测试（PR #101） |
 | [yangx378](https://github.com/yangx378) | `v2.36.0` 实机验收高频 UI 词条精选补充及 `Turbo` 权限档位「无限制」安全译法指正（PR #102/#103） |
@@ -295,7 +318,24 @@ git clone --depth=1 https://github.com/antigravity-cn-community/Antigravity-Chin
 | [501Ranger](https://github.com/501Ranger) | Linux / Ubuntu 平台适配及低版本 Node.js 兼容性支持 |
 | [shixiaogaoya](https://github.com/shixiaogaoya) | 早期词典扩充及重复注入崩溃问题修复 |
 
-- **参与贡献**：欢迎提交 Pull Request、在 [Discussions](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/discussions) 参与社区交流，或通过 [Issues](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues) 反馈未汉化的词条与界面问题。
+### PR 建言与代码协作伙伴
+
+感谢同样为本项目提交 Pull Request、贡献思路与排查方案的社区伙伴（按提交与字母序排列）：
+
+[stevenrenOvO](https://github.com/stevenrenOvO) · [polang233](https://github.com/polang233) · [CJstate](https://github.com/CJstate) · [Dlinsheng](https://github.com/Dlinsheng) · [Liu8Can](https://github.com/Liu8Can) · [vision970904-ux](https://github.com/vision970904-ux) · [wyun100](https://github.com/wyun100) · [xxz007](https://github.com/xxz007) · [YUE546](https://github.com/YUE546)
+
+### Issue 反馈与排障贡献者
+
+感谢每一位在 7 个月迭代周期中第一时间发现问题、截图反馈、协助验证版本的社区伙伴（已与上方名单去重，总计 91 位社区贡献者与反馈者全部收录）：
+
+[ocean-zhc](https://github.com/ocean-zhc) · [montsilvan](https://github.com/montsilvan) · [painkiller2049](https://github.com/painkiller2049) · [AoyeCC](https://github.com/AoyeCC) · [dafengyu](https://github.com/dafengyu) · [leesocool](https://github.com/leesocool) · [markx520](https://github.com/markx520) · [Sirliangs](https://github.com/Sirliangs) · [13363105376](https://github.com/13363105376) · [2580m](https://github.com/2580m) · [2751674866](https://github.com/2751674866) · [2770578984-ai](https://github.com/2770578984-ai) · [999222428](https://github.com/999222428) · [AltairShmily](https://github.com/AltairShmily) · [AomiRaku](https://github.com/AomiRaku) · [buhuishuajidexiaobai](https://github.com/buhuishuajidexiaobai) · [caijunzi](https://github.com/caijunzi) · [cooldevin](https://github.com/cooldevin) · [cvdevlion](https://github.com/cvdevlion) · [DuskLights](https://github.com/DuskLights) · [fpennedleinka91prc-gif](https://github.com/fpennedleinka91prc-gif) · [GengruiZhu](https://github.com/GengruiZhu) · [gide6597](https://github.com/gide6597) · [GoodWay0223](https://github.com/GoodWay0223) · [hhcongs](https://github.com/hhcongs) · [lpubcat](https://github.com/lpubcat) · [MakamakaO](https://github.com/MakamakaO) · [MediCloudHealthTeam](https://github.com/MediCloudHealthTeam) · [Miafetta](https://github.com/Miafetta) · [MIKA2233](https://github.com/MIKA2233) · [mingjack392-ux](https://github.com/mingjack392-ux) · [MmderRS](https://github.com/MmderRS) · [MoBenw](https://github.com/MoBenw) · [neowukong](https://github.com/neowukong) · [NightStreeetWalk](https://github.com/NightStreeetWalk) · [olo12119](https://github.com/olo12119) · [Ranco7](https://github.com/Ranco7) · [Respect08](https://github.com/Respect08) · [sakurakurohazero-commits](https://github.com/sakurakurohazero-commits) · [san780020-lab](https://github.com/san780020-lab) · [spdw666](https://github.com/spdw666) · [su6](https://github.com/su6) · [tianyuanwang989-prog](https://github.com/tianyuanwang989-prog) · [tomokamiyazaki311](https://github.com/tomokamiyazaki311) · [TQloveXue](https://github.com/TQloveXue) · [wii-me](https://github.com/wii-me) · [wjyxiaojiu-del](https://github.com/wjyxiaojiu-del) · [YangAns](https://github.com/YangAns) · [yeli008](https://github.com/yeli008) · [yvfubp](https://github.com/yvfubp) · [Z-W-Y](https://github.com/Z-W-Y) · [Zhanghy999](https://github.com/Zhanghy999) · [zmq2911-netizen](https://github.com/zmq2911-netizen) · [zoonx1n](https://github.com/zoonx1n) · [ZYar-er](https://github.com/ZYar-er)
+
+### 特别致谢
+
+- 感谢 **Google Antigravity 团队**及 [lizzij](https://github.com/lizzij)（Eliza Huang / [@eliza_huang](https://x.com/eliza_huang)）倾听中文社区声音、快速修复 `v2.43.1` 冷启动语言菜单问题并在圣诞节正式推出 30 种原生界面语言，以及对中文开源社区工作的公开认可。
+- 感谢中文开源社区的同行伙伴（包括细致整理术语的社区项目）、在 Issue 与 Discussions 评论区热心参与讨论测包的每一位朋友，以及为本项目点下 **8,150+ Stars** 的所有用户！
+
+- **仓库状态**：本仓库将于 **2026 年 12 月 31 日** 正式归档（Archived）为只读纪念馆，不再受理新的翻译适配 PR；归档前欢迎前往 [#208](https://github.com/antigravity-cn-community/Antigravity-Chinese-Localization/issues/208) 打卡留念！
 
 ---
 
